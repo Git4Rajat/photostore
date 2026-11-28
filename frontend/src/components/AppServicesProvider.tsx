@@ -54,7 +54,7 @@ import {
     isConstrainedUploadDevice,
     isUploadStoppedError,
 } from './browserAiShared';
-import { uploadPickerAccept, getFileExtension, isUploadableFilename, isVideoFilename, requiresBackendPreview, shouldSkipConvertedRawPreview } from '../utils/photoDisplay';
+import { FILE_ACCEPT_FILTER, getFileExtension, isUploadableFilename, isVideoFilename, requiresBackendPreview, shouldSkipConvertedRawPreview } from '../utils/photoDisplay';
 import { plural } from '../utils/format';
 import { setProcessingPushLive, signalProcessing } from '../services/processingProgress';
 import { shouldSuppressLeaseWarning } from '../utils/processingLease';
@@ -1247,7 +1247,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         pickerWaitTimerRef.current = null;
         setPickerWaitNotice(false);
     }, []);
-    const pickerAccept = useMemo(() => uploadPickerAccept(), []);
     useEffect(() => () => { if (pickerWaitTimerRef.current !== null) clearTimeout(pickerWaitTimerRef.current); }, []);
     // Mirrors the `uploading` state synchronously (no render-commit delay), so
     // startBrowserProcessing's automatic-pull gate can check it mid-tick without
@@ -6486,7 +6485,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             <input
                 ref={uploadInputRef}
                 type="file"
-                accept={pickerAccept}
+                accept={FILE_ACCEPT_FILTER}
                 multiple
                 onChange={handleUploadSelection}
                 className="hidden-upload-input"
