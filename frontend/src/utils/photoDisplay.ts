@@ -70,6 +70,25 @@ export const FILE_ACCEPT_FILTER = [
     ...SUPPORTED_JXL_EXTENSIONS.map((ext) => `.${ext}`),
 ].join(',');
 
+// Experiment: with `image/*` in accept, iOS Safari converts HEIC to JPEG while handing files over, which
+// is slow for big selections. Listing image types explicitly may keep the originals instead (they then take
+// the in-browser HEIC path). Off by default; turn on with ?pickerOriginals=1, off with ?pickerOriginals=0.
+const PICKER_ORIGINALS_KEY = 'keepsake.pickerOriginals';
+const EXPLICIT_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/heic', 'image/heif', 'image/webp', 'image/tiff', 'image/gif', 'image/avif', 'image/jxl'];
+export const uploadPickerAccept = (): string => {
+    try {
+        const param = new URLSearchParams(window.location.search).get('pickerOriginals');
+        if (param === '1') window.localStorage.setItem(PICKER_ORIGINALS_KEY, '1');
+        else if (param === '0') window.localStorage.removeItem(PICKER_ORIGINALS_KEY);
+        if (window.localStorage.getItem(PICKER_ORIGINALS_KEY) === '1') {
+            return FILE_ACCEPT_FILTER.replace('image/*', EXPLICIT_IMAGE_TYPES.join(','));
+        }
+    } catch {
+        // Storage or location unavailable: use the default list.
+    }
+    return FILE_ACCEPT_FILTER;
+};
+
 export type MediaKind = 'RAW' | 'JPEG' | 'VIDEO';
 
 export const getFileExtension = (filename: string): string => {
