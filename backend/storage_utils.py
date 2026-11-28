@@ -1352,6 +1352,45 @@ def _face_filename_row(table, user_id: str, filename: str):
         return None
 
 
+class _OwnLookupRow(dict):
+    """The lookup row as this writer last wrote or read it, carrying the ETag that write or read returned."""
+    def __init__(self, row, etag):
+        super().__init__(row)
+        self.metadata = {'etag': etag}
+
+
+_OWN_LOOKUP_ROWS = threading.local()
+
+
+def _own_lookup_reuse_enabled() -> bool:
+    """IPWORK_FACE_LOOKUP_REUSE (default on): publishing a lookup row conditions its write on the ETag of this
+    writer's own last write or read instead of reading the row again."""
+    return os.getenv('IPWORK_FACE_LOOKUP_REUSE', 'true').lower() in ('1', 'true', 'yes')
+
+
+def _remember_own_lookup_row(user_id: str, filename: str, generation: str, row, result) -> None:
+    """Keep the row this thread holds the lease on, with the ETag the service returned for the write.
+
+    Only a writer holding the generation's lease reaches here, and only the thread that wrote it reads it back,
+    so the entry never outlives that writer's begin..finish. A write that returned no ETag leaves nothing."""
+    rows = getattr(_OWN_LOOKUP_ROWS, 'rows', None)
+    if rows is None:
+        rows = _OWN_LOOKUP_ROWS.rows = {}
+    etag = result.get('etag') if isinstance(result, dict) else None
+    key = (user_id, filename, generation)
+    if not _own_lookup_reuse_enabled() or not etag or etag == '*':
+        rows.pop(key, None)
+        return
+    if len(rows) > 64:
+        rows.clear()  # Abandoned attempts (a crash between begin and finish) cannot accumulate.
+    rows[key] = _OwnLookupRow(row, etag)
+
+
+def _own_lookup_row(user_id: str, filename: str, generation: str):
+    rows = getattr(_OWN_LOOKUP_ROWS, 'rows', None)
+    return rows.pop((user_id, filename, generation), None) if rows else None
+
+
 def _face_filename_etag(entity):
     etag = getattr(entity, 'metadata', {}).get('etag')
     if not etag:
@@ -1401,18 +1440,24 @@ def get_face_ids_for_filename(user_id: str, filename: str) -> Optional[List[str]
     return ids
 
 
-def _begin_face_filename_write(user_id: str, filename: str):
+def _begin_face_filename_write(user_id: str, filename: str, *, first_read=None):
     """Durably invalidate before mutation; return (generation, prior IDs).
 
     Missing/legacy/dirty/expired generations require a fresh filename query.
     CAS retries are bounded; no local locks or wildcard ETags are sufficient.
+
+    first_read: (row or None,) the caller's own read of the lookup row, used for the first attempt only. The
+    write it leads to is conditional on that row, so a change since makes the attempt fail and read again.
     """
     table = _CTX.get('face_by_filename_table_client')
     if table is None:
         return None, None
     generation = uuid.uuid4().hex
     for _ in range(_FACE_FILENAME_CAS_ATTEMPTS):
-        previous = _face_filename_row(table, user_id, filename)
+        if first_read is not None:
+            (previous,), first_read = first_read, None
+        else:
+            previous = _face_filename_row(table, user_id, filename)
         if previous is not None and _face_filename_lease_active(previous):
             raise FaceFilenameLookupRetryableError('Filename face writer is active')
         entity = {
@@ -1429,11 +1474,12 @@ def _begin_face_filename_write(user_id: str, filename: str):
             entity.update(fence.headers())
         try:
             if previous is None:
-                table.create_entity(entity)
+                written = table.create_entity(entity)
             else:
-                table.update_entity(entity, mode=UpdateMode.REPLACE,
-                                    etag=_face_filename_etag(previous),
-                                    match_condition=MatchConditions.IfNotModified)
+                written = table.update_entity(entity, mode=UpdateMode.REPLACE,
+                                              etag=_face_filename_etag(previous),
+                                              match_condition=MatchConditions.IfNotModified)
+            _remember_own_lookup_row(user_id, filename, generation, entity, written)
             # Absence is not proof of freshness: legacy faces and degraded
             # writers can predate the lookup. Only a valid complete generation
             # supplies authoritative IDs, including an explicit empty set.
@@ -1454,7 +1500,11 @@ def _finish_face_filename_write(user_id: str, filename: str, generation: str,
     if generation is None:
         return
     table = _CTX['face_by_filename_table_client']
-    current = _face_filename_row(table, user_id, filename)
+    # Publishing is conditional on the row's ETag. The one this writer got from its own last write or read of
+    # the row stands in for a read: if anyone changed the row since, the write below fails exactly as it
+    # would have after reading the changed row. A release (face_ids None) always reads.
+    remembered = _own_lookup_row(user_id, filename, generation) if face_ids is not None else None
+    current = remembered if remembered is not None else _face_filename_row(table, user_id, filename)
     allowed_states = {'writing', 'complete'} if face_ids is None else {'writing'}
     if (current is None or current.get('generation') != generation
             or current.get('state') not in allowed_states):
@@ -1471,9 +1521,16 @@ def _finish_face_filename_write(user_id: str, filename: str, generation: str,
     if fence:
         fence.check()
         entity.update(fence.headers())
-    table.update_entity(entity, mode=UpdateMode.REPLACE,
-                        etag=_face_filename_etag(current),
-                        match_condition=MatchConditions.IfNotModified)
+    try:
+        table.update_entity(entity, mode=UpdateMode.REPLACE,
+                            etag=_face_filename_etag(current),
+                            match_condition=MatchConditions.IfNotModified)
+    except ResourceModifiedError:
+        if remembered is None:
+            raise
+        # The row moved since this writer last saw it (a takeover, an expired lease): what reading it
+        # first would have reported.
+        raise FaceFilenameLookupRetryableError('Filename lookup generation lost')
 
 
 def _renew_face_filename_write(user_id: str, filename: str, generation: str, *, artifact_checks_source=False) -> None:
@@ -1503,8 +1560,11 @@ def _renew_face_filename_write(user_id: str, filename: str, generation: str, *, 
     if renewed:
         entity = dict(current)
         entity['leaseExpiresAt'] = (now + timedelta(seconds=_FACE_FILENAME_LEASE_SECONDS)).isoformat()
-        table.update_entity(entity, mode=UpdateMode.REPLACE, etag=etag,
-                            match_condition=MatchConditions.IfNotModified)
+        written = table.update_entity(entity, mode=UpdateMode.REPLACE, etag=etag,
+                                      match_condition=MatchConditions.IfNotModified)
+        _remember_own_lookup_row(user_id, filename, generation, entity, written)
+    else:
+        _remember_own_lookup_row(user_id, filename, generation, current, {'etag': etag})
     processing_diagnostics.file_event('face_index_lease_check', user_id, filename, renewed=renewed)
 
 
@@ -1699,8 +1759,69 @@ def reconcile_face_filename_indexes_batch(user_id: str, filenames, *, cancelled=
         _LOGGER.info('face index batch timings metrics=%s', json.dumps(metrics, sort_keys=True))
 
 
+def _candidate_client_faces(faces):
+    """The reported faces that pass the quality gate and have a real box, with their normalized boxes."""
+    candidate_faces: List[Dict] = []
+    candidate_bboxes: List[Dict] = []
+    for face in faces:
+        if not isinstance(face, dict):
+            continue
+        if not _client_face_passes_quality_gate(face):
+            continue
+        bbox = _normalize_face_bbox(face)
+        if bbox['width'] <= 0 or bbox['height'] <= 0:
+            continue
+        candidate_faces.append(face)
+        candidate_bboxes.append(bbox)
+    return candidate_faces, candidate_bboxes
+
+
+def _publish_faceless_filename_lookup(user_id: str, filename: str, faces, *, force_reconcile: bool) -> bool:
+    """Publish the lookup of a photo with nothing to store in one create, not a begin and a finish.
+
+    Only for a filename with no lookup row yet and no face that would be stored. Such a pass mutates no
+    face row: what it publishes is the faces already in the face table for this filename (a query, as the
+    begin-and-finish path does for a filename without a row), complete, in the row that path would leave.
+    The begin step's 'writing' row exists to fence concurrent writers and a crash during mutation; with
+    nothing to mutate the exclusive create is the fence: a writer that began since the read above has
+    already created the row, so the create fails and the caller takes the begin-and-finish path unchanged.
+    Returns (True, None) once published. Otherwise (False, first_read) with nothing written: the lookup read
+    made on the way, for the begin step to reuse, or None when no read was made."""
+    table = _CTX.get('face_by_filename_table_client')
+    face_table_client = _CTX.get('face_table_client')
+    if table is None or face_table_client is None or force_reconcile or _candidate_client_faces(faces)[0]:
+        return False, None
+    previous = _face_filename_row(table, user_id, filename)
+    if previous is not None:
+        return False, (previous,)
+    rows = face_table_client.query_entities(
+        f"PartitionKey eq '{_escape_odata(user_id)}' and filename eq '{_escape_odata(filename)}'",
+        **_face_query_request_options())
+    ids = sorted({str(row.get('RowKey') or '') for row in rows} - {''})
+    entity = {
+        'PartitionKey': user_id, 'RowKey': filename,
+        'schemaVersion': _FACE_FILENAME_SCHEMA_VERSION,
+        'generation': uuid.uuid4().hex, 'state': 'complete', 'faceIds': json.dumps(ids),
+        'leaseExpiresAt': '',
+    }
+    from processing_fence import current_fence
+    fence = current_fence(user_id, filename)
+    if fence:
+        fence.check()
+        entity.update(fence.headers())
+    try:
+        table.create_entity(entity)
+    except (ResourceExistsError, ResourceNotFoundError):
+        return False, None  # Someone began since the read: read again, as the begin step does.
+    processing_diagnostics.file_event('face_lookup_single_write', user_id, filename, face_ids=len(ids))
+    return True, None
+
+
 def _store_client_face_entities(user_id: str, filename: str, faces, *, force_reconcile: bool = False) -> List[str]:
     if _CTX.get('face_table_client') is None or not isinstance(faces, list):
+        return []
+    published, first_read = _publish_faceless_filename_lookup(user_id, filename, faces, force_reconcile=force_reconcile)
+    if published:
         return []
     started = time.monotonic()
     diagnostics = {'phase': 'acquire', 'phase_started': started, 'path': 'unknown',
@@ -1713,7 +1834,7 @@ def _store_client_face_entities(user_id: str, filename: str, faces, *, force_rec
         from processing_fence import current_fence
         if force_reconcile and current_fence(user_id, filename):
             raise FaceFilenameLookupRetryableError('Fenced destructive face reconciliation is not yet supported')
-        generation, previous_ids = _begin_face_filename_write(user_id, filename)
+        generation, previous_ids = _begin_face_filename_write(user_id, filename, first_read=first_read)
         _face_storage_phase(diagnostics, 'prepare')
         diagnostics.update(path='indexed_point_reads' if previous_ids is not None else 'filename_query',
                            ids_count=len(previous_ids) if previous_ids is not None else None)
@@ -1772,18 +1893,7 @@ def _store_client_face_generation_rows(user_id: str, filename: str, faces, *,
     if face_table_client is None or not isinstance(faces, list):
         return []
 
-    candidate_faces: List[Dict] = []
-    candidate_bboxes: List[Dict] = []
-    for face in faces:
-        if not isinstance(face, dict):
-            continue
-        if not _client_face_passes_quality_gate(face):
-            continue
-        bbox = _normalize_face_bbox(face)
-        if bbox['width'] <= 0 or bbox['height'] <= 0:
-            continue
-        candidate_faces.append(face)
-        candidate_bboxes.append(bbox)
+    candidate_faces, candidate_bboxes = _candidate_client_faces(faces)
 
     # Only IDs from the complete generation acquired above can bound reads.
     # Never consult or publish a whole-user summary: curation must be fresh,
@@ -11776,11 +11886,14 @@ def finalize_uploaded_file(
     client_sha256: str = '',
     anonymous_blob_name: Optional[str] = None,
     row_out: Optional[List] = None,
+    extra_fields: Optional[Dict] = None,
 ) -> Tuple[List[Dict], str]:
     """Finalize upload and initialize durable browser-only processing state.
 
     ``row_out``: when given, the row as written (with the ETag of that write) is appended, so the
     caller's next update of the same row can skip its read.
+
+    ``extra_fields``: stored in this same write instead of in an update of the row right after it.
 
     The file has already been uploaded straight to blob storage by the browser, so
     this avoids moving the bytes again wherever possible:
@@ -11852,7 +11965,7 @@ def finalize_uploaded_file(
     # Which write mode applies is known without reading the fence; the fence itself is checked once,
     # immediately before the write below, where it matters.
     live_finalization=finalization_active()
-    if live_finalization and metadata.get('processing_state')=='deleted':
+    if live_finalization and _is_deletion_tombstone(metadata):
         raise ValueError('Photo deletion is in progress; retry upload after deletion completes')
     finalize_etag=getattr(metadata,'metadata',{}).get('etag')
     from benchmark_upload import isolated
@@ -11921,6 +12034,8 @@ def finalize_uploaded_file(
     metadata['processing_metadata'] = json.dumps({})
     metadata.pop('uploadMetadataPacket', None)
     metadata['processing_state'] = 'active'
+    if metadata.get('deletedAt'):
+        metadata['deletedAt'] = ''  # reclaiming a Recently Deleted name: the row is live again
     metadata['processing_lease'] = ''
     metadata['processing_lease_expires_at'] = ''
     metadata['processing_lease_owner'] = ''
@@ -11929,6 +12044,8 @@ def finalize_uploaded_file(
         metadata['processing_complete'] = True
         metadata['processing_metadata'] = json.dumps({'isolation': {'reason': 'upload_only_benchmark', 'runId': metadata.get('benchmarkRunId')}})
     metadata['last_processing_update'] = datetime.now(timezone.utc).isoformat()
+    if extra_fields:
+        metadata.update(extra_fields)
     if file_is_video:
         metadata['videoBrowserOnly'] = True
         metadata['processing_complete'] = _photo_processing_complete(metadata)
@@ -12479,7 +12596,8 @@ def _claim_filename_owner(user_id: str, filename: str, file_hash: str) -> bool:
             lookup_table = _CTX.get('face_by_filename_table_client')
             current = _face_filename_row(lookup_table, user_id, filename) if lookup_table is not None else None
             if current is None or _validated_face_filename_ids(current) is None:
-                generation, prior_ids = _begin_face_filename_write(user_id, filename)
+                # The row just read leads the first attempt; the write is conditional on it.
+                generation, prior_ids = _begin_face_filename_write(user_id, filename, first_read=(current,))
                 try:
                     _finish_face_filename_write(
                         user_id, filename, generation,
@@ -12519,6 +12637,14 @@ def _claim_filename_owner(user_id: str, filename: str, file_hash: str) -> bool:
         return False
     except Exception:
         return True
+
+
+def _is_deletion_tombstone(row) -> bool:
+    """A row a permanent delete is tearing down (processing_cleanup writes
+    processingDeletedAttempt when it fences one). A merely trashed row is also
+    processing_state 'deleted' but has no such key, and its name can be reclaimed
+    by an upload, the same as _claim_filename_owner allows."""
+    return row.get('processing_state') == 'deleted' and 'processingDeletedAttempt' in row
 
 
 _INVALID_TABLE_KEY_CHARS = re.compile(r'[\x00-\x1f\x7f-\x9f/\\#?]')
@@ -12897,7 +13023,7 @@ def reset_upload_tracking_and_reserve_blob(
     from wave_policy import finalization_check
     live_intake=finalization_check()
     intake_etag=getattr(entity,'metadata',{}).get('etag')
-    if live_intake and entity.get('processing_state')=='deleted':
+    if live_intake and _is_deletion_tombstone(entity):
         raise ValueError('Photo deletion is in progress')
 
     # See reserve_pending_anonymous_blob's docstring: only the transient pending
@@ -12978,7 +13104,7 @@ def reset_upload_tracking_and_reserve_blobs_batch(
         filename = str(f['filename'])
         entity = existing_by_name.get(filename) or {'PartitionKey': user_id, 'RowKey': filename}
         intake_etag=getattr(entity,'metadata',{}).get('etag')
-        if live_intake and entity.get('processing_state')=='deleted':raise ValueError('Photo deletion is in progress')
+        if live_intake and _is_deletion_tombstone(entity):raise ValueError('Photo deletion is in progress')
         expected_hash = f.get('expected_hash')
 
         # See reserve_pending_anonymous_blob's docstring: never fall back to a

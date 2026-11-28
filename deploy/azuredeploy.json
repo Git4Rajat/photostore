@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.37.4.10188",
-      "templateHash": "13054938910859988008"
+      "templateHash": "1465004192021871303"
     }
   },
   "parameters": {
@@ -80,21 +80,21 @@
     },
     "coreImage": {
       "type": "string",
-      "defaultValue": "ghcr.io/git4rajat/photostore-backend@sha256:1f03294619e316ccca788743749a1cfd90e23eb7445fd16756ebfc2299a4496a",
+      "defaultValue": "ghcr.io/git4rajat/photostore-backend@sha256:72e9db2b5a19302be9d86c402c4dd149d9c6a8e6811d24a8ddf42e0e81a62155",
       "metadata": {
         "description": "Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest."
       }
     },
     "webImage": {
       "type": "string",
-      "defaultValue": "ghcr.io/git4rajat/photostore-frontend@sha256:0c2e8a97b67c113da5209f87d38cba172430b3a3c24a23eba1080794d4215ba1",
+      "defaultValue": "ghcr.io/git4rajat/photostore-frontend@sha256:2e973317cf7bd0dad49addec3966373d18e7d5f673c1a57e5a1974ef9efc2d9c",
       "metadata": {
         "description": "Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above."
       }
     },
     "visionImage": {
       "type": "string",
-      "defaultValue": "ghcr.io/git4rajat/photostore-ipworker@sha256:a7ce617cecf8631ea3188fc861711cdc187072420a611a3c64079b7c616e19c3",
+      "defaultValue": "ghcr.io/git4rajat/photostore-ipworker@sha256:c9afef5eeaf424a994ccaa211b842ef420cc0fed4c331c72ffcdc8f7a928930c",
       "metadata": {
         "description": "Public vision (server-side image processing) image. Only pulled/deployed when processingMode is \"backend\" or \"both\". Same digest-pinning guidance as coreImage applies."
       }
@@ -152,6 +152,15 @@
         "description": "Upload app: maximum replicas. Live QA value after the 2026-11-22 portal change."
       }
     },
+    "visionModelThreads": {
+      "type": "int",
+      "defaultValue": 1,
+      "minValue": 1,
+      "maxValue": 16,
+      "metadata": {
+        "description": "Vision: intra-op threads per model call (IPWORK_MODEL_THREADS), also the OMP/OpenBLAS thread caps. Keep 1: measured 2026-11-26 at 2 vCPU with IPWORKER_CONCURRENCY=5, 2 threads cost about 22% of files per hour and 40% more CPU per file, because the cores are already about 84% busy across the concurrent source threads. Raise only together with more vCPU, after a live test."
+      }
+    },
     "enableWaveExecution": {
       "type": "bool",
       "defaultValue": true,
@@ -168,21 +177,21 @@
     },
     "waveCapabilityId": {
       "type": "string",
-      "defaultValue": "e06541a00d63da1033a5eeaa163ad01f8c96436c4c63566477731ce580397b42",
+      "defaultValue": "a3392219c5afe5b290d29f218237139ee6a49e69334df5bcc4e2cb5edb0859f4",
       "metadata": {
         "description": "Exact-image capability ID. Fresh wave activation requires the seeded release certificate; never leave empty."
       }
     },
     "waveCompatibleCapabilities": {
       "type": "string",
-      "defaultValue": "46a97224e1c89ab36103a0e450265e648118d4e9d6e8bc26682305ea50aa4458,4ad5fc0c0d53c75c063868846e002a900962745edaad0eae13beb05f001d4ccd,a944595f8cbdc66f7a18ae9cb037def36d177fb209a2b4656e23efe2bbfe52c4,b7f6d1be1855afa55b795ba92db3c0dc8506516ebd734aeda9230d7e0a202c2b,b51147093781c7df913084b936ed6dc59875fce9f3a7f2e13f0bcd3f9d25a207,efe0433585a946dff449bae7f60b7bfff514e1a2d8b489dffe2ec45064c545df,637f76e35462f39e574daa253a052a853139ad633bf94f7c684df103487bd7af,7dcd00d7cba584e0eb0b849e9d9f4ef76a6fcc36afd5ef2249014e6ec2bbde32",
+      "defaultValue": "e8f8cca4a9cfd25cebef4e3f289b2ebca6825f56137957b08e57ff99f4a19362,7cba50a69ee4630bde1ca6ff2884648d24945512544f1df76fc0b2f2ce9bfcb2,422055bd4b7e8a918342c255580baf369a3b32421c8b7444c7349cc0bd13ddf6,b111e2bfff409a536071bdbc89f0321c9249743c0dc4486e0009b1a0da6bba3a,b24701464e8a754d7a09b87e42f8f5a6f3e8e5504c727fdc97e370626b224006,d715bd1dfd346d8758cc94e858b187967f28ff1f69c048c5fa520293f07341ba,cbe86c3edb95a7ae4cf253c19ad8cecc6d3fbcc1bc022556606c4e9d0f2c27d5,e06541a00d63da1033a5eeaa163ad01f8c96436c4c63566477731ce580397b42",
       "metadata": {
         "description": "Earlier release certificates this release may replace in place (set by the release pin job)."
       }
     },
     "waveSourceCommit": {
       "type": "string",
-      "defaultValue": "83ca5a6cb57fe3a40726fc4439b76bc99be3e30a",
+      "defaultValue": "8d1cdf7224447f721405dea64b5291c14956b772",
       "metadata": {
         "description": "Source commit of the pinned release (set by the release pin job)."
       }
@@ -336,6 +345,9 @@
           "uploadConcurrentRequests": {
             "value": "[parameters('uploadConcurrentRequests')]"
           },
+          "visionModelThreads": {
+            "value": "[parameters('visionModelThreads')]"
+          },
           "uploadMaxReplicas": {
             "value": "[parameters('uploadMaxReplicas')]"
           },
@@ -377,7 +389,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.37.4.10188",
-              "templateHash": "2383065096735330277"
+              "templateHash": "9035503731100932964"
             }
           },
           "parameters": {
@@ -459,21 +471,21 @@
             },
             "coreImage": {
               "type": "string",
-              "defaultValue": "ghcr.io/git4rajat/photostore-backend@sha256:1f03294619e316ccca788743749a1cfd90e23eb7445fd16756ebfc2299a4496a",
+              "defaultValue": "ghcr.io/git4rajat/photostore-backend@sha256:72e9db2b5a19302be9d86c402c4dd149d9c6a8e6811d24a8ddf42e0e81a62155",
               "metadata": {
                 "description": "Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest."
               }
             },
             "webImage": {
               "type": "string",
-              "defaultValue": "ghcr.io/git4rajat/photostore-frontend@sha256:0c2e8a97b67c113da5209f87d38cba172430b3a3c24a23eba1080794d4215ba1",
+              "defaultValue": "ghcr.io/git4rajat/photostore-frontend@sha256:2e973317cf7bd0dad49addec3966373d18e7d5f673c1a57e5a1974ef9efc2d9c",
               "metadata": {
                 "description": "Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above."
               }
             },
             "visionImage": {
               "type": "string",
-              "defaultValue": "ghcr.io/git4rajat/photostore-ipworker@sha256:a7ce617cecf8631ea3188fc861711cdc187072420a611a3c64079b7c616e19c3",
+              "defaultValue": "ghcr.io/git4rajat/photostore-ipworker@sha256:c9afef5eeaf424a994ccaa211b842ef420cc0fed4c331c72ffcdc8f7a928930c",
               "metadata": {
                 "description": "Public vision (server-side image processing) image. Only pulled/deployed when processingMode is \"backend\" or \"both\". Separate from coreImage (unlike the clustering `cluster` role, which reuses it) because vision needs torch/open_clip/onnxruntime/opencv/mediapipe/tesseract -- multiple GB of extra weight that would slow every core/cluster cold start if bundled into their shared image. Same digest-pinning guidance as coreImage applies."
               }
@@ -531,6 +543,15 @@
                 "description": "Upload app: maximum replicas. Live QA value after the 2026-11-22 portal change."
               }
             },
+            "visionModelThreads": {
+              "type": "int",
+              "defaultValue": 1,
+              "minValue": 1,
+              "maxValue": 16,
+              "metadata": {
+                "description": "Vision: intra-op threads per model call (IPWORK_MODEL_THREADS), also the OMP/OpenBLAS thread caps. Keep 1: measured 2026-11-26 at 2 vCPU with IPWORKER_CONCURRENCY=5, 2 threads cost about 22% of files per hour and 40% more CPU per file, because the cores are already about 84% busy across the concurrent source threads. Raise only together with more vCPU, after a live test."
+              }
+            },
             "enableWaveExecution": {
               "type": "bool",
               "defaultValue": true,
@@ -547,21 +568,21 @@
             },
             "waveCapabilityId": {
               "type": "string",
-              "defaultValue": "e06541a00d63da1033a5eeaa163ad01f8c96436c4c63566477731ce580397b42",
+              "defaultValue": "a3392219c5afe5b290d29f218237139ee6a49e69334df5bcc4e2cb5edb0859f4",
               "metadata": {
                 "description": "Exact-image capability ID. Fresh wave activation requires the seeded release certificate; never leave empty."
               }
             },
             "waveCompatibleCapabilities": {
               "type": "string",
-              "defaultValue": "46a97224e1c89ab36103a0e450265e648118d4e9d6e8bc26682305ea50aa4458,4ad5fc0c0d53c75c063868846e002a900962745edaad0eae13beb05f001d4ccd,a944595f8cbdc66f7a18ae9cb037def36d177fb209a2b4656e23efe2bbfe52c4,b7f6d1be1855afa55b795ba92db3c0dc8506516ebd734aeda9230d7e0a202c2b,b51147093781c7df913084b936ed6dc59875fce9f3a7f2e13f0bcd3f9d25a207,efe0433585a946dff449bae7f60b7bfff514e1a2d8b489dffe2ec45064c545df,637f76e35462f39e574daa253a052a853139ad633bf94f7c684df103487bd7af,7dcd00d7cba584e0eb0b849e9d9f4ef76a6fcc36afd5ef2249014e6ec2bbde32",
+              "defaultValue": "e8f8cca4a9cfd25cebef4e3f289b2ebca6825f56137957b08e57ff99f4a19362,7cba50a69ee4630bde1ca6ff2884648d24945512544f1df76fc0b2f2ce9bfcb2,422055bd4b7e8a918342c255580baf369a3b32421c8b7444c7349cc0bd13ddf6,b111e2bfff409a536071bdbc89f0321c9249743c0dc4486e0009b1a0da6bba3a,b24701464e8a754d7a09b87e42f8f5a6f3e8e5504c727fdc97e370626b224006,d715bd1dfd346d8758cc94e858b187967f28ff1f69c048c5fa520293f07341ba,cbe86c3edb95a7ae4cf253c19ad8cecc6d3fbcc1bc022556606c4e9d0f2c27d5,e06541a00d63da1033a5eeaa163ad01f8c96436c4c63566477731ce580397b42",
               "metadata": {
                 "description": "Earlier release certificates this release may replace in place (set by the release pin job)."
               }
             },
             "waveSourceCommit": {
               "type": "string",
-              "defaultValue": "83ca5a6cb57fe3a40726fc4439b76bc99be3e30a",
+              "defaultValue": "8d1cdf7224447f721405dea64b5291c14956b772",
               "metadata": {
                 "description": "Source commit of the pinned release (set by the release pin job)."
               }
@@ -1747,7 +1768,7 @@
                           "mountPath": "/mnt/photostore/shared"
                         }
                       ],
-                      "env": "[concat(createArray(createObject('name', 'SEMANTIC_TEXT_EMBEDDING_ENABLED', 'value', if(parameters('semanticTextEmbeddingEnabled'), 'true', 'false')), createObject('name', 'UPLOAD_WAVE_BOOTSTRAP_PENDING', 'value', if(parameters('waveBootstrapPending'), 'true', 'false')), createObject('name', 'UPLOAD_WAVE_EXECUTION_ENABLED', 'value', if(parameters('enableWaveExecution'), 'true', 'false')), createObject('name', 'UPLOAD_WAVE_NEW_LIBRARIES_ENABLED', 'value', if(parameters('enableNewWaveLibraries'), 'true', 'false')), createObject('name', 'UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED', 'value', if(or(parameters('enableWaveExecution'), parameters('enableNewWaveLibraries')), 'true', 'false')), createObject('name', 'PROCESSING_GENERATION_ENFORCEMENT_ENABLED', 'value', if(or(parameters('enableWaveExecution'), parameters('enableNewWaveLibraries')), 'true', 'false')), createObject('name', 'UPLOAD_WAVE_CAPABILITY_ID', 'value', parameters('waveCapabilityId')), createObject('name', 'UPLOAD_WAVE_COMPATIBLE_CAPABILITIES', 'value', parameters('waveCompatibleCapabilities')), createObject('name', 'UPLOAD_WAVE_SOURCE_COMMIT', 'value', parameters('waveSourceCommit')), createObject('name', 'UPLOAD_WAVE_CORE_IMAGE', 'value', parameters('coreImage')), createObject('name', 'UPLOAD_WAVE_VISION_IMAGE', 'value', parameters('visionImage')), createObject('name', 'UPLOAD_WAVE_AUTO_BOOTSTRAP', 'value', if(and(parameters('enableNewWaveLibraries'), not(parameters('waveBootstrapPending'))), 'true', 'false')), createObject('name', 'INDEX_EVENTS_ENDPOINT', 'value', if(parameters('enableIndexPush'), format('https://{0}', reference(resourceId('Microsoft.SignalRService/webPubSub', format('{0}-index-events', parameters('appName'))), '2024-03-01').hostName), '')), createObject('name', 'INDEX_MAINTENANCE_QUEUE_NAME', 'value', 'photostore-index-maintenance'), createObject('name', 'INDEX_MAINTENANCE_DEFERRED_QUEUE_NAME', 'value', 'photostore-index-maintenance-deferred'), createObject('name', 'IPWORKER_DEFERRED_QUEUE_NAME', 'value', 'photostore-ipwork-deferred'), createObject('name', 'INDEX_BUILD_ROLES', 'value', 'index-worker'), createObject('name', 'INLINE_INDEX_MERGE_ENABLED', 'value', 'true'), createObject('name', 'INLINE_INDEX_MERGE_WORKERS', 'value', '2'), createObject('name', 'INLINE_INDEX_MERGE_QUEUE_SIZE', 'value', '32'), createObject('name', 'INLINE_INDEX_MERGE_MAX_ROWS', 'value', '5000'), createObject('name', 'INLINE_INDEX_MERGE_BACKSTOP_DELAY_SECONDS', 'value', '20'), createObject('name', 'STORAGE_ACCOUNT_NAME', 'value', variables('storageAccountName')), createObject('name', 'USE_MANAGED_IDENTITY', 'value', 'true'), createObject('name', 'MEDIA_URL_MODE', 'value', 'sas'), createObject('name', 'MAX_UPLOAD_FILE_BYTES', 'value', '5368709120'), createObject('name', 'BLOB_IMAGE_CONTAINER', 'value', 'images'), createObject('name', 'BLOB_THUMBNAIL_CONTAINER', 'value', 'thumbnails'), createObject('name', 'BLOB_COVER_CONTAINER', 'value', 'covers'), createObject('name', 'METADATA_TABLE', 'value', 'photometadata'), createObject('name', 'ALBUMS_TABLE', 'value', 'photoalbums'), createObject('name', 'PUBLIC_ALBUM_ATTEMPTS_TABLE', 'value', 'publicalbumattempts'), createObject('name', 'ALLOWED_ORIGINS', 'value', '*'), createObject('name', 'AUTH_REQUIRED', 'value', 'true'), createObject('name', 'AUTH_MODE', 'value', 'password'), createObject('name', 'OWNER_EMAIL', 'value', parameters('adminEmail')), createObject('name', 'OWNER_SEED_DISABLED', 'value', if(parameters('upgradeExisting'), 'true', 'false')), createObject('name', 'ACS_SENDER_ADDRESS', 'value', format('DoNotReply@{0}', reference(resourceId('Microsoft.Communication/emailServices/domains', format('{0}-email', parameters('appName')), 'AzureManagedDomain'), '2023-04-01').fromSenderDomain)), createObject('name', 'PUBLIC_APP_BASE_URL', 'value', format('https://{0}.{1}', variables('webAppName'), reference(resourceId('Microsoft.App/managedEnvironments', variables('environmentName')), '2024-03-01').defaultDomain)), createObject('name', 'SPA_BASE_URL', 'value', format('https://{0}.{1}', variables('webAppName'), reference(resourceId('Microsoft.App/managedEnvironments', variables('environmentName')), '2024-03-01').defaultDomain)), createObject('name', 'SHARE_SNAPSHOT_WEB_URL', 'value', if(parameters('enableShareSnapshot'), reference(resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName')), '2023-05-01').primaryEndpoints.web, '')), createObject('name', 'AZURE_SUBSCRIPTION_ID', 'value', subscription().subscriptionId), createObject('name', 'PROCESSING_MODE', 'value', parameters('processingMode')), createObject('name', 'BROWSER_UPLOAD_PREPARATION', 'value', if(parameters('browserUploadPreparation'), 'true', 'false')), createObject('name', 'IPWORK_REUSE_PREVIEW', 'value', if(parameters('browserUploadPreparation'), 'true', 'false')), createObject('name', 'IPWORK_REUSE_EXIF', 'value', if(parameters('browserUploadPreparation'), 'true', 'false')), createObject('name', 'IPWORK_REUSE_METADATA_PACKET', 'value', if(parameters('browserUploadPreparation'), 'true', 'false')), createObject('name', 'IPWORK_SHARED_DECODE', 'value', if(parameters('browserUploadPreparation'), 'true', 'false')), createObject('name', 'FACE_CLUSTER_EMBEDDING_VERSION', 'value', 'browser-adaface-ir101-v1-fixed'), createObject('name', 'PEOPLE_CLUSTER_EPS_2PT', 'value', '0.60'), createObject('name', 'FACE_CLUSTER_EMBEDDING_DIMENSIONS', 'value', '512'), createObject('name', 'SUSPICIOUS_FACE_CONFIDENCE', 'value', '0.55'), createObject('name', 'FACE_MIN_STORE_CONFIDENCE', 'value', '0.30'), createObject('name', 'FACE_LOW_CONFIDENCE_REJECT_BELOW', 'value', '0.36'), createObject('name', 'FACE_LOW_CONFIDENCE_MAX_AREA_RATIO', 'value', '0.08'), createObject('name', 'FACE_LOW_CONFIDENCE_MAX_SIDE_RATIO', 'value', '0.42'), createObject('name', 'PEOPLE_CLUSTER_PRESET', 'value', 'loose'), createObject('name', 'PEOPLE_CLUSTER_EPS', 'value', '0.42'), createObject('name', 'PEOPLE_CLUSTER_ABSOLUTE_MAX_PAIR_DISTANCE', 'value', '0.40'), createObject('name', 'PEOPLE_CLUSTER_MAX_PAIR_DISTANCE', 'value', '0.40'), createObject('name', 'PEOPLE_MATCH_THRESHOLD', 'value', '0.60'), createObject('name', 'PEOPLE_CLUSTER_ASSIGN_THRESHOLD', 'value', '0.58'), createObject('name', 'MIN_AUTO_FACE_MERGE_SIMILARITY', 'value', '0.58'), createObject('name', 'PEOPLE_PROPAGATE_AUTO_THRESHOLD', 'value', '0.74'), createObject('name', 'PEOPLE_PROPAGATE_REVIEW_THRESHOLD', 'value', '0.58'), createObject('name', 'MAPS_ON_UPLOAD', 'value', 'true'), createObject('name', 'MAPS_QUEUE_ON_UPLOAD', 'value', 'true'), createObject('name', 'PEOPLE_CLUSTER_MAINTENANCE_COOLDOWN_SECONDS', 'value', '1800')), createArray(createObject('name', 'APP_ROLE', 'value', 'vision'), createObject('name', 'UPLOAD_WAVE_DEPLOYMENT_ID', 'value', parameters('visionImage')), createObject('name', 'IPWORKER_POLL_SECONDS', 'value', '2'), createObject('name', 'CLUSTER_BUFFER_CHECKPOINT_DIR', 'value', '/mnt/photostore/shared/cluster-buffers'), createObject('name', 'IPWORKER_CONCURRENCY', 'value', '3'), createObject('name', 'OMP_THREAD_LIMIT', 'value', '1'), createObject('name', 'OPENBLAS_NUM_THREADS', 'value', '1'), createObject('name', 'IPWORK_CLIP_ONNX', 'value', 'true'), createObject('name', 'IPWORKER_VISIBILITY_TIMEOUT_SECONDS', 'value', '300'), createObject('name', 'IPWORKER_MAX_RETRIES', 'value', '5'), createObject('name', 'PEOPLE_SCAN_CACHE_TTL_SECONDS', 'value', '120'), createObject('name', 'IPWORK_SWEEP_INTERVAL_SECONDS', 'value', '432000'), createObject('name', 'SESSION_SECRET', 'secretRef', 'session-secret'), createObject('name', 'INDEXER_INTERNAL_URL', 'value', format('https://{0}', reference(resourceId('Microsoft.App/containerApps', variables('indexerAppName')), '2025-01-01').configuration.ingress.fqdn))))]"
+                      "env": "[concat(createArray(createObject('name', 'SEMANTIC_TEXT_EMBEDDING_ENABLED', 'value', if(parameters('semanticTextEmbeddingEnabled'), 'true', 'false')), createObject('name', 'UPLOAD_WAVE_BOOTSTRAP_PENDING', 'value', if(parameters('waveBootstrapPending'), 'true', 'false')), createObject('name', 'UPLOAD_WAVE_EXECUTION_ENABLED', 'value', if(parameters('enableWaveExecution'), 'true', 'false')), createObject('name', 'UPLOAD_WAVE_NEW_LIBRARIES_ENABLED', 'value', if(parameters('enableNewWaveLibraries'), 'true', 'false')), createObject('name', 'UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED', 'value', if(or(parameters('enableWaveExecution'), parameters('enableNewWaveLibraries')), 'true', 'false')), createObject('name', 'PROCESSING_GENERATION_ENFORCEMENT_ENABLED', 'value', if(or(parameters('enableWaveExecution'), parameters('enableNewWaveLibraries')), 'true', 'false')), createObject('name', 'UPLOAD_WAVE_CAPABILITY_ID', 'value', parameters('waveCapabilityId')), createObject('name', 'UPLOAD_WAVE_COMPATIBLE_CAPABILITIES', 'value', parameters('waveCompatibleCapabilities')), createObject('name', 'UPLOAD_WAVE_SOURCE_COMMIT', 'value', parameters('waveSourceCommit')), createObject('name', 'UPLOAD_WAVE_CORE_IMAGE', 'value', parameters('coreImage')), createObject('name', 'UPLOAD_WAVE_VISION_IMAGE', 'value', parameters('visionImage')), createObject('name', 'UPLOAD_WAVE_AUTO_BOOTSTRAP', 'value', if(and(parameters('enableNewWaveLibraries'), not(parameters('waveBootstrapPending'))), 'true', 'false')), createObject('name', 'INDEX_EVENTS_ENDPOINT', 'value', if(parameters('enableIndexPush'), format('https://{0}', reference(resourceId('Microsoft.SignalRService/webPubSub', format('{0}-index-events', parameters('appName'))), '2024-03-01').hostName), '')), createObject('name', 'INDEX_MAINTENANCE_QUEUE_NAME', 'value', 'photostore-index-maintenance'), createObject('name', 'INDEX_MAINTENANCE_DEFERRED_QUEUE_NAME', 'value', 'photostore-index-maintenance-deferred'), createObject('name', 'IPWORKER_DEFERRED_QUEUE_NAME', 'value', 'photostore-ipwork-deferred'), createObject('name', 'INDEX_BUILD_ROLES', 'value', 'index-worker'), createObject('name', 'INLINE_INDEX_MERGE_ENABLED', 'value', 'true'), createObject('name', 'INLINE_INDEX_MERGE_WORKERS', 'value', '2'), createObject('name', 'INLINE_INDEX_MERGE_QUEUE_SIZE', 'value', '32'), createObject('name', 'INLINE_INDEX_MERGE_MAX_ROWS', 'value', '5000'), createObject('name', 'INLINE_INDEX_MERGE_BACKSTOP_DELAY_SECONDS', 'value', '20'), createObject('name', 'STORAGE_ACCOUNT_NAME', 'value', variables('storageAccountName')), createObject('name', 'USE_MANAGED_IDENTITY', 'value', 'true'), createObject('name', 'MEDIA_URL_MODE', 'value', 'sas'), createObject('name', 'MAX_UPLOAD_FILE_BYTES', 'value', '5368709120'), createObject('name', 'BLOB_IMAGE_CONTAINER', 'value', 'images'), createObject('name', 'BLOB_THUMBNAIL_CONTAINER', 'value', 'thumbnails'), createObject('name', 'BLOB_COVER_CONTAINER', 'value', 'covers'), createObject('name', 'METADATA_TABLE', 'value', 'photometadata'), createObject('name', 'ALBUMS_TABLE', 'value', 'photoalbums'), createObject('name', 'PUBLIC_ALBUM_ATTEMPTS_TABLE', 'value', 'publicalbumattempts'), createObject('name', 'ALLOWED_ORIGINS', 'value', '*'), createObject('name', 'AUTH_REQUIRED', 'value', 'true'), createObject('name', 'AUTH_MODE', 'value', 'password'), createObject('name', 'OWNER_EMAIL', 'value', parameters('adminEmail')), createObject('name', 'OWNER_SEED_DISABLED', 'value', if(parameters('upgradeExisting'), 'true', 'false')), createObject('name', 'ACS_SENDER_ADDRESS', 'value', format('DoNotReply@{0}', reference(resourceId('Microsoft.Communication/emailServices/domains', format('{0}-email', parameters('appName')), 'AzureManagedDomain'), '2023-04-01').fromSenderDomain)), createObject('name', 'PUBLIC_APP_BASE_URL', 'value', format('https://{0}.{1}', variables('webAppName'), reference(resourceId('Microsoft.App/managedEnvironments', variables('environmentName')), '2024-03-01').defaultDomain)), createObject('name', 'SPA_BASE_URL', 'value', format('https://{0}.{1}', variables('webAppName'), reference(resourceId('Microsoft.App/managedEnvironments', variables('environmentName')), '2024-03-01').defaultDomain)), createObject('name', 'SHARE_SNAPSHOT_WEB_URL', 'value', if(parameters('enableShareSnapshot'), reference(resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName')), '2023-05-01').primaryEndpoints.web, '')), createObject('name', 'AZURE_SUBSCRIPTION_ID', 'value', subscription().subscriptionId), createObject('name', 'PROCESSING_MODE', 'value', parameters('processingMode')), createObject('name', 'BROWSER_UPLOAD_PREPARATION', 'value', if(parameters('browserUploadPreparation'), 'true', 'false')), createObject('name', 'IPWORK_REUSE_PREVIEW', 'value', if(parameters('browserUploadPreparation'), 'true', 'false')), createObject('name', 'IPWORK_REUSE_EXIF', 'value', if(parameters('browserUploadPreparation'), 'true', 'false')), createObject('name', 'IPWORK_REUSE_METADATA_PACKET', 'value', if(parameters('browserUploadPreparation'), 'true', 'false')), createObject('name', 'IPWORK_SHARED_DECODE', 'value', if(parameters('browserUploadPreparation'), 'true', 'false')), createObject('name', 'FACE_CLUSTER_EMBEDDING_VERSION', 'value', 'browser-adaface-ir101-v1-fixed'), createObject('name', 'PEOPLE_CLUSTER_EPS_2PT', 'value', '0.60'), createObject('name', 'FACE_CLUSTER_EMBEDDING_DIMENSIONS', 'value', '512'), createObject('name', 'SUSPICIOUS_FACE_CONFIDENCE', 'value', '0.55'), createObject('name', 'FACE_MIN_STORE_CONFIDENCE', 'value', '0.30'), createObject('name', 'FACE_LOW_CONFIDENCE_REJECT_BELOW', 'value', '0.36'), createObject('name', 'FACE_LOW_CONFIDENCE_MAX_AREA_RATIO', 'value', '0.08'), createObject('name', 'FACE_LOW_CONFIDENCE_MAX_SIDE_RATIO', 'value', '0.42'), createObject('name', 'PEOPLE_CLUSTER_PRESET', 'value', 'loose'), createObject('name', 'PEOPLE_CLUSTER_EPS', 'value', '0.42'), createObject('name', 'PEOPLE_CLUSTER_ABSOLUTE_MAX_PAIR_DISTANCE', 'value', '0.40'), createObject('name', 'PEOPLE_CLUSTER_MAX_PAIR_DISTANCE', 'value', '0.40'), createObject('name', 'PEOPLE_MATCH_THRESHOLD', 'value', '0.60'), createObject('name', 'PEOPLE_CLUSTER_ASSIGN_THRESHOLD', 'value', '0.58'), createObject('name', 'MIN_AUTO_FACE_MERGE_SIMILARITY', 'value', '0.58'), createObject('name', 'PEOPLE_PROPAGATE_AUTO_THRESHOLD', 'value', '0.74'), createObject('name', 'PEOPLE_PROPAGATE_REVIEW_THRESHOLD', 'value', '0.58'), createObject('name', 'MAPS_ON_UPLOAD', 'value', 'true'), createObject('name', 'MAPS_QUEUE_ON_UPLOAD', 'value', 'true'), createObject('name', 'PEOPLE_CLUSTER_MAINTENANCE_COOLDOWN_SECONDS', 'value', '1800')), createArray(createObject('name', 'APP_ROLE', 'value', 'vision'), createObject('name', 'UPLOAD_WAVE_DEPLOYMENT_ID', 'value', parameters('visionImage')), createObject('name', 'IPWORKER_POLL_SECONDS', 'value', '2'), createObject('name', 'CLUSTER_BUFFER_CHECKPOINT_DIR', 'value', '/mnt/photostore/shared/cluster-buffers'), createObject('name', 'IPWORKER_CONCURRENCY', 'value', '5'), createObject('name', 'OMP_THREAD_LIMIT', 'value', string(parameters('visionModelThreads'))), createObject('name', 'OPENBLAS_NUM_THREADS', 'value', string(parameters('visionModelThreads'))), createObject('name', 'IPWORK_MODEL_THREADS', 'value', string(parameters('visionModelThreads'))), createObject('name', 'IPWORK_CLIP_ONNX', 'value', 'true'), createObject('name', 'IPWORKER_VISIBILITY_TIMEOUT_SECONDS', 'value', '300'), createObject('name', 'IPWORKER_MAX_RETRIES', 'value', '5'), createObject('name', 'PEOPLE_SCAN_CACHE_TTL_SECONDS', 'value', '120'), createObject('name', 'IPWORK_SWEEP_INTERVAL_SECONDS', 'value', '432000'), createObject('name', 'SESSION_SECRET', 'secretRef', 'session-secret'), createObject('name', 'INDEXER_INTERNAL_URL', 'value', format('https://{0}', reference(resourceId('Microsoft.App/containerApps', variables('indexerAppName')), '2025-01-01').configuration.ingress.fqdn))))]"
                     }
                   ],
                   "volumes": [

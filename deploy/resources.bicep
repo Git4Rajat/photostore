@@ -11,7 +11,9 @@
 //     metadata tables are created automatically by the app on first use
 //   - dedicated Azure Files storage for worker FAISS checkpoints
 //   - a Container Apps environment (+ Log Analytics workspace)
-//   - backend, frontend, and worker container apps
+//   - container apps for each role (one image for the Python roles, selected by
+//     APP_ROLE): core, upload, indexer, index-worker (or a sidecar in indexer),
+//     recovery, archive, cluster and vision, plus the web SPA
 //   - role assignments so the apps reach storage via managed identity
 //
 // Sign-in uses a single owner email + password that you set right here in the
@@ -59,13 +61,13 @@ param processingMode string = 'backend'
 param browserUploadPreparation bool = true
 
 @description('Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest.')
-param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:1f03294619e316ccca788743749a1cfd90e23eb7445fd16756ebfc2299a4496a'
+param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:72e9db2b5a19302be9d86c402c4dd149d9c6a8e6811d24a8ddf42e0e81a62155'
 
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
-param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:0c2e8a97b67c113da5209f87d38cba172430b3a3c24a23eba1080794d4215ba1'
+param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:2e973317cf7bd0dad49addec3966373d18e7d5f673c1a57e5a1974ef9efc2d9c'
 
 @description('Public vision (server-side image processing) image. Only pulled/deployed when processingMode is "backend" or "both". Separate from coreImage (unlike the clustering `cluster` role, which reuses it) because vision needs torch/open_clip/onnxruntime/opencv/mediapipe/tesseract -- multiple GB of extra weight that would slow every core/cluster cold start if bundled into their shared image. Same digest-pinning guidance as coreImage applies.')
-param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:a7ce617cecf8631ea3188fc861711cdc187072420a611a3c64079b7c616e19c3'
+param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:c9afef5eeaf424a994ccaa211b842ef420cc0fed4c331c72ffcdc8f7a928930c'
 
 @description('Quota in GiB for the dedicated clustering FAISS checkpoint SMB share. Local SQLite/work files remain on ephemeral storage.')
 @minValue(1)
@@ -94,17 +96,22 @@ param uploadConcurrentRequests int = 32
 @maxValue(30)
 param uploadMaxReplicas int = 2
 
+@description('Vision: intra-op threads per model call (IPWORK_MODEL_THREADS), also the OMP/OpenBLAS thread caps. Keep 1: measured 2026-11-26 at 2 vCPU with IPWORKER_CONCURRENCY=5, 2 threads cost about 22% of files per hour and 40% more CPU per file, because the cores are already about 84% busy across the concurrent source threads. Raise only together with more vCPU, after a live test.')
+@minValue(1)
+@maxValue(16)
+param visionModelThreads int = 1
+
 @description('Enable qualified wave execution after certificate seeding; fresh installs use deploy/fresh_wave.py.')
 param enableWaveExecution bool = true
 @description('Enroll newly created empty libraries only. Existing libraries never change ownership.')
 param enableNewWaveLibraries bool = true
 @description('Exact-image capability ID. Fresh wave activation requires the seeded release certificate; never leave empty.')
-param waveCapabilityId string = 'e06541a00d63da1033a5eeaa163ad01f8c96436c4c63566477731ce580397b42'
+param waveCapabilityId string = 'a3392219c5afe5b290d29f218237139ee6a49e69334df5bcc4e2cb5edb0859f4'
 
 @description('Earlier release certificates this release may replace in place (set by the release pin job).')
-param waveCompatibleCapabilities string = '46a97224e1c89ab36103a0e450265e648118d4e9d6e8bc26682305ea50aa4458,4ad5fc0c0d53c75c063868846e002a900962745edaad0eae13beb05f001d4ccd,a944595f8cbdc66f7a18ae9cb037def36d177fb209a2b4656e23efe2bbfe52c4,b7f6d1be1855afa55b795ba92db3c0dc8506516ebd734aeda9230d7e0a202c2b,b51147093781c7df913084b936ed6dc59875fce9f3a7f2e13f0bcd3f9d25a207,efe0433585a946dff449bae7f60b7bfff514e1a2d8b489dffe2ec45064c545df,637f76e35462f39e574daa253a052a853139ad633bf94f7c684df103487bd7af,7dcd00d7cba584e0eb0b849e9d9f4ef76a6fcc36afd5ef2249014e6ec2bbde32'
+param waveCompatibleCapabilities string = 'e8f8cca4a9cfd25cebef4e3f289b2ebca6825f56137957b08e57ff99f4a19362,7cba50a69ee4630bde1ca6ff2884648d24945512544f1df76fc0b2f2ce9bfcb2,422055bd4b7e8a918342c255580baf369a3b32421c8b7444c7349cc0bd13ddf6,b111e2bfff409a536071bdbc89f0321c9249743c0dc4486e0009b1a0da6bba3a,b24701464e8a754d7a09b87e42f8f5a6f3e8e5504c727fdc97e370626b224006,d715bd1dfd346d8758cc94e858b187967f28ff1f69c048c5fa520293f07341ba,cbe86c3edb95a7ae4cf253c19ad8cecc6d3fbcc1bc022556606c4e9d0f2c27d5,e06541a00d63da1033a5eeaa163ad01f8c96436c4c63566477731ce580397b42'
 @description('Source commit of the pinned release (set by the release pin job).')
-param waveSourceCommit string = '83ca5a6cb57fe3a40726fc4439b76bc99be3e30a'
+param waveSourceCommit string = '8d1cdf7224447f721405dea64b5291c14956b772'
 @description('Fresh-install preparation only: block upload intake and run certificate seeding as a manual recovery job. Activate only after that job succeeds.')
 param waveBootstrapPending bool = false
 @description('Have Vision encode a text vector of each photo description while processing (about 126 ms per photo). Off by default: search ranks on the image vector and the indexes rebuild any text vector they need.')
@@ -1942,7 +1949,13 @@ resource vision 'Microsoft.App/containerApps@2025-01-01' = if (deployVision) {
             // (was still '2' in bicep -- drift corrected 2026-10-30). Retest and
             // consider returning to 2 if apply/persistence gets much faster
             // under the same 2 vCPU quota.
-            { name: 'IPWORKER_CONCURRENCY', value: '3' }
+            // Raised to 5 on 2026-11-26 after matched Azure waves on 2 vCPU /
+            // 4 GiB (about 10k photos each): 3 -> ~7.3k photos/h, 4 -> ~8.7k,
+            // 5 -> ~9.2k, and 5 reproduced at 211 photos per attempt-minute on
+            // both 2 and 4 vCPU. 4 vCPU with 10/16/20 workers gave no more
+            // (the single vision process is the ceiling) and 16+ was slower
+            // from CLIP lock queueing, so 5 is the setting for 2 vCPU / 4 GiB.
+            { name: 'IPWORKER_CONCURRENCY', value: '5' }
             // Confirmed live 2026-08-27: this image's tesseract build spawns
             // multiple OS threads per image_to_string() call by default (no
             // prior thread cap existed anywhere in this Dockerfile/entrypoint).
@@ -1956,13 +1969,15 @@ resource vision 'Microsoft.App/containerApps@2025-01-01' = if (deployVision) {
             // thumbnail_status='done' done-delta method used to validate the
             // concurrency fix. No correctness impact -- purely how many OS
             // threads one call spawns, not what it returns.
-            { name: 'OMP_THREAD_LIMIT', value: '1' }
+            { name: 'OMP_THREAD_LIMIT', value: string(visionModelThreads) }
             // Separate from Tesseract's OpenMP cap: NumPy/SciPy/OpenCV use
             // OpenBLAS pools. Matched two-CPU runs measured 29.5% less stage
             // wall time at one BLAS thread, with identical outputs on 48 inputs.
             // Keep aligned with the Vision image default; this single-thread cap
             // is what makes IPWORKER_CONCURRENCY=3 safe on 2 vCPU.
-            { name: 'OPENBLAS_NUM_THREADS', value: '1' }
+            { name: 'OPENBLAS_NUM_THREADS', value: string(visionModelThreads) }
+            // Model intra-op threads (backend/model_threads.py): 1 unless a live test says otherwise.
+            { name: 'IPWORK_MODEL_THREADS', value: string(visionModelThreads) }
             // Run the per-image CLIP image/text encode through a one-thread FP32
             // ONNX session instead of PyTorch (backend/vision_utils.py). Same
             // weights, preprocessing, normalization and shared model lock; a

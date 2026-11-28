@@ -1,3 +1,4 @@
+import { perf } from './perf';
 import { waveParentFor, recordWaveItemResolved, waveParentResolved, waveSelectionSession, waveFileBelongs, loadWaveOperation, retireWaveOperation, type Operation } from './uploadWaveOperations';
 import { sessionScope } from './sessionScope';
 import type { PersistedUploadFile, PersistedUploadSession } from '../types/browserProcessing';
@@ -157,12 +158,17 @@ export const registerWaveItemsBatch = async (
     // refill for future files.
     const needsRegistration = files.some(file => waveFileBelongs(session, file)
         && !state.registeredItems.has(file.waveItemKey || file.key));
+    const registerStartedAt = Date.now();
     const registration = needsRegistration ? state.registrationPending.then(async () => {
         // Compute this inside the chain. A preceding look-ahead or init batch
         // may have admitted some of the same files while this caller waited.
         const items = files.filter(file => waveFileBelongs(session, file))
             .map(file => ({ itemId: file.waveItemKey || file.key, filename: file.name }))
             .filter(item => !state.registeredItems.has(item.itemId));
+        const queuedMs = Date.now() - registerStartedAt;
+        // Who is registering and how much: the look-ahead (identities not
+        // requested) or an init batch falling back to its own files.
+        perf.recordSpan(`upload.wave.register.${includeIdentities ? 'init' : 'ahead'}`, queuedMs, { n: items.length, rows: files.length });
         for (let offset = 0; offset < items.length; offset += WAVE_REGISTER_MAX_BATCH) {
             const page = items.slice(offset, offset + WAVE_REGISTER_MAX_BATCH);
             let result;
@@ -193,10 +199,11 @@ export const registerWaveItemsBatch = async (
     // every item again for a return value its caller discards; init batches
     // derive their own small set of transport identities as they start.
     if (!includeIdentities) return out;
-    for (const file of files) {
-        if (!waveFileBelongs(session, file)) continue;
-        out.set(file.key, { waveSessionId: parent.id, waveItemId: await wireItemId(file.waveItemKey || file.key) });
-    }
+    // Hash all of them at once: awaiting one at a time costs an event-loop
+    // turn per file, which on a busy page added up to ~1.5 s per 24-file batch.
+    const members = files.filter(file => waveFileBelongs(session, file));
+    const itemIds = await Promise.all(members.map(file => wireItemId(file.waveItemKey || file.key)));
+    members.forEach((file, index) => out.set(file.key, { waveSessionId: parent.id, waveItemId: itemIds[index] }));
     // Hashing the transport identity yields to the event loop. Cancellation
     // or expiry while it was in flight must not hand back a late binding.
     if (state.expired) throw expiredAdmission();

@@ -74,7 +74,7 @@ import { checkKnownUploadHashes, fetchKnownUploadHashes, requestUploadHashRefres
 import { perf } from '../services/perf';
 import { UploadSessionStore } from '../services/uploadSessionStore';
 import { uploadPreparationLimits } from '../services/uploadPreparationLimits';
-import { UploadPreparationPipeline, preparedThumbnail, type PreparedUpload, type UploadAssetTargets } from '../services/uploadPreparationPipeline';
+import { UploadPreparationPipeline, blobHostGate, BLOB_PRIORITY_SMALL, preparedThumbnail, type PreparedUpload, type UploadAssetTargets } from '../services/uploadPreparationPipeline';
 import type { UploadMetadataDescriptor } from '../utils/uploadMetadata';
 import { prewarmBrowserExifTool } from '../utils/browserExifTool';
 import {
@@ -1307,6 +1307,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         session: PersistedUploadSession;
         totalSize: number;
         sha256: string;
+        queuedAt?: number;
         resolve: (value: any) => void;
         reject: (err: unknown) => void;
     }>>([]);
@@ -2115,8 +2116,10 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                     const id = `stale-upload:${scope}:${notice.sessionId}`;
                     setNotifications(previous => previous.some(item => item.id === id) ? previous : [{
                         id, uploadSessionId: notice.sessionId,
-                        title: 'Previous upload closed after inactivity',
-                        details: `${notice.affectedCount} files did not finish. Completed photos are saved. Retry unfinished files if they are still available on this device.`,
+                        title: 'Upload was terminated incorrectly, starting processing of uploaded photos now.',
+                        details: notice.affectedCount > 0
+                            ? `${notice.affectedCount} files did not finish. Completed photos are saved. Retry unfinished files if they are still available on this device.`
+                            : 'Completed photos are saved.',
                         timestamp: notice.closedAt * 1000, unread: true,
                     }, ...previous].slice(0, MAX_NOTIFICATION_HISTORY));
                 }
@@ -2575,8 +2578,12 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     // registration made startup proportional to file count and an unbounded
     // background pass competed with finalization on the same Table rows.
     const WAVE_STARTUP_ADMISSION_SIZE = 48;
-    const WAVE_ADMISSION_LOW_WATER = 48;
-    const WAVE_ADMISSION_HIGH_WATER = 192;
+    // Refill early enough to outlast a slow registration call. On 2026-11-27
+    // /items calls of ~144 files took 2-9 s on average and up to ~20 s while
+    // finalizes ran; with 48 files of runway (~12 s at ~4 files/s) the window
+    // ran dry and init batches queued behind the call. 144 files is ~36 s.
+    const WAVE_ADMISSION_LOW_WATER = 144;
+    const WAVE_ADMISSION_HIGH_WATER = 288;
 
     const flushInitBatch = (force: boolean) => {
         if (batchInitDebounceTimerRef.current) {
@@ -2600,6 +2607,12 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         }
         const batch = pendingBatchInitRef.current;
         pendingBatchInitRef.current = [];
+        // Where an init batch spends its time, one span per stage: waiting to
+        // be sent (debounce, or the init gate being full), resolving wave
+        // identities, then the request itself (gate slot, retries, round trip).
+        const flushedAt = Date.now();
+        const oldestQueuedAt = Math.min(...batch.map((req) => req.queuedAt ?? flushedAt));
+        perf.recordSpan('upload.init.stage.flush_wait', flushedAt - oldestQueuedAt, { n: batch.length });
         void (async () => {
             // Resolve this batch's wave identities. Live sessions normally
             // registered their full pending manifest before workers started,
@@ -2633,7 +2646,9 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                 }
             }
             const admitted = batch.filter((req) => !waveLiveEnabled() || admissionByKey.has(req.fileMeta.key));
+            perf.recordSpan('upload.init.stage.identity', Date.now() - flushedAt, { n: batch.length });
             if (!admitted.length) return;
+            const requestStartedAt = Date.now();
             runGatedRequestWithRetry(gate, '/upload/init-batch', {
                 files: admitted.map(({ fileMeta, totalSize, sha256 }) => ({ filename: fileMeta.name, totalSize, sha256,
                     ...admissionByKey.get(fileMeta.key),
@@ -2641,6 +2656,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                 })),
             })
                 .then((response) => {
+                    perf.recordSpan('upload.init.stage.request', Date.now() - requestStartedAt, { n: admitted.length });
                     const results = Array.isArray(response?.results) ? response.results : [];
                     admitted.forEach((req, index) => {
                         const result = results[index];
@@ -2671,7 +2687,14 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             if (pendingBatchInitRef.current.some((req) => req.fileMeta.name === fileMeta.name)) {
                 flushInitBatch(true);
             }
-            pendingBatchInitRef.current.push({ fileMeta, session, totalSize, sha256, resolve, reject });
+            // Time from joining the batch to its answer: debounce plus the round trip.
+            const queuedAt = Date.now();
+            const record = () => perf.recordSpan('upload.lane.wait.init_batch', Date.now() - queuedAt);
+            pendingBatchInitRef.current.push({
+                fileMeta, session, totalSize, sha256, queuedAt,
+                resolve: (value: any) => { record(); resolve(value); },
+                reject: (reason: unknown) => { record(); reject(reason); },
+            });
             if (pendingBatchInitRef.current.length >= INIT_BATCH_MAX_SIZE) {
                 flushInitBatch(true);
                 return;
@@ -3630,9 +3653,15 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                     let lastError: unknown = null;
                     for (let attempt = 0; attempt < 3; attempt += 1) {
                         try {
-                            await blockBlobClient.stageBlock(blockId, file.slice(start, end), end - start, {
-                                abortSignal: options?.signal,
-                            });
+                            const connection = await blobHostGate.acquire(options?.signal ?? new AbortController().signal);
+                            if (!connection) throw new Error(UPLOAD_STOPPED_ERROR);
+                            try {
+                                await blockBlobClient.stageBlock(blockId, file.slice(start, end), end - start, {
+                                    abortSignal: options?.signal,
+                                });
+                            } finally {
+                                connection();
+                            }
                             blockIds[blockIndex] = blockId;
                             // committedBytes is a running total (not a contiguous
                             // offset), so it stays monotonic even as blocks finish out
@@ -3691,7 +3720,13 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                             throw new Error(UPLOAD_STOPPED_ERROR);
                         }
                         try {
-                            await blockBlobClient.upload(file, file.size, commitOptions);
+                            const connection = await blobHostGate.acquire(options?.signal ?? new AbortController().signal);
+                            if (!connection) throw new Error(UPLOAD_STOPPED_ERROR);
+                            try {
+                                await blockBlobClient.upload(file, file.size, commitOptions);
+                            } finally {
+                                connection();
+                            }
                             break;
                         } catch (error) {
                             if (isAbortUploadError(error) || !isRetriableUploadError(error) || attempt >= 2) throw error;
@@ -3700,7 +3735,13 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                         }
                     }
                 } else {
-                    await blockBlobClient.commitBlockList(finalBlockIds, commitOptions);
+                    const connection = await blobHostGate.acquire(options?.signal ?? new AbortController().signal, BLOB_PRIORITY_SMALL);
+                    if (!connection) throw new Error(UPLOAD_STOPPED_ERROR);
+                    try {
+                        await blockBlobClient.commitBlockList(finalBlockIds, commitOptions);
+                    } finally {
+                        connection();
+                    }
                 }
             } catch (commitErr) {
                 // abortSignal only tears down the client's view of the request --
@@ -4000,13 +4041,12 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             // Put only a small startup window on the critical path. A rolling
             // producer below admits a bounded look-ahead as workers consume it;
             // init-batch remains the exact, fail-closed admission path.
-            let admittedFileCount = 0;
             let requestedAdmissionCount = 0;
             let rollingWaveAdmission: Promise<void> = Promise.resolve();
             if (waveLiveEnabled() && pendingFiles.length) {
                 const startupFiles=pendingFiles.slice(0,WAVE_STARTUP_ADMISSION_SIZE);
                 await registerWaveItemsBatch(normalized,startupFiles,false);
-                admittedFileCount = requestedAdmissionCount = startupFiles.length;
+                requestedAdmissionCount = startupFiles.length;
             }
             if (uploadRunGenerationRef.current !== uploadRunGeneration) return;
             admissionReady = true;
@@ -4031,11 +4071,18 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
             const refillWaveAdmission = (consumedThrough: number) => {
                 if (!waveLiveEnabled() || requestedAdmissionCount >= pendingFiles.length
-                    || admittedFileCount - consumedThrough > WAVE_ADMISSION_LOW_WATER
-                    // Once Blob commits start completing, reserve Table capacity
-                    // for authoritative finalization. Init batches will admit
-                    // their exact files if the rolling window runs dry.
-                    || pendingFinalizeTasks.size > 0) return;
+                    // Count what is already requested, not only what has
+                    // completed: while a refill is in flight the completed
+                    // count is stale, so every file a lane took would fire its
+                    // own one-file refill (about 150 small /items calls a
+                    // minute, queued ahead of init batches, 2026-11-27).
+                    || requestedAdmissionCount - consumedThrough > WAVE_ADMISSION_LOW_WATER) return;
+                // Keep refilling while finalizes are pending. This used to stop
+                // at the first finalize, which left the window empty for the
+                // rest of the run: every init batch then registered its own 24
+                // files through one serial queue (about 2.5 s per batch on a
+                // 3.4k-file upload, 2026-11-27), and wrote the same shared wave
+                // rows ~8x as often as one 192-file refill does.
                 const target = Math.min(pendingFiles.length, consumedThrough + WAVE_ADMISSION_HIGH_WATER);
                 if (target <= requestedAdmissionCount) return;
                 const start = requestedAdmissionCount;
@@ -4043,7 +4090,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                 rollingWaveAdmission = rollingWaveAdmission.then(async () => {
                     try {
                         await registerWaveItemsBatch(normalized, pendingFiles.slice(start, target), false);
-                        admittedFileCount = Math.max(admittedFileCount, target);
                     } catch {
                         // Do not reserve the failed range. Exact init admission
                         // remains fail-closed and retries only files workers use.
@@ -4387,16 +4433,23 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
             let nextFileIndex = 0;
             const worker = async () => {
+                let holdStartedAt: number | null = null;
                 while (true) {
                     if (uploadStopRequestedRef.current || uploadDrainRequestedRef.current) {
                         return;
                     }
                     if (awaitingPreparation.size >= MAX_FILES_AWAITING_PREPARATION) {
+                        holdStartedAt ??= Date.now();
                         await Promise.race([
                             Promise.race(Array.from(awaitingPreparation)),
                             new Promise((resolve) => { setTimeout(resolve, PREPARATION_RECHECK_MS); }),
                         ]);
                         continue;
+                    }
+                    if (holdStartedAt !== null) {
+                        // Why a lane sat idle: the preparation backlog was full.
+                        perf.recordSpan('upload.lane.wait.backlog_hold', Date.now() - holdStartedAt, { n: awaitingPreparation.size });
+                        holdStartedAt = null;
                     }
                     const currentIndex = nextFileIndex;
                     nextFileIndex += 1;
@@ -4907,6 +4960,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             void Promise.allSettled(Array.from(pendingFinalizeTasks)).then(() => batchTelemetry('end', {
                 uploaded: totalUploaded - previouslyUploaded - (totalSkippedDuplicates - previouslySkipped),
                 failed: totalFailed, duplicates: totalSkippedDuplicates - previouslySkipped,
+                lanes: uploadProfile.fileParallelism, laneReason: uploadProfile.reason,
             }));
             uploadSessionStoreRef.current!.flush();
             const reason = discardedUploadSessionIdsRef.current.has(session.id) ? 'discarded'
@@ -5516,14 +5570,24 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                     `${plural(unreadableFileNames.length, 'file')} couldn't be read in time and won't be uploaded (${unreadableFileNames.slice(0, 3).join(', ')}${unreadableFileNames.length > 3 ? ', …' : ''}). If they're in iCloud Drive or on an external drive, make sure they're downloaded or connected, then select them again.`,
                 );
             }
-            // The snapshot can lag the library by a whole open wave, so ask the
-            // server about what it doesn't cover. Matches never become wave members.
-            const unmatched = Array.from(new Set(results.filter((r) => r && !r.duplicate).map((r) => r!.sha256)));
-            if (unmatched.length > 0) {
-                const stored = await Promise.race([checkKnownUploadHashes(unmatched, dedupController.signal), aborted]);
+            // The snapshot lags the library by a whole open wave and still lists
+            // trashed photos (their hash index rows live until purged), and the
+            // session map keeps hashes of photos deleted since. So every hash is
+            // confirmed against the live library: a trashed photo is not a
+            // duplicate. Matches never become wave members.
+            const toCheck = Array.from(new Set(results.filter((r) => r).map((r) => r!.sha256)));
+            if (toCheck.length > 0) {
+                const stored = await Promise.race([checkKnownUploadHashes(toCheck, dedupController.signal), aborted]);
                 dedupController.signal.throwIfAborted();
-                for (const [hash, filename] of Object.entries(stored)) knownHashesRef.current.set(hash, filename);
-                for (const result of results) if (result && stored[result.sha256]) result.duplicate = true;
+                for (const hash of toCheck) {
+                    if (stored[hash]) {
+                        knownHashesRef.current.set(hash, stored[hash]);
+                    } else {
+                        knownHashesRef.current.delete(hash);
+                        libraryHashesRef.current.delete(hash);
+                    }
+                }
+                for (const result of results) if (result) result.duplicate = Boolean(stored[result.sha256]);
             }
             const candidates: File[] = [];
             const selectedHashes = new Set<string>();
@@ -5655,6 +5719,9 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         }
         const totalBytes = filesToUpload.reduce((sum, file) => sum + file.size, 0);
         const uploadProfile = getAdaptiveUploadProfile(filesToUpload, { measuredRttMs });
+        // Logged at the start (the batch telemetry only reports lanes when it ends): n = lanes, bytes = chunk size.
+        perf.recordSpan(`upload.profile.${uploadProfile.reason.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40)}`, measuredRttMs ?? 0,
+            { n: uploadProfile.fileParallelism, bytes: uploadProfile.chunkSizeBytes, rows: filesToUpload.length });
         const preparingNotificationId = dedupNotificationId;
         updateNotification(preparingNotificationId, {
             title: 'Preparing upload',
