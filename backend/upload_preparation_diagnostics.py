@@ -37,6 +37,22 @@ def bounded_report(value):
         number = value.get(field)
         if type(number) in (int, float) and 0 <= number <= 3_600_000 and math.isfinite(number):
             result[field] = round(number)
+    device = value.get('device')
+    if isinstance(device, dict):
+        clean_device = {}
+        for field, allowed in [('platform', {'ios', 'ipados', 'android', 'desktop', 'other'}),
+                               ('browser', {'safari', 'chrome', 'firefox', 'edge', 'other'}),
+                               ('profile', {'base', 'fast'})]:
+            if type(device.get(field)) is str and device[field] in allowed:
+                clean_device[field] = device[field]
+        if type(device.get('constrained')) is bool:
+            clean_device['constrained'] = device['constrained']
+        for field, cap in [('cores', 256), ('memoryGb', 1024), ('decoders', 16)]:
+            number = device.get(field)
+            if type(number) in (int, float) and 0 < number <= cap and math.isfinite(number):
+                clean_device[field] = round(number) if field != 'memoryGb' else number
+        if clean_device:
+            result['device'] = clean_device
     for asset in ASSETS:
         raw = (value.get('assets') or {}).get(asset) if isinstance(value.get('assets'), dict) else None
         if not isinstance(raw, dict):

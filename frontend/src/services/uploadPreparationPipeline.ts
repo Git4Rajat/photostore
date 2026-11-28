@@ -4,7 +4,7 @@ import type {UploadMetadataDescriptor, UploadMetadataPacket} from '../utils/uplo
 import {isVideoFilename} from '../utils/photoDisplay';
 import {extractBrowserExif, setBrowserExifWorkers} from '../utils/browserExifTool';
 import {UploadWorkerReuse, discardUploadWorker, type UploadWorker} from './uploadWorkerReuse';
-import {PREPARATION_ASSETS, type AssetPreparationDiagnostic, type PreparationAsset, type UploadPreparationReport} from '../utils/uploadPreparationDiagnostics';
+import {PREPARATION_ASSETS, preparationDevice, type AssetPreparationDiagnostic, type PreparationAsset, type UploadPreparationReport} from '../utils/uploadPreparationDiagnostics';
 
 export interface PreparedUpload {
     clientProcessing?: Record<string, any>;
@@ -77,7 +77,12 @@ export class UploadPreparationPipeline {
     private disposed = false;
     private metadataWorkers = new UploadWorkerReuse();
 
-    constructor(limits: PreparationLimits = BASE_PREPARATION_LIMITS) {
+    private limits: PreparationLimits;
+    private constrained: boolean;
+
+    constructor(limits: PreparationLimits = BASE_PREPARATION_LIMITS, constrained = false) {
+        this.limits = limits;
+        this.constrained = constrained;
         this.preparer = new UploadAssetPreparer(undefined, limits.queuedDecodes, undefined, limits.decoders);
         this.admission = new PreparationGate(limits.admission);
         this.puts = new PreparationGate(limits.puts);
@@ -86,7 +91,7 @@ export class UploadPreparationPipeline {
 
     start(file: File, sha256: string, targets: UploadAssetTargets, signal: AbortSignal): Promise<PreparedUpload> {
         const started = performance.now();
-        const report: UploadPreparationReport = {version: 1, elapsedMs: 0, assets: {
+        const report: UploadPreparationReport = {version: 1, elapsedMs: 0, device: preparationDevice(this.constrained, this.limits), assets: {
             preview: {target: !!targets.previewBlobUrl, generation: 'not_attempted', upload: 'not_attempted'},
             thumbnail: {target: !!targets.thumbnailBlobUrl, generation: 'not_attempted', upload: 'not_attempted'},
             metadata: {target: !!targets.metadataBlobUrl, generation: 'not_attempted', upload: 'not_attempted'},

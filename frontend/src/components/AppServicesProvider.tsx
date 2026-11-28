@@ -3974,11 +3974,12 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         },UPLOAD_TRANSFER_HEARTBEAT_MS);
         const pendingFinalizeTasks = new Set<Promise<void>>();
         const awaitingPreparation = new Set<Promise<unknown>>();
+        const uploadDeviceConstrained = isConstrainedUploadDevice();
         const uploadPreparation = new UploadPreparationPipeline(uploadPreparationLimits({
             parallel: getRuntimeConfig().uploadPreparationParallel !== false,
-            constrained: isConstrainedUploadDevice(),
+            constrained: uploadDeviceConstrained,
             cores: typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency > 0 ? navigator.hardwareConcurrency : undefined,
-        }));
+        }), uploadDeviceConstrained);
         let uploadEndReason: UploadEndReason = 'failed';
         let admissionReady = false;
         // Tracks this run's own terminal outcomes independent of

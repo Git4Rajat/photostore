@@ -17,8 +17,33 @@ export interface AssetPreparationDiagnostic {
     readBytes?: number;
     readCalls?: number;
 }
+// Coarse, enumerated device class so receipts can separate phones/tablets from desktops.
+export interface PreparationDevice {
+    platform: 'ios' | 'ipados' | 'android' | 'desktop' | 'other';
+    browser: 'safari' | 'chrome' | 'firefox' | 'edge' | 'other';
+    constrained: boolean;
+    cores?: number;
+    memoryGb?: number;
+    profile: 'base' | 'fast';
+    decoders: number;
+}
+export const preparationDevice = (constrained: boolean, limits: {decoders: number; admission: number}): PreparationDevice | undefined => {
+    if (typeof navigator === 'undefined') return undefined;
+    const ua = navigator.userAgent || '';
+    const nav = navigator as Navigator & {deviceMemory?: number};
+    const platform = /iPhone|iPod/.test(ua) ? 'ios'
+        : /iPad/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'ipados'
+        : /Android/.test(ua) ? 'android' : /Windows|Macintosh|Linux|CrOS/.test(ua) ? 'desktop' : 'other';
+    const browser = /EdgiOS|EdgA|Edg\//.test(ua) ? 'edge' : /CriOS|Chrome\//.test(ua) ? 'chrome' : /FxiOS|Firefox\//.test(ua) ? 'firefox'
+        : /Safari\//.test(ua) ? 'safari' : 'other';
+    const cores = navigator.hardwareConcurrency > 0 ? Math.min(navigator.hardwareConcurrency, 256) : undefined;
+    return {platform, browser, constrained, cores, memoryGb: typeof nav.deviceMemory === 'number' ? nav.deviceMemory : undefined,
+        profile: limits.admission > 5 ? 'fast' : 'base', decoders: limits.decoders};
+};
+
 export interface UploadPreparationReport {
     version: 1;
+    device?: PreparationDevice;
     elapsedMs: number;
     admissionMs?: number;
     reason?: string;
