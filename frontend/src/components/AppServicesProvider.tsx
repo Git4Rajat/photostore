@@ -674,6 +674,10 @@ const getMaxFreshUploadBatchSize = (): number => (
 // instead of the alternative silent failure. See
 // mobile-safari-large-batch-upload-crash memory.
 const MAX_MOBILE_SELECTION_SIZE = 5000;
+// Advised (not enforced -- the native picker can't be capped) batch size.
+// iOS prepares every selected asset before the sheet closes; the simulator
+// measured ~0.2 s/file, so ~300 closes in about a minute.
+const MOBILE_PICK_BATCH_HINT = 300;
 
 // A deliberate Cancel closes the native picker almost immediately (well
 // under this); the picker returning zero files after sitting open longer
@@ -5891,7 +5895,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             try {
                 if (!localStorage.getItem(MOBILE_SELECTION_TIP_STORAGE_KEY)) {
                     localStorage.setItem(MOBILE_SELECTION_TIP_STORAGE_KEY, '1');
-                    const tipMessage = `For reliable uploads on this device, select up to ${MAX_MOBILE_SELECTION_SIZE.toLocaleString()} photos at a time (a couple thousand is even safer). After tapping Add, the picker can take a couple of minutes to close on its own for large selections -- that's normal, don't tap Add again, just wait.`;
+                    const tipMessage = `For reliable uploads on this device, select about ${MOBILE_PICK_BATCH_HINT} photos at a time and tap Add again for the next batch. The picker prepares every selected photo before it closes (roughly 0.2 s each), so ${MOBILE_PICK_BATCH_HINT} closes in about a minute while thousands can take over ten. Uploads of earlier batches keep running meanwhile.`;
                     addNotification('Large libraries: select in batches', tipMessage);
                     showToast(tipMessage, { timeout: 8000, panel: false });
                 }
