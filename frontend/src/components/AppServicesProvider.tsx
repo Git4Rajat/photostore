@@ -54,7 +54,7 @@ import {
     isConstrainedUploadDevice,
     isUploadStoppedError,
 } from './browserAiShared';
-import { FILE_ACCEPT_FILTER, getFileExtension, isUploadableFilename, isVideoFilename, requiresBackendPreview, shouldSkipConvertedRawPreview } from '../utils/photoDisplay';
+import { uploadPickerAccept, getFileExtension, isUploadableFilename, isVideoFilename, requiresBackendPreview, shouldSkipConvertedRawPreview } from '../utils/photoDisplay';
 import { plural } from '../utils/format';
 import { setProcessingPushLive, signalProcessing } from '../services/processingProgress';
 import { shouldSuppressLeaseWarning } from '../utils/processingLease';
@@ -684,6 +684,8 @@ const MAX_MOBILE_SELECTION_SIZE = 5000;
 // signal -- but it's the only lever available to turn an otherwise-totally-
 // silent failure into visible feedback instead of nothing.
 const PICKER_LIKELY_FAILED_THRESHOLD_MS = 45000;
+// Silence this long after Add on a phone/tablet shows the "iOS is preparing your selection" notice.
+const PICKER_WAIT_NOTICE_DELAY_MS = 8000;
 
 // A paused session (some files failed, none reselected/retried/discarded)
 // left untouched this long is treated as abandoned rather than restored on
@@ -1236,6 +1238,17 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     // native picker is a full-screen modal on iOS, so this is the only
     // signal available about that gap at all.
     const pickerOpenedAtRef = useRef<number | null>(null);
+    // iOS hands a large selection over one asset at a time after the checkmark, and the page hears nothing
+    // until it is done (minutes for thousands of photos), so say so instead of leaving a silent gap.
+    const [pickerWaitNotice, setPickerWaitNotice] = useState(false);
+    const pickerWaitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const clearPickerWait = useCallback(() => {
+        if (pickerWaitTimerRef.current !== null) clearTimeout(pickerWaitTimerRef.current);
+        pickerWaitTimerRef.current = null;
+        setPickerWaitNotice(false);
+    }, []);
+    const pickerAccept = useMemo(() => uploadPickerAccept(), []);
+    useEffect(() => () => { if (pickerWaitTimerRef.current !== null) clearTimeout(pickerWaitTimerRef.current); }, []);
     // Mirrors the `uploading` state synchronously (no render-commit delay), so
     // startBrowserProcessing's automatic-pull gate can check it mid-tick without
     // a stale closure. Written directly alongside every setUploading(...) call
@@ -5912,8 +5925,12 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             return;
         }
         pickerOpenedAtRef.current = Date.now();
+        if (isConstrainedUploadDevice()) {
+            clearPickerWait();
+            pickerWaitTimerRef.current = setTimeout(() => setPickerWaitNotice(true), PICKER_WAIT_NOTICE_DELAY_MS);
+        }
         uploadInputRef.current?.click();
-    }, [addNotification, armUploadWarmupCeiling, offerPausedUpload, pollUntilWarm, startUpload, stopUploadWarmup, uploading, warmUpload]);
+    }, [addNotification, armUploadWarmupCeiling, clearPickerWait, offerPausedUpload, pollUntilWarm, startUpload, stopUploadWarmup, uploading, warmUpload]);
 
     const resumeAllPendingUploads = useCallback(async () => {
         await retryPersistedUploadSession();
@@ -5965,6 +5982,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
     const handleUploadSelection = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
         stopUploadWarmup();
+        clearPickerWait();
         const pickerOpenedAt = pickerOpenedAtRef.current;
         pickerOpenedAtRef.current = null;
         const pickerOpenDurationMs = pickerOpenedAt !== null ? Date.now() - pickerOpenedAt : null;
@@ -6125,6 +6143,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }, [
         addNotification,
         attachSelectedFilesToPendingSession,
+        clearPickerWait,
         dropUnsupportedUploadFiles,
         enqueueUploadFilesInBatches,
         loadPersistedSession,
@@ -6149,6 +6168,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             }
             const openedAt = pickerOpenedAtRef.current;
             pickerOpenedAtRef.current = null;
+            clearPickerWait();
             stopUploadWarmup();
             perf.recordSpan('upload.picker.cancel', openedAt === null ? 0 : Date.now() - openedAt, { rows: 0 });
             // A cancel can also mean native acquisition failed; do not label it as an upload error.
@@ -6158,7 +6178,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         };
         input.addEventListener('cancel', onCancel);
         return () => input.removeEventListener('cancel', onCancel);
-    }, [stopUploadWarmup]);
+    }, [clearPickerWait, stopUploadWarmup]);
 
     // Drain queued folder/batch selections (queuedUploadBatchesRef) once the
     // active session is fully clear -- i.e. it finished cleanly and isn't
@@ -6453,10 +6473,20 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     return (
         <AppServicesContext.Provider value={value}>
             {children}
+            {pickerWaitNotice && (
+                <div className="app-toast-stack" role="status" aria-live="polite">
+                    <div className="app-toast is-visible">
+                        <span className="app-toast__text">
+                            Your device is still preparing the photos you selected. Large selections can take a few
+                            minutes before the upload starts. Please wait and don&apos;t tap Add again.
+                        </span>
+                    </div>
+                </div>
+            )}
             <input
                 ref={uploadInputRef}
                 type="file"
-                accept={FILE_ACCEPT_FILTER}
+                accept={pickerAccept}
                 multiple
                 onChange={handleUploadSelection}
                 className="hidden-upload-input"
