@@ -17,11 +17,17 @@ export interface PreparationLimits {
 }
 
 export const BASE_PREPARATION_LIMITS: PreparationLimits = {admission: 5, decoders: 2, queuedDecodes: 4, puts: 2, exifWorkers: 1};
+// Phones and tablets: no file waits for a decoder. With both decoders busy a file skips browser
+// derivatives ("busy") and uploads as it is; the backend makes its preview and thumbnail instead.
+// The wait used to cost a file most of its 30 s decode budget before it started, and every queued
+// file kept its WASM input resident in a tab Safari kills under memory pressure.
+export const MOBILE_PREPARATION_LIMITS: PreparationLimits = {...BASE_PREPARATION_LIMITS, queuedDecodes: 0};
 export const FAST_PREPARATION_LIMITS: PreparationLimits = {admission: 8, decoders: 4, queuedDecodes: 4, puts: 6, exifWorkers: 3};
 const FAST_MIN_CORES = 6;
 
 export const uploadPreparationLimits = (device: {parallel: boolean; constrained: boolean; cores?: number}): PreparationLimits => (
-    device.parallel && !device.constrained && (device.cores === undefined || device.cores >= FAST_MIN_CORES)
-        ? FAST_PREPARATION_LIMITS
-        : BASE_PREPARATION_LIMITS
+    device.constrained ? MOBILE_PREPARATION_LIMITS
+        : device.parallel && (device.cores === undefined || device.cores >= FAST_MIN_CORES)
+            ? FAST_PREPARATION_LIMITS
+            : BASE_PREPARATION_LIMITS
 );
