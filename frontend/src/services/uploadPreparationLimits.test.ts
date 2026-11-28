@@ -1,4 +1,4 @@
-import {BASE_PREPARATION_LIMITS, FAST_PREPARATION_LIMITS, uploadPreparationLimits} from './uploadPreparationLimits';
+import {BASE_PREPARATION_LIMITS, FAST_PREPARATION_LIMITS, MOBILE_PREPARATION_LIMITS, uploadPreparationLimits} from './uploadPreparationLimits';
 
 describe('uploadPreparationLimits', () => {
     it('raises decode, admission and PUT limits together on a capable desktop', () => {
@@ -6,10 +6,13 @@ describe('uploadPreparationLimits', () => {
         expect(uploadPreparationLimits({parallel: true, constrained: false})).toBe(FAST_PREPARATION_LIMITS);
     });
 
-    it('keeps two decoders on phones, tablets and low-memory devices', () => {
-        const limits = uploadPreparationLimits({parallel: true, constrained: true, cores: 8});
-        expect(limits).toBe(BASE_PREPARATION_LIMITS);
-        expect(limits.decoders).toBe(2);
+    it('keeps two decoders on phones, tablets and low-memory devices, and queues none', () => {
+        for (const parallel of [true, false]) {
+            const limits = uploadPreparationLimits({parallel, constrained: true, cores: 8});
+            expect(limits).toBe(MOBILE_PREPARATION_LIMITS);
+            expect(limits.decoders).toBe(2);
+            expect(limits.queuedDecodes).toBe(0);
+        }
     });
 
     it('keeps the old limits on machines with few cores', () => {
