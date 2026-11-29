@@ -2,6 +2,7 @@ import json
 import os
 import re
 import unicodedata
+from functools import lru_cache
 from typing import Dict, List, Optional
 
 MAX_TAG_LENGTH = int(os.getenv('MAX_TAG_LENGTH', '48'))
@@ -361,7 +362,10 @@ def _singularize_word(word: str) -> str:
     return word
 
 
+@lru_cache(maxsize=262144)
 def _normalize_token(text: str) -> str:
+    # Pure and called ~150 times per scored search row (tags, locations, labels), over a small vocabulary:
+    # memoized, scoring 4000 candidates spent half its CPU here and in its callers.
     folded = unicodedata.normalize('NFKD', str(text)).encode('ascii', 'ignore').decode('ascii')
     cleaned = re.sub(r'\s+', ' ', re.sub(r'[^a-z0-9]+', ' ', folded.lower())).strip()
     if not cleaned:

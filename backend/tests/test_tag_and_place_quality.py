@@ -204,3 +204,19 @@ def test_place_filter_returns_exactly_the_cards_members(tmp_path):
 
 def test_search_route_place_mode_is_registered():
     assert hasattr(photos_routes, '_search_place')
+
+
+def test_own_place_terms_is_memoized_but_hands_out_independent_copies():
+    first = place_names.own_place_terms('Malmö', 'Skåne', 'Sweden')
+    assert 'malmo' in first and 'skane' in first
+    first.add('poisoned')
+    first.discard('malmo')
+    again = place_names.own_place_terms('Malmö', 'Skåne', 'Sweden')
+    assert 'malmo' in again and 'poisoned' not in again
+    assert again == place_names.own_place_terms('Malmö', 'Skåne', 'Sweden')
+
+
+def test_memoized_normalizers_match_their_uncached_results():
+    for text in ('Beach', 'beaches', 'Café  Society', 'Île-de-France', '', '   ', 'DOGS!!'):
+        assert search_utils._normalize_token(text) == search_utils._normalize_token.__wrapped__(text)
+        assert place_names._normalize(text) == place_names._normalize.__wrapped__(text)
