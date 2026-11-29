@@ -1042,6 +1042,9 @@
                     "allowInsecure": false,
                     "targetPort": 5000,
                     "transport": "auto",
+                    "stickySessions": {
+                      "affinity": "sticky"
+                    },
                     "traffic": [
                       {
                         "latestRevision": true,

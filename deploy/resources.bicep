@@ -777,6 +777,10 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
         allowInsecure: false
         targetPort: 5000
         transport: 'auto'
+        // Each client stays on one replica, so a replica only caches the search databases of its own clients.
+        stickySessions: {
+          affinity: 'sticky'
+        }
         traffic: [
           { latestRevision: true, weight: 100 }
         ]
