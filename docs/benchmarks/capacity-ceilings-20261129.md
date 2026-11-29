@@ -28,6 +28,8 @@ Question: how many libraries of up to 200k photos can one environment serve befo
 2. After #345, core was CPU-bound on search scoring (4000 candidates: 1.5 s on a laptop, 6-13 s on a replica). Memoising the pure text normalisers made it 3.5-6.7x faster with identical scores (PR #346, merged). Mixed ramp ready rate went 47% (before) to 43% (#345 only) to 86% (#345 + #346).
 3. Cache churn (rotate test): with more active libraries than fit in the per-replica cache, every replica reloads databases constantly. Loads use CPU and about 450 MB each, gunicorn workers are killed with "SIGKILL, perhaps out of memory", and requests time out. This is a cliff, not a slope.
 
+4. Session affinity (PR #348): with ingress sticky sessions on and one pinned client per library (5 libraries, 5 replicas), 98.5% of responses were ready and cold loads fell to about 1 per 5 minutes once warm. With about 20 clients per library, sticky sessions did nothing (205 loads, 89% failed), because every replica still saw every library. The verifying run offered only about 2 req/s, so the throughput ceiling with affinity is not measured.
+
 ## Not fixed or not measured
 
 - Gallery CPU: about 80 ms of CPU per 24-row page is the Azure SDK cost of 24 point reads (about 3.4 ms each, the same with column projection). Fewer table calls per page is the next lever.
