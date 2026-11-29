@@ -111,7 +111,7 @@ param waveCapabilityId string = '2ad2f98c25b52270ea94592946b0fd684b9cc78c924e070
 @description('Earlier release certificates this release may replace in place (set by the release pin job).')
 param waveCompatibleCapabilities string = '494676ea15c9b9a1c1f5f6272350e15c0377b7fbb315eb6c1c69d1cb17720057,a3392219c5afe5b290d29f218237139ee6a49e69334df5bcc4e2cb5edb0859f4,e8f8cca4a9cfd25cebef4e3f289b2ebca6825f56137957b08e57ff99f4a19362,7cba50a69ee4630bde1ca6ff2884648d24945512544f1df76fc0b2f2ce9bfcb2,422055bd4b7e8a918342c255580baf369a3b32421c8b7444c7349cc0bd13ddf6,b111e2bfff409a536071bdbc89f0321c9249743c0dc4486e0009b1a0da6bba3a,b24701464e8a754d7a09b87e42f8f5a6f3e8e5504c727fdc97e370626b224006,d715bd1dfd346d8758cc94e858b187967f28ff1f69c048c5fa520293f07341ba'
 @description('Source commit of the pinned release (set by the release pin job).')
-param waveSourceCommit string = '3a2f03f68ac7bf5876f7503fab6fcd4d57a8917e'
+param waveSourceCommit string = 'f0bbcbd13ef6f88ef9b66a2b91c3692fdd8b54ab'
 @description('Fresh-install preparation only: block upload intake and run certificate seeding as a manual recovery job. Activate only after that job succeeds.')
 param waveBootstrapPending bool = false
 @description('Have Vision encode a text vector of each photo description while processing (about 126 ms per photo). Off by default: search ranks on the image vector and the indexes rebuild any text vector they need.')
