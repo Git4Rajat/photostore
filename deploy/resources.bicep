@@ -61,13 +61,13 @@ param processingMode string = 'backend'
 param browserUploadPreparation bool = true
 
 @description('Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest.')
-param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:7a983f5ca683c28f2de3269da4418d9c4f62eec82dcfc3e70b8509046d06f751'
+param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:ae5afc0a306e86b50f86721730258c2adf7e8761586169bd183bd87718903950'
 
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
 param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:3894cf068cb33ff5db8c713ef5a884346c431e518e6513359d4c3f02c23326c4'
 
 @description('Public vision (server-side image processing) image. Only pulled/deployed when processingMode is "backend" or "both". Separate from coreImage (unlike the clustering `cluster` role, which reuses it) because vision needs torch/open_clip/onnxruntime/opencv/mediapipe/tesseract -- multiple GB of extra weight that would slow every core/cluster cold start if bundled into their shared image. Same digest-pinning guidance as coreImage applies.')
-param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:88edab6122b7b87e06c0c51ffd8259535d9c6468101f03197d5ed0e3b775f235'
+param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:de8e6a0c3a6b32188298ffaca8a90df4e67581297a2b2ff3f4a9369d325ef247'
 
 @description('Quota in GiB for the dedicated clustering FAISS checkpoint SMB share. Local SQLite/work files remain on ephemeral storage.')
 @minValue(1)
@@ -106,12 +106,12 @@ param enableWaveExecution bool = true
 @description('Enroll newly created empty libraries only. Existing libraries never change ownership.')
 param enableNewWaveLibraries bool = true
 @description('Exact-image capability ID. Fresh wave activation requires the seeded release certificate; never leave empty.')
-param waveCapabilityId string = '2ad2f98c25b52270ea94592946b0fd684b9cc78c924e0701ddd03c4658874346'
+param waveCapabilityId string = 'c160b6014602d8501bb9138664750f522c35486d44796ca6c805e66280f81de9'
 
 @description('Earlier release certificates this release may replace in place (set by the release pin job).')
-param waveCompatibleCapabilities string = '494676ea15c9b9a1c1f5f6272350e15c0377b7fbb315eb6c1c69d1cb17720057,a3392219c5afe5b290d29f218237139ee6a49e69334df5bcc4e2cb5edb0859f4,e8f8cca4a9cfd25cebef4e3f289b2ebca6825f56137957b08e57ff99f4a19362,7cba50a69ee4630bde1ca6ff2884648d24945512544f1df76fc0b2f2ce9bfcb2,422055bd4b7e8a918342c255580baf369a3b32421c8b7444c7349cc0bd13ddf6,b111e2bfff409a536071bdbc89f0321c9249743c0dc4486e0009b1a0da6bba3a,b24701464e8a754d7a09b87e42f8f5a6f3e8e5504c727fdc97e370626b224006,d715bd1dfd346d8758cc94e858b187967f28ff1f69c048c5fa520293f07341ba'
+param waveCompatibleCapabilities string = '2ad2f98c25b52270ea94592946b0fd684b9cc78c924e0701ddd03c4658874346,494676ea15c9b9a1c1f5f6272350e15c0377b7fbb315eb6c1c69d1cb17720057,a3392219c5afe5b290d29f218237139ee6a49e69334df5bcc4e2cb5edb0859f4,e8f8cca4a9cfd25cebef4e3f289b2ebca6825f56137957b08e57ff99f4a19362,7cba50a69ee4630bde1ca6ff2884648d24945512544f1df76fc0b2f2ce9bfcb2,422055bd4b7e8a918342c255580baf369a3b32421c8b7444c7349cc0bd13ddf6,b111e2bfff409a536071bdbc89f0321c9249743c0dc4486e0009b1a0da6bba3a,b24701464e8a754d7a09b87e42f8f5a6f3e8e5504c727fdc97e370626b224006'
 @description('Source commit of the pinned release (set by the release pin job).')
-param waveSourceCommit string = 'f0bbcbd13ef6f88ef9b66a2b91c3692fdd8b54ab'
+param waveSourceCommit string = '1a76404a1ab79f26944a8c24d9aebb0a553180e4'
 @description('Fresh-install preparation only: block upload intake and run certificate seeding as a manual recovery job. Activate only after that job succeeds.')
 param waveBootstrapPending bool = false
 @description('Have Vision encode a text vector of each photo description while processing (about 126 ms per photo). Off by default: search ranks on the image vector and the indexes rebuild any text vector they need.')
