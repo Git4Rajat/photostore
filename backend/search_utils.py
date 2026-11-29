@@ -3,7 +3,7 @@ import os
 import re
 import unicodedata
 from functools import lru_cache
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 MAX_TAG_LENGTH = int(os.getenv('MAX_TAG_LENGTH', '48'))
 MAX_TAGS_STORED = int(os.getenv('MAX_TAGS_STORED', '40'))
@@ -362,10 +362,24 @@ def _singularize_word(word: str) -> str:
     return word
 
 
-@lru_cache(maxsize=262144)
+_NORMALIZE_CACHE_MAX_CHARS = 96   # tags, labels, place names; longer text (OCR, captions) is one-off and would fill the cache
+
+
 def _normalize_token(text: str) -> str:
     # Pure and called ~150 times per scored search row (tags, locations, labels), over a small vocabulary:
     # memoized, scoring 4000 candidates spent half its CPU here and in its callers.
+    text = str(text)
+    if len(text) > _NORMALIZE_CACHE_MAX_CHARS:
+        return _normalize_token_uncached(text)
+    return _normalize_token_cached(text)
+
+
+@lru_cache(maxsize=262144)
+def _normalize_token_cached(text: str) -> str:
+    return _normalize_token_uncached(text)
+
+
+def _normalize_token_uncached(text: str) -> str:
     folded = unicodedata.normalize('NFKD', str(text)).encode('ascii', 'ignore').decode('ascii')
     cleaned = re.sub(r'\s+', ' ', re.sub(r'[^a-z0-9]+', ' ', folded.lower())).strip()
     if not cleaned:
@@ -624,31 +638,32 @@ def location_tags(metadata: Dict) -> List[str]:
     return []
 
 
-def _location_metadata_tag_set(metadata: Dict) -> set:
-    values = set(normalize_tags([
-        str(metadata.get('locationCity', '')),
-        str(metadata.get('locationRegion', '')),
-        str(metadata.get('locationCountry', '')),
-        str(metadata.get('address', '')),
-    ])) | {'gps tagged', 'location metadata'}
+@lru_cache(maxsize=65536)
+def _location_tag_set_for(city: str, region: str, country: str, address: str) -> frozenset:
+    values = set(normalize_tags([city, region, country, address])) | {'gps tagged', 'location metadata'}
     if values - {'gps tagged', 'location metadata'}:
         # Every spelling of the photo's own place ("Malmoe"/"Malmö"/"Malmo"),
         # not just the one the row happens to store.
         import place_names
-        values |= place_names.own_place_terms(
-            str(metadata.get('locationCity', '')), str(metadata.get('locationRegion', '')),
-            str(metadata.get('locationCountry', '')))
-    return values
+        values |= place_names.own_place_terms(city, region, country)
+    return frozenset(values)
+
+
+def _location_metadata_tag_set(metadata: Dict) -> frozenset:
+    # Rows of one place share the same four strings, so most rows hit the cache.
+    return _location_tag_set_for(
+        str(metadata.get('locationCity', '')), str(metadata.get('locationRegion', '')),
+        str(metadata.get('locationCountry', '')), str(metadata.get('address', '')))
 
 
 def gps_presence_tags(metadata: Dict) -> List[str]:
     return []
 
 
-def _protected_sensitive_tag_set(metadata: Dict) -> set:
-    raw = metadata.get('tagMetadata', '[]')
+@lru_cache(maxsize=16384)
+def _protected_tags_from_raw(raw: str) -> frozenset:
     try:
-        parsed = json.loads(raw or '[]') if isinstance(raw, str) else raw
+        parsed = json.loads(raw or '[]')
     except Exception:
         parsed = []
     protected = set()
@@ -659,15 +674,30 @@ def _protected_sensitive_tag_set(metadata: Dict) -> set:
         source = str(item.get('source') or '').strip()
         if tag and source in {'user', 'stored'}:
             protected.add(tag)
-    return protected
+    return frozenset(protected)
+
+
+def _protected_sensitive_tag_set(metadata: Dict) -> frozenset:
+    raw = metadata.get('tagMetadata', '[]')
+    if isinstance(raw, str):
+        return _protected_tags_from_raw(raw) if raw else frozenset()
+    protected = set()
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        tag = _normalize_token(str(item.get('tag') or item.get('label') or ''))
+        source = str(item.get('source') or '').strip()
+        if tag and source in {'user', 'stored'}:
+            protected.add(tag)
+    return frozenset(protected)
+
+
+def _drop_sensitive_auto_tags(normalized: List[str], protected) -> List[str]:
+    return [tag for tag in normalized if not is_sensitive_auto_tag_label(tag) or tag in protected]
 
 
 def strip_sensitive_auto_tags(tags: List[str], metadata: Dict) -> List[str]:
-    protected = _protected_sensitive_tag_set(metadata)
-    return [
-        tag for tag in normalize_tags(tags)
-        if not is_sensitive_auto_tag_label(tag) or tag in protected
-    ]
+    return _drop_sensitive_auto_tags(normalize_tags(tags), _protected_sensitive_tag_set(metadata))
 
 
 def _has_coordinates(metadata: Dict) -> bool:
@@ -703,7 +733,8 @@ def strip_location_metadata_tags(tags: List[str], metadata: Dict) -> List[str]:
         normalized = [tag for tag in normalized if tag not in location_values]
     if contradicting:
         normalized = [tag for tag in normalized if tag not in contradicting]
-    return strip_sensitive_auto_tags(normalized, metadata)
+    # ``normalized`` is already normalized and only filtered since, so it is not normalized again.
+    return _drop_sensitive_auto_tags(normalized, protected)
 
 
 def visible_tags(metadata: Dict) -> List[str]:
@@ -750,13 +781,13 @@ def effective_tags(metadata: Dict) -> List[str]:
     return primary + [tag for tag in secondary if tag not in primary]
 
 
-def build_semantic_text(filename: str, metadata: Dict) -> str:
+def build_semantic_text(filename: str, metadata: Dict, *, tags: Optional[List[str]] = None) -> str:
     subject_tags = strip_location_metadata_tags(parse_json_list(metadata.get('subjectTags', '[]')), metadata)
     location = location_tags(metadata)
     semantic_candidates = set(normalize_tags(subject_tags + location))
 
     if not semantic_candidates:
-        semantic_candidates = set(effective_tags(metadata))
+        semantic_candidates = set(tags if tags is not None else effective_tags(metadata))
 
     text_parts = []
     for tag in sorted(semantic_candidates):
@@ -780,6 +811,31 @@ def build_semantic_text(filename: str, metadata: Dict) -> str:
                 text_parts.append(token)
 
     return ' '.join(dict.fromkeys(text_parts))[:10000]
+
+
+_ROW_TEXT_FIELDS = (
+    'subjectTags', 'peopleNames', 'tags', 'objects', 'backgroundTags', 'processing_metadata', 'tagMetadata',
+    'aiPersonLabel', 'faceCount', 'locationCity', 'locationRegion', 'locationCountry', 'address', 'caption', 'ocrText',
+)
+
+
+@lru_cache(maxsize=16384)
+def _row_text_features_cached(filename: str, values: tuple) -> Tuple[tuple, str]:
+    metadata = dict(zip(_ROW_TEXT_FIELDS, values))
+    tags = effective_tags(metadata)
+    return tuple(tags), build_semantic_text(filename, metadata, tags=tags)
+
+
+def row_text_features(filename: str, metadata: Dict) -> Tuple[List[str], str]:
+    """(effective_tags, build_semantic_text) of one row. Both depend only on the row's own text fields, and the
+    top rows of one query are mostly the top rows of the next, so repeated rows are served from a bounded cache."""
+    values = tuple(metadata.get(name) for name in _ROW_TEXT_FIELDS)
+    try:
+        tags, semantic_text = _row_text_features_cached(filename, values)
+    except TypeError:   # an unhashable field value (a list-valued column): compute directly
+        tags = effective_tags(metadata)
+        return tags, build_semantic_text(filename, metadata, tags=tags)
+    return list(tags), semantic_text
 
 
 def build_semantic_layers(filename: str, metadata: Dict) -> Dict[str, List[str]]:
@@ -922,8 +978,23 @@ def expand_search_terms(tokens: List[str]) -> List[str]:
 
 
 
+@lru_cache(maxsize=8192)
+def _term_regex(token: str):
+    """One word-bounded pattern matching ``token`` or any of its singular/plural variants."""
+    variants = _token_variants(token)
+    if not variants:
+        return None
+    return re.compile(r'\b(?:' + '|'.join(re.escape(variant) for variant in variants) + r')\b')
+
+
+@lru_cache(maxsize=8192)
+def _related_term_regex(token: str):
+    return re.compile(rf'\b{re.escape(token)}[a-z0-9]*\b')
+
+
 def _contains_term(text: str, token: str) -> bool:
-    return any(re.search(rf'\b{re.escape(variant)}\b', text) for variant in _token_variants(token))
+    pattern = _term_regex(token)
+    return pattern is not None and pattern.search(text) is not None
 
 
 def _contains_related_term(text: str, token: str) -> bool:
@@ -933,13 +1004,20 @@ def _contains_related_term(text: str, token: str) -> bool:
         return True
     if len(token) < 4:
         return False
-    return bool(re.search(rf'\b{re.escape(token)}[a-z0-9]*\b', text))
+    return _related_term_regex(token).search(text) is not None
 
 
-def lexical_search_score(tokens: Dict[str, List[str]], filename: str, metadata: Dict, exif_data: Dict[str, str]) -> float:
-    tags = effective_tags(metadata)
+def lexical_search_score(
+    tokens: Dict[str, List[str]], filename: str, metadata: Dict, exif_data: Dict[str, str],
+    *, tags: Optional[List[str]] = None, semantic_source: Optional[str] = None,
+) -> float:
+    """``tags`` / ``semantic_source`` are effective_tags / build_semantic_text of this same row when the
+    caller already has them (scoring a row computes both anyway); omitted, they are computed here."""
+    if tags is None:
+        tags = effective_tags(metadata)
     filename_text = _normalize_token(filename)
-    semantic_text = _normalize_token(build_semantic_text(filename, metadata))
+    semantic_text = _normalize_token(
+        semantic_source if semantic_source is not None else build_semantic_text(filename, metadata, tags=tags))
     subject_text = ' '.join([filename_text, semantic_text, _normalize_token(exif_data.get('Model', ''))])
     location_text = _normalize_token(' '.join([
         str(metadata.get('address', '')),
