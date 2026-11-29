@@ -40,7 +40,7 @@ def _entity_converter() -> Optional[Callable[[dict], object]]:
 class TableFastReader:
     def __init__(
         self, account_name: str, credential, *, host_suffix: str = 'table.core.windows.net', timeout: float = 10.0,
-        max_idle_connections: int = 32, connection_factory: Optional[Callable[[], object]] = None,
+        max_idle_connections: int = 64, connection_factory: Optional[Callable[[], object]] = None,
         converter: Optional[Callable[[dict], object]] = None, clock: Callable[[], float] = time.time,
     ):
         self._host = f'{account_name}.{host_suffix}'
@@ -51,6 +51,8 @@ class TableFastReader:
         self._connection_factory = connection_factory or (
             lambda: http.client.HTTPSConnection(self._host, timeout=self._timeout))
         self._idle: 'queue.LifoQueue' = queue.LifoQueue(maxsize=max_idle_connections)
+        self._stats_lock = threading.Lock()
+        self._stats = {'reads': 0, 'connections_opened': 0, 'retried_on_fresh': 0, 'unavailable': 0}
         self._token_lock = threading.Lock()
         self._token = ''
         self._token_expires = 0.0
@@ -70,11 +72,23 @@ class TableFastReader:
             self._token, self._token_expires = access.token, float(access.expires_on)
             return self._token
 
-    def _connection(self):
-        try:
-            return self._idle.get_nowait()
-        except queue.Empty:
-            return self._connection_factory()
+    def _count(self, name: str) -> None:
+        with self._stats_lock:
+            self._stats[name] += 1
+
+    def stats(self) -> Dict[str, int]:
+        """Counters since start: reads, connections opened (a high ratio means connection churn), retries, hand-overs."""
+        with self._stats_lock:
+            return dict(self._stats)
+
+    def _connection(self, *, fresh: bool = False):
+        if not fresh:
+            try:
+                return self._idle.get_nowait()
+            except queue.Empty:
+                pass
+        self._count('connections_opened')
+        return self._connection_factory()
 
     def _release(self, connection) -> None:
         try:
@@ -102,8 +116,11 @@ class TableFastReader:
         except Exception as exc:
             raise FastReadUnavailable(f'no access token: {exc}') from exc
         last_error: Optional[BaseException] = None
-        for _attempt in range(2):   # a keep-alive connection the server closed gets one retry on a fresh one
-            connection = self._connection()
+        self._count('reads')
+        for attempt in range(2):   # a keep-alive connection the server closed gets one retry, always on a NEW one
+            if attempt:
+                self._count('retried_on_fresh')
+            connection = self._connection(fresh=bool(attempt))
             try:
                 connection.request('GET', path, headers=headers)
                 response = connection.getresponse()
@@ -120,11 +137,14 @@ class TableFastReader:
             if status == 404:
                 return None
             if status != 200:
+                self._count('unavailable')
                 raise FastReadUnavailable(f'table read answered HTTP {status}')
             try:
                 return self._convert(json.loads(body))
             except Exception as exc:
+                self._count('unavailable')
                 raise FastReadUnavailable(f'unreadable table row: {exc}') from exc
+        self._count('unavailable')
         raise FastReadUnavailable(f'table connection failed: {last_error}')
 
     def get_entities(self, table: str, partition_key: str, row_keys: Iterable[str]) -> Dict[str, Optional[object]]:
