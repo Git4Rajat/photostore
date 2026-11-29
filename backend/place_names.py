@@ -26,6 +26,7 @@ from __future__ import annotations
 import re
 import threading
 import unicodedata
+from functools import lru_cache
 from typing import Dict, Iterable, List, Optional, Set
 
 try:
@@ -38,6 +39,7 @@ def ascii_fold(value: str) -> str:
     return unicodedata.normalize('NFKD', str(value or '')).encode('ascii', 'ignore').decode('ascii')
 
 
+@lru_cache(maxsize=131072)
 def _normalize(value: str) -> str:
     return re.sub(r'\s+', ' ', re.sub(r'[^a-z0-9]+', ' ', ascii_fold(value).lower())).strip()
 
@@ -382,17 +384,25 @@ def is_geographic_label(label: str) -> bool:
     return key + 's' in gazetteer()
 
 
-def own_place_terms(city: str = '', region: str = '', country: str = '') -> Set[str]:
-    """Normalized words that name the photo's OWN place in any spelling, so a
-    tag equal to one of them is consistent with the GPS rather than a
-    contradiction."""
+@lru_cache(maxsize=65536)
+def _own_place_terms(city: str, region: str, country: str) -> frozenset:
     terms: Set[str] = set()
     for name in (city, region, country):
         for variant in place_name_variants(name, country):
             for part in _normalize(variant).split(' '):
                 if part:
                     terms.add(part)
-    return terms
+    return frozenset(terms)
+
+
+def own_place_terms(city: str = '', region: str = '', country: str = '') -> Set[str]:
+    """Normalized words that name the photo's OWN place in any spelling, so a
+    tag equal to one of them is consistent with the GPS rather than a
+    contradiction.
+
+    A photo's place is one of a few thousand distinct (city, region, country) triples shared by every
+    photo taken there, so the result is memoized; callers get their own mutable copy."""
+    return set(_own_place_terms(str(city), str(region), str(country)))
 
 
 def contradicting_place_tags(tags: Iterable[str], *, city: str = '', region: str = '', country: str = '') -> Set[str]:
