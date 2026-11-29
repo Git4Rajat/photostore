@@ -179,3 +179,39 @@ def test_point_reads_mode_never_uses_the_or_filter_query(monkeypatch):
     monkeypatch.setattr(app_module, 'metadata_table_client', table)
     out = app_module._get_metadata_entities('u', [f'p{i}.jpg' for i in range(40)] + ['missing.jpg'], point_reads=True)
     assert queried == [] and out['p7.jpg']['rating'] == 7 and out['missing.jpg'] is None
+
+
+def _count_metadata_reads(monkeypatch, library_rows, *, min_rows=None):
+    import app as app_module
+    from tests.fakes import FakeTable
+    table = FakeTable()
+    for i in range(40):
+        table.upsert_entity({'PartitionKey': 'u', 'RowKey': f'p{i}.jpg', 'rating': i})
+    queried, points = [], []
+    real_query, real_get = table.query_entities, table.get_entity
+    table.query_entities = lambda *a, **k: (queried.append(a), real_query(*a, **k))[1]
+    table.get_entity = lambda partition_key, row_key: (points.append(row_key), real_get(partition_key, row_key))[1]
+    monkeypatch.setattr(app_module, 'metadata_table_client', table)
+    monkeypatch.setattr(app_module.storage_utils_module, '_library_row_count', lambda user_id, **k: library_rows)
+    if min_rows is not None:
+        monkeypatch.setattr(app_module, 'METADATA_POINT_READ_MIN_ROWS', min_rows)
+    out = app_module._get_metadata_entities('u', [f'p{i}.jpg' for i in range(40)] + ['missing.jpg'])
+    assert out['p7.jpg']['rating'] == 7 and out['missing.jpg'] is None
+    return queried, points
+
+
+def test_big_library_pages_use_point_reads_not_the_partition_scanning_or_query(monkeypatch):
+    queried, points = _count_metadata_reads(monkeypatch, 200_000)
+    assert queried == [] and len(points) == 41
+
+
+def test_small_library_pages_keep_the_batched_or_query(monkeypatch):
+    queried, points = _count_metadata_reads(monkeypatch, 500)
+    assert len(queried) == 3 and points == []                      # ceil(41 / 15) round trips
+
+
+def test_point_read_threshold_is_inclusive_and_zero_turns_it_off(monkeypatch):
+    queried, points = _count_metadata_reads(monkeypatch, 10_000)
+    assert queried == [] and len(points) == 41
+    queried, points = _count_metadata_reads(monkeypatch, 200_000, min_rows=0)
+    assert len(queried) == 3 and points == []

@@ -2159,26 +2159,48 @@ def _parse_capture_range_args() -> Tuple[Optional[datetime], Optional[datetime]]
 
 
 _ENTITY_BATCH_KEYS = 15   # Table Storage allows at most 15 discrete comparisons in one filter
+# At or above this many photos, page rows are read as point reads, not RowKey-OR queries (see
+# _prefer_point_reads). The OR query walks the partition (~7 us per row passed), a parallel point read
+# costs ~20 ms regardless of library size, so they cross at roughly 10k rows. 0 turns point reads off.
+METADATA_POINT_READ_MIN_ROWS = 10000
 
 
-def _get_metadata_entities(user_id: str, filenames: List[str], workers: int = 8, *, point_reads: bool = False) -> Dict[str, Optional[Dict]]:
+def _prefer_point_reads(user_id: str) -> bool:
+    """True when the library is big enough that the ``RowKey eq .. or ..`` query is the slower read.
+
+    Table Storage does not turn a filter of discrete RowKeys into index lookups: it walks the
+    partition up to the last matching row. Measured on a 200k-photo library: ~1.4 s for the newest
+    page (rows at the end of the partition) and a median of 48 s for rows scattered across it, against
+    a median of 0.24 s for the same rows read as parallel point reads. The cost grows with library size,
+    so below ``METADATA_POINT_READ_MIN_ROWS`` the few batched queries stay cheaper in round trips."""
+    if METADATA_POINT_READ_MIN_ROWS <= 0:
+        return False
+    return storage_utils_module._library_row_count(user_id) >= METADATA_POINT_READ_MIN_ROWS
+
+
+def _get_metadata_entities(user_id: str, filenames: List[str], workers: int = 8, *, point_reads: Optional[bool] = None) -> Dict[str, Optional[Dict]]:
     """Fresh full metadata rows for one page of filenames. The library-sized queries (search,
     list, filter) run against the local SQLite database and only ever need this for the page
     they return.
 
     A 48-photo page used to cost 48 point reads (the dominant storage cost of every gallery page).
-    The names are now fetched 15 at a time with one ``RowKey eq .. or RowKey eq ..`` query each, in
-    parallel -- ~4 round trips. If a batched query fails, those names fall back to point reads."""
+    For small libraries the names are fetched 15 at a time with one ``RowKey eq .. or RowKey eq ..``
+    query each, in parallel -- ~4 round trips. For big libraries (see ``_prefer_point_reads``) that
+    query scans the partition, so they are read as parallel point reads instead. ``point_reads`` forces
+    one strategy; None chooses by library size. If a batched query fails, those names fall back to
+    point reads."""
     names = list(dict.fromkeys(filenames))
     if not names:
         return {}
     if len(names) == 1 or metadata_table_client is None:
         return {name: _get_metadata_entity(user_id, name) for name in names}
+    if point_reads is None:
+        point_reads = _prefer_point_reads(user_id)
     if point_reads:
         # Parallel point reads (PartitionKey+RowKey: always an index lookup). Search results are an
         # arbitrary scatter of rows, and the OR-filter query was measured at 2-6 s per query there
         # (vs ~50 ms for gallery pages), so search reads its few rows directly.
-        with ThreadPoolExecutor(max_workers=min(workers, len(names))) as executor:
+        with ThreadPoolExecutor(max_workers=min(max(workers, 16), len(names))) as executor:
             return dict(zip(names, executor.map(lambda n: _get_metadata_entity(user_id, n), names)))
     pk = _escape_odata(user_id)
 
