@@ -47,6 +47,7 @@ import library_utils
 from index_ownership import catalog_publisher
 import processing_diagnostics
 from index_publication import serialize_catalog
+import automatic_index_updates
 from automatic_index_updates import quiesced_cleanup
 from ipworker_metrics import Metrics as IpworkerMetrics, replica_identity, resource_sample
 from ordering_utils import (
@@ -73,6 +74,7 @@ from image_utils import (
 )
 import vision_utils
 import place_names
+import table_fast_read
 from search_utils import (
     build_semantic_text,
     cosine_similarity,
@@ -1165,6 +1167,7 @@ PHOTO_PROPS_BACKFILL_MAX_PER_REQUEST = int(os.getenv('PHOTO_PROPS_BACKFILL_MAX_P
 account_name = None
 credential = None
 metadata_table_client = None
+table_fast_reader = None   # cheap point reads of metadata rows; managed-identity setups only (see table_fast_read)
 embeddings_table_client = None
 face_embeddings_table_client = None
 face_by_filename_table_client = None
@@ -1570,7 +1573,7 @@ def _bootstrap_owner_account() -> bool:
 
 def _init_storage_clients():
     global account_name, credential
-    global metadata_table_client
+    global metadata_table_client, table_fast_reader
     global blob_service_client, albums_table_client, face_table_client, person_table_client, merge_table_client
     global face_by_filename_table_client, person_members_table_client, album_members_table_client
     global album_token_index_table_client
@@ -1700,6 +1703,10 @@ def _init_storage_clients():
 
     # assign to globals
     metadata_table_client = storage_utils_module.track_index_source_table(metadata_table_client_local, 'metadata')
+    table_fast_reader = None
+    if credential is not None and account_name and not STORAGE_CONNECTION_STRING:
+        reader = table_fast_read.TableFastReader(account_name, credential)
+        table_fast_reader = reader if reader.available else None
     embeddings_table_client = storage_utils_module.track_index_source_table(embeddings_table_client_local, 'embeddings')
     face_embeddings_table_client = storage_utils_module.track_index_source_table(face_embeddings_table_client_local, 'face_embeddings')
     search_index_dirty_table_client = search_index_dirty_table_client_local
@@ -2179,6 +2186,30 @@ def _prefer_point_reads(user_id: str) -> bool:
     return storage_utils_module._library_row_count(user_id) >= METADATA_POINT_READ_MIN_ROWS
 
 
+_FAST_READ_FALLBACK_LOG_SECONDS = 60.0
+_fast_read_fallback_logged = [0.0]
+
+
+def _point_reader(user_id: str):
+    """``name -> metadata row or None`` for one page. A page is 24 of these and the SDK's ``get_entity`` costs about
+    3.7 ms of CPU each against about 1 ms for ``table_fast_read``. Inside a coalesced write scope the SDK path is
+    kept (its wrapper records those reads), and any row the fast path cannot answer is read through the SDK."""
+    reader = table_fast_reader
+    if reader is None or automatic_index_updates._COALESCED.get() is not None:
+        return lambda name: _get_metadata_entity(user_id, name)
+
+    def read(name: str):
+        try:
+            return reader.get_entity(METADATA_TABLE, user_id, name)
+        except Exception as exc:
+            now = time.monotonic()
+            if now - _fast_read_fallback_logged[0] > _FAST_READ_FALLBACK_LOG_SECONDS:
+                _fast_read_fallback_logged[0] = now
+                app.logger.warning('Fast table read fell back to the SDK: %s', exc)
+            return _get_metadata_entity(user_id, name)
+    return read
+
+
 def _get_metadata_entities(user_id: str, filenames: List[str], workers: int = 8, *, point_reads: Optional[bool] = None) -> Dict[str, Optional[Dict]]:
     """Fresh full metadata rows for one page of filenames. The library-sized queries (search,
     list, filter) run against the local SQLite database and only ever need this for the page
@@ -2201,8 +2232,9 @@ def _get_metadata_entities(user_id: str, filenames: List[str], workers: int = 8,
         # Parallel point reads (PartitionKey+RowKey: always an index lookup). Search results are an
         # arbitrary scatter of rows, and the OR-filter query was measured at 2-6 s per query there
         # (vs ~50 ms for gallery pages), so search reads its few rows directly.
+        read_row = _point_reader(user_id)
         with ThreadPoolExecutor(max_workers=min(max(workers, 16), len(names))) as executor:
-            return dict(zip(names, executor.map(lambda n: _get_metadata_entity(user_id, n), names)))
+            return dict(zip(names, executor.map(read_row, names)))
     pk = _escape_odata(user_id)
 
     def _fetch_batch(batch: List[str]) -> Dict[str, Optional[Dict]]:
