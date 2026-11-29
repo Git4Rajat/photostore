@@ -57,6 +57,7 @@ const scenarios = {
 if (!scenarios[scenario]) throw new Error(`Unknown SCENARIO ${scenario}`);
 
 export const options = {
+  setupTimeout: '600s', // logins plus waiting for every library's search database
   scenarios: { load: scenarios[scenario] },
   // Thresholds only mark the run; capacity is read from the trend and dropped_iterations output.
   thresholds: {
