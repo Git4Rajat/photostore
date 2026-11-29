@@ -10,6 +10,8 @@
 // SCENARIO:
 //   steady  constant arrival RATE req/s spread over the first LIB_COUNT libraries (default 1): per-library warm cost
 //   rotate  constant arrival RATE req/s, each request picking a RANDOM library out of LIB_COUNT: cache-churn cliff
+//   pinned  like rotate, but each virtual user keeps one library (and its cookie jar): models real clients, and shows
+//           whether ingress session affinity keeps each replica's search-database cache small
 //   ramp    ramping arrival rate from RATE up to RATE_MAX over DURATION: finds the throughput knee
 //   Arrival-rate (open-loop) executors are used on purpose: a slow server does not slow the offered load,
 //   so saturation shows up as growing latency and dropped iterations instead of being hidden.
@@ -17,7 +19,7 @@
 // SEARCH_SHARE (default 0.1) is the fraction of requests that are searches; the rest are gallery pages.
 // DEEP_SHARE / NAME_SHARE shape the gallery requests (see below); set both to 0 for pure first-page traffic.
 import http from 'k6/http';
-import { check } from 'k6';
+import { check, sleep } from 'k6';
 import { SharedArray } from 'k6/data';
 import { Rate, Trend, Counter } from 'k6/metrics';
 
@@ -41,7 +43,10 @@ const galleryMs = new Trend('gallery_ready_ms', true);
 const searchMs = new Trend('search_ready_ms', true);
 const searchResults = new Counter('search_nonempty');
 
+const perLib = Number(__ENV.PER_LIB || 1);
 const scenarios = {
+  // One closed-loop client per library (PER_LIB clients each), total about RATE req/s when the server keeps up.
+  pinned: { executor: 'constant-vus', vus: Math.min(Number(__ENV.LIB_COUNT || 1), 1000) * perLib, duration },
   steady: { executor: 'constant-arrival-rate', rate, timeUnit: '1s', duration, preAllocatedVUs: 50, maxVUs: 400 },
   rotate: { executor: 'constant-arrival-rate', rate, timeUnit: '1s', duration, preAllocatedVUs: 50, maxVUs: 400 },
   ramp: {
@@ -52,6 +57,7 @@ const scenarios = {
 if (!scenarios[scenario]) throw new Error(`Unknown SCENARIO ${scenario}`);
 
 export const options = {
+  setupTimeout: '600s', // logins plus waiting for every library's search database
   scenarios: { load: scenarios[scenario] },
   // Thresholds only mark the run; capacity is read from the trend and dropped_iterations output.
   thresholds: {
@@ -91,7 +97,7 @@ function sleepSeconds(s) { const end = Date.now() + s * 1000; while (Date.now() 
 const QUERIES = ['beach', 'conference', 'france', 'keynote', 'exam', 'city', 'mountain', 'travel', 'paris', 'night'];
 
 export default function (data) {
-  const index = scenario === 'steady' ? 0 : Math.floor(Math.random() * libCount);
+  const index = scenario === 'steady' ? 0 : scenario === 'pinned' ? (__VU - 1) % libCount : Math.floor(Math.random() * libCount);
   const lib = libraries[index];
   const isSearch = Math.random() < searchShare;
   let route;
@@ -114,6 +120,7 @@ export default function (data) {
     && (isSearch || body.total === lib.photoCount);
   ready.add(Boolean(ok));
   check(res, { 'ready library response': () => Boolean(ok) });
+  if (scenario === 'pinned') sleep((libCount * perLib) / rate); // paces each client so the total is about RATE req/s
   if (ok) {
     (isSearch ? searchMs : galleryMs).add(res.timings.duration);
     if (isSearch && body.photos.length > 0) searchResults.add(1);

@@ -17,7 +17,9 @@ Question: how many libraries of up to 200k photos can one environment serve befo
 |---|---|---|---|---|
 | 1 | One 200k library, first-page gallery only, warm | knee about 16 req/s, saturates about 18 req/s (about 0.137 vCPU-s per request) | ramp 2 to 40 req/s | Medium: single run |
 | 2 | One 200k library, mixed (90% gallery, 20% of those deep offsets, 10% search), warm | knee about 6 req/s, saturates about 8.2 req/s; 86% of ramp responses ready | ramp | Medium |
-| 3 | Active 200k libraries per core replica | about 3 (1200 MB budget / 383 MB). With 5 libraries at 6 req/s: 89% timeouts, 10% ready, gallery p50 18 s | rotate, 8 min | High for the cliff, low for the exact count (3 vs 4 not tested) |
+| 3 | Active 200k libraries per core replica (gallery-only traffic, 6 req/s, random library per request, 6 min) | 3 libraries: 98.8% ready, p50 0.25 s. 4 libraries: 92% ready but p50 10 s. 5 libraries: 54% ready, p50 26 s. So about 3 per replica (1200 MB budget / 383 MB each) | rotate, gallery-only | High |
+| 3b | Search load | Search is the CPU hog: search.candidates + search.score take about 0.4-0.6 s at p50 and 5-7 s at p95 per query on a 0.5 vCPU replica. At 6 req/s with 10% search, core is CPU-saturated (about 0.5 vCPU on every replica) even with no cache churn. A search-only ramp 1 to 16 req/s on one 200k library failed 72% of requests; the exact knee was not found | mixed rotate, search-only ramp | Medium |
+| 3c | With sticky sessions on, one client per library (gallery-only, 5 libraries, 5 replicas) | 0 failures, p50 about 0.19 s at the highest rate tried: 11.8 req/s achieved by only 5 closed-loop clients. The ceiling was not reached; more clients per library are needed | pinned | Medium |
 | 4 | Cold load of one 200k database | download p50 2.5 s (max 36 s), unpack p50 4.9 s (p95 10 s); each load peaks at about 430-457 MB RSS | rotate logs, 192 loads | High |
 | 5 | Scale-out lag | about 100 s to reach 5 replicas | ramp | Medium |
 | 6 | Build time of a 200k database on the single index-worker | 781 s; seeding about 500 rows/s, build about 360 rows/s | seeding and build logs | Medium |
@@ -26,7 +28,9 @@ Question: how many libraries of up to 200k photos can one environment serve befo
 
 1. Gallery rows were fetched with `RowKey eq ... or ...` filters. Table Storage runs these as a partition walk. On a 200k library, scattered rows had median 48 s, against 0.24 s as parallel point reads. Fix: point reads at 10k+ rows (PR #345, merged).
 2. After #345, core was CPU-bound on search scoring (4000 candidates: 1.5 s on a laptop, 6-13 s on a replica). Memoising the pure text normalisers made it 3.5-6.7x faster with identical scores (PR #346, merged). Mixed ramp ready rate went 47% (before) to 43% (#345 only) to 86% (#345 + #346).
-3. Cache churn (rotate test): with more active libraries than fit in the per-replica cache, every replica reloads databases constantly. Loads use CPU and about 450 MB each, gunicorn workers are killed with "SIGKILL, perhaps out of memory", and requests time out. This is a cliff, not a slope.
+3. Cache churn (gallery-only rotate test): with more active libraries than fit in the per-replica cache, every replica reloads databases constantly. Loads use CPU and about 450 MB each, and gunicorn workers are killed with "SIGKILL, perhaps out of memory". Degradation starts at 4 libraries (p50 10 s) and is severe at 5 (46% failed). An earlier mixed-traffic rotate run (10% search) failed even with 3 libraries; that run was CPU-saturated by search scoring, not cache-limited, so mixed-traffic rotate results at 6 req/s are not a clean cache measurement.
+
+4. Session affinity (PR #348): with ingress sticky sessions on and one pinned client per library (5 libraries, 5 replicas), 98.5% of responses were ready and cold loads fell to about 1 per 5 minutes once warm. With about 20 clients per library, sticky sessions did nothing (205 loads, 89% failed), because every replica still saw every library. The verifying run offered only about 2 req/s, so the throughput ceiling with affinity is not measured.
 
 ## Not fixed or not measured
 
@@ -34,7 +38,7 @@ Question: how many libraries of up to 200k photos can one environment serve befo
 - Deep OFFSET: about 6 s at 190k.
 - Scale-out lag of about 100 s.
 - Upload-wave cost on 50k/100k/200k libraries: not measured. It needs real uploads with media and vision; the seeded libraries are metadata only.
-- Search-only ramp: not run.
+- Search-only knee: only a ramp that failed 72% was run; the exact knee is not known. Search is the main CPU cost and the next thing to optimise.
 - One point-read run had a 92 s outlier that was not explained.
 - Regional vCPU quota: not checked.
 
