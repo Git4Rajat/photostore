@@ -77,6 +77,7 @@ from search_utils import (
     build_semantic_text,
     cosine_similarity,
     lexical_search_score,
+    row_text_features,
     parse_json_list,
     parse_tags,
     parse_search_query,
@@ -16354,8 +16355,8 @@ def _score_search_row(
     and semantic_text are returned alongside the combined score because two
     downstream callers (the exact-modifier-match check and the vector-index
     fallback path) need them independently of the blended total."""
-    semantic_text = build_semantic_text(filename, row)
-    lexical_score = lexical_search_score(tokens, filename, row, exif_data)
+    tags, semantic_text = row_text_features(filename, row)
+    lexical_score = lexical_search_score(tokens, filename, row, exif_data, tags=tags, semantic_source=semantic_text)
 
     semantic_score = 0.0
     if query_embedding:

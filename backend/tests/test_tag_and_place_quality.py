@@ -218,5 +218,55 @@ def test_own_place_terms_is_memoized_but_hands_out_independent_copies():
 
 def test_memoized_normalizers_match_their_uncached_results():
     for text in ('Beach', 'beaches', 'Café  Society', 'Île-de-France', '', '   ', 'DOGS!!'):
-        assert search_utils._normalize_token(text) == search_utils._normalize_token.__wrapped__(text)
+        assert search_utils._normalize_token(text) == search_utils._normalize_token_uncached(text)
         assert place_names._normalize(text) == place_names._normalize.__wrapped__(text)
+
+
+def test_long_text_is_normalized_but_never_held_in_the_memo_cache():
+    search_utils._normalize_token_cached.cache_clear()
+    long_text = 'Beach  holiday ' * 20                      # OCR/caption-sized: one-off, must not fill the cache
+    assert search_utils._normalize_token(long_text) == search_utils._normalize_token_uncached(long_text)
+    assert search_utils._normalize_token_cached.cache_info().currsize == 0
+    assert search_utils._normalize_token('Beach') == 'beach'
+    assert search_utils._normalize_token_cached.cache_info().currsize == 1
+
+
+@pytest.mark.parametrize('text, token', [
+    ('sunny beaches and dunes', 'beach'), ('a beach day', 'beaches'), ('city lights', 'cities'), ('boxes', 'box'),
+    ('glasses on a table', 'glass'), ('nothing here', 'beach'), ('seashore', 'shore'), ('bus stop', 'bus'),
+    ('buses', 'bus'), ('dogs', 'dog'), ('', 'dog'),
+])
+def test_compiled_term_match_equals_the_variant_by_variant_regex_search(text, token):
+    import re
+    expected = any(re.search(rf'\b{re.escape(v)}\b', text) for v in search_utils._token_variants(token))
+    assert search_utils._contains_term(text, token) is expected
+    related = expected or (len(token) >= 4 and bool(re.search(rf'\b{re.escape(token)}[a-z0-9]*\b', text)))
+    assert search_utils._contains_related_term(text, token) is related
+    assert search_utils._contains_term(text, '') is False
+
+
+def test_row_text_features_match_the_uncached_functions_and_follow_renamed_people():
+    row = {
+        'subjectTags': json.dumps(['beach', 'dog']), 'tags': json.dumps(['sand', 'vomit']), 'peopleNames': json.dumps(['Ada']),
+        'locationCity': 'Malmö', 'locationCountry': 'Sweden', 'caption': 'Sunny day', 'faceCount': 2,
+        'tagMetadata': json.dumps([{'tag': 'vomit', 'source': 'user'}]),
+    }
+    tags, text = search_utils.row_text_features('IMG_1.jpg', row)
+    assert tags == search_utils.effective_tags(row) and text == search_utils.build_semantic_text('IMG_1.jpg', row)
+    tags.append('mutated')                                      # the cached value is handed out as a copy
+    assert 'mutated' not in search_utils.row_text_features('IMG_1.jpg', row)[0]
+    renamed = {**row, 'peopleNames': json.dumps(['Grace'])}      # a rename changes the key, so it changes the result
+    assert 'grace' in search_utils.row_text_features('IMG_1.jpg', renamed)[0]
+    assert 'grace' not in search_utils.row_text_features('IMG_1.jpg', row)[0]
+    listy = {**row, 'subjectTags': ['beach', 'dog']}             # unhashable column value: computed directly
+    assert search_utils.row_text_features('IMG_1.jpg', listy)[0] == search_utils.effective_tags(listy)
+
+
+def test_search_row_scoring_is_unchanged_by_the_shared_tag_computation():
+    row = {'subjectTags': json.dumps(['beach']), 'tags': json.dumps(['sea']), 'locationCity': 'Nice', 'locationCountry': 'France'}
+    tokens = search_utils.parse_search_query('beach france')
+    score, lexical, semantic_text = app._score_search_row(
+        'u', tokens, 'a.jpg', row, {}, query_embedding=[], vector_scores={}, current_embedding_version='',
+        semantic_threshold=1.0, matched_person_groups=[], matched_location_terms=[])
+    assert lexical == score == search_utils.lexical_search_score(tokens, 'a.jpg', row, {}) > 0
+    assert semantic_text == search_utils.build_semantic_text('a.jpg', row)
