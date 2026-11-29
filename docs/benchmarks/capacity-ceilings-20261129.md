@@ -24,6 +24,15 @@ Question: how many libraries of up to 200k photos can one environment serve befo
 | 5 | Scale-out lag | about 100 s to reach 5 replicas | ramp | Medium |
 | 6 | Build time of a 200k database on the single index-worker | 781 s; seeding about 500 rows/s, build about 360 rows/s | seeding and build logs | Medium |
 
+### After PR #350 (search scoring about 2x faster), same tests, 5 core replicas
+
+| Test | Before | After |
+|---|---|---|
+| Search-only ramp 1 to 16 req/s, one 200k library (10 query words, 45 s window cache per replica) | 28% ready, 72% failed | 95% ready, 4.9% failed; served throughput levels off at about 8.7 req/s; latency starts to climb at about 5-6 req/s offered (p50 0.4 s to 1.7 s, p95 about 5.7 s at saturation) |
+| Mixed rotate, 3 libraries, 6 req/s (10% search, 20% of gallery deep offsets) | 20% ready | 32% ready: still above the mixed ceiling of about 6-8 req/s |
+
+At saturation the search spans are: candidates p50 0.4 s, score p50 0.3 s, count p50 0.2 s, and `search.page_metadata` (24 point reads) p50 0.5 s. So per-page point reads now cost as much as scoring. The ten-word query set means the window cache hits about 60% of the time, so diverse queries will be closer to the lower number.
+
 ## Findings and fixes
 
 1. Gallery rows were fetched with `RowKey eq ... or ...` filters. Table Storage runs these as a partition walk. On a 200k library, scattered rows had median 48 s, against 0.24 s as parallel point reads. Fix: point reads at 10k+ rows (PR #345, merged).
