@@ -169,6 +169,8 @@ Users at one call per 10 s, assuming the same mix: at least about 450 on 5 repli
 
 4. Session affinity (PR #348): with ingress sticky sessions on and one pinned client per library (5 libraries, 5 replicas), 98.5% of responses were ready and cold loads fell to about 1 per 5 minutes once warm. With about 20 clients per library, sticky sessions did nothing (205 loads, 89% failed), because every replica still saw every library. The verifying run offered only about 2 req/s, so the throughput ceiling with affinity is not measured.
 
+5. Staleness with tile rows on (measured 2026-11-30, 5 core replicas): a rating changed through one replica shows at once on that replica (`recent_writes` is process-local) but other replicas serve the old value until the index delta reaches them: first fresh response at about 304 s, last stale at about 306 s. Single-replica installs are not affected. Accepted as is: the flag stays off by default. A cross-replica "recently changed" marker read per page would close the gap if it is ever needed.
+
 ## Not fixed or not measured
 
 - Gallery CPU: about 80 ms of CPU per 24-row page is the Azure SDK cost of 24 point reads (about 3.4 ms each, the same with column projection). Fewer table calls per page is the next lever.
