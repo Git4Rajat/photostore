@@ -270,3 +270,36 @@ def test_search_row_scoring_is_unchanged_by_the_shared_tag_computation():
         semantic_threshold=1.0, matched_person_groups=[], matched_location_terms=[])
     assert lexical == score == search_utils.lexical_search_score(tokens, 'a.jpg', row, {}) > 0
     assert semantic_text == search_utils.build_semantic_text('a.jpg', row)
+
+
+def _reference_normalize_token(text):
+    """The normalizer as it was before the per-word cache and the skipped no-op steps."""
+    import re
+    import unicodedata
+    folded = unicodedata.normalize('NFKD', str(text)).encode('ascii', 'ignore').decode('ascii')
+    cleaned = re.sub(r'\s+', ' ', re.sub(r'[^a-z0-9]+', ' ', folded.lower())).strip()
+    if not cleaned:
+        return ''
+    canonical = []
+    for tok in cleaned.split(' '):
+        if not tok:
+            continue
+        tok = search_utils._TRUNCATED_LONE_S_REPAIRS.get(tok, tok)
+        mapped = search_utils.TOKEN_CANONICAL_MAP.get(tok, tok)
+        canonical.append(search_utils.TOKEN_CANONICAL_MAP.get(mapped, search_utils._singularize_word.__wrapped__(mapped)))
+    return ' '.join(canonical)
+
+
+def test_normalizer_matches_the_original_implementation_on_messy_text():
+    import random
+    rnd = random.Random(11)
+    words = ['Beaches', 'glasses', 'ÉCOLE', 'Zürich', 'naïve', 'cafés', 'Île-de-France', 'buses', 'citrus', 'iris', 'boxes',
+             'cities', 'knives', 'dogs', 'a', 'IMG_0042', 'photo.jpg', "o'brien", '日本', '§', '2024-11-29', 'GPS tagged',
+             'status', 'tennis', 'wolves', 'shoes', 'glass']
+    seps = [' ', '  ', '\t', '\n', '   ', '-', '_', ',', '.', '!!', ' ', '']
+    corpus = ['', ' ', '\t\n', '!!!', 'ÀÉÎ', 'ǅ', '½', 'ﬁ']
+    for _ in range(3000):
+        corpus.append(''.join(rnd.choice(words) + rnd.choice(seps) for _ in range(rnd.randint(1, 12))))
+    for text in corpus:
+        assert search_utils._normalize_token_uncached(text) == _reference_normalize_token(text), repr(text)
+        assert search_utils._normalize_token(text) == _reference_normalize_token(text), repr(text)

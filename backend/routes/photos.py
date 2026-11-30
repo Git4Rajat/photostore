@@ -919,7 +919,8 @@ def search_photos():
     matched_person_groups = app._matched_query_people_groups(query, name_to_ids)
     query_norm = app._normalize_search_phrase(query)
     matched_location_terms = [
-        term for term in db.location_terms() if app.re.search(rf'(^| ){app.re.escape(term)}( |$)', query_norm)
+        # the substring test is a cheap necessary condition: most of a library's hundreds of place names are absent
+        term for term in db.location_terms() if term in query_norm and app.re.search(rf'(^| ){app.re.escape(term)}( |$)', query_norm)
     ]
     tokens = app.parse_search_query(query)
     try:
