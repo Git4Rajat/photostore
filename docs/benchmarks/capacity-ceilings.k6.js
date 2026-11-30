@@ -82,9 +82,13 @@ export function setup() {
   for (let i = 0; i < libCount; i++) {
     for (;;) {
       const status = http.get(`${base}/api/photos/index-status`, { headers: { Authorization: `Bearer ${tokens[i]}` }, timeout: '60s' });
-      if (status.status === 200 && status.json('ready') === true) break;
+      // index-status says ready while a new schema's database is still being built; a page is only complete
+      // once it carries neither indexPartial nor indexBuilding.
+      const page = http.get(`${base}/api/photos?limit=1`, { headers: { Authorization: `Bearer ${tokens[i]}` }, timeout: '60s' }); // also nudges a build
+      let complete = false;
+      try { const body = page.json(); complete = page.status === 200 && !body.indexPartial && !body.indexBuilding; } catch (_) { complete = false; }
+      if (status.status === 200 && status.json('ready') === true && complete) break;
       if (Date.now() > deadline) throw new Error(`library ${i} not ready in time`);
-      http.get(`${base}/api/photos?limit=1`, { headers: { Authorization: `Bearer ${tokens[i]}` }, timeout: '60s' }); // nudges a build
       // eslint-disable-next-line no-undef
       sleepSeconds(10);
     }
