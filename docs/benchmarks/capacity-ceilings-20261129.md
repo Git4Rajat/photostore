@@ -104,6 +104,21 @@ Search-only saturates at about 19 req/s (about 14 after #355). The k6 side repor
 
 The gain is about 35%, far less than the 4x local saving in scoring time, because scoring is no longer the only large cost. Span medians at saturation: `search.candidates` 217 ms, `search.count` 207 ms, `search.score` 194 ms, `search.page_metadata` 296 ms (24 table point reads; search results do not use the tile rows yet), `search.tail` 304 ms (pages past the window). The next levers are tile rows for search result pages and the count query.
 
+### After PR #362 (search result pages from tile rows), search-only ramp, one 200k library, 5 core replicas
+
+Same ramp as above (1 to 40 req/s), server-side per-minute figures from the core request logs:
+
+| Offered (approx.) | Served req/s | Server p50 | Server p95 |
+|---|---|---|---|
+| 10 | 10.4 | 0.12 s | 0.6 s |
+| 17 | 16.9 | 0.14 s | 0.7 s |
+| 23 | 23.2 | 0.21 s | 1.0 s |
+| 27+ | 26-27 (saturated) | 0.5-0.6 s | 1.5-1.6 s |
+
+Search-only saturates at about 27 req/s (about 19 after the 1000 window, about 14 after #355, 8.7 originally). The server returned no non-200 search responses; the k6 side reported 4.7% failures (client timeouts) once the offered rate went beyond the ceiling.
+
+`search.page_metadata` fell from 296 ms to 3 ms at the median (24 table reads replaced by tile rows). Span medians now: `search.candidates` 98 ms, `search.score` 101 ms, `search.count` 168 ms, `search.tail` 291 ms (pages past the ranked window). The count query and the tail are the largest remaining search costs.
+
 ## Findings and fixes
 
 1. Gallery rows were fetched with `RowKey eq ... or ...` filters. Table Storage runs these as a partition walk. On a 200k library, scattered rows had median 48 s, against 0.24 s as parallel point reads. Fix: point reads at 10k+ rows (PR #345, merged).
