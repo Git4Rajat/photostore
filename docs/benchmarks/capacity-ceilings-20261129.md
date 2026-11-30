@@ -61,6 +61,22 @@ Ramps of 6 min plus 1 min hold, served throughput over the last minutes of each 
 
 Users at 1 call per 10 s, scaled from these ceilings with the same assumption as before: mixed about 100-145.
 
+### After PR #356 (gallery pages from tile rows in the library database, `GALLERY_PAGES_FROM_DB=true`), one 200k library, 5 core replicas
+
+First-page gallery ramp 2 to 60 req/s over 6 min, then 1 min at 60 (the flag was off for the earlier rows of this table):
+
+| | Flag off (#354/#355) | Flag on |
+|---|---|---|
+| Throughput | saturates about 34 req/s | reached the offered 60 req/s with 0 failures: ceiling not found |
+| Latency over the whole ramp | p50 1.2 s, p95 15 s (overloaded above the knee) | p50 39 ms, p95 308 ms, p99 775 ms |
+| Failed or not-ready responses | 1.4% at the top | 0% (14759 of 14759 ready) |
+
+The `list.tile_rows` span (the database read that replaces 24 table reads) was p50 25 ms and p95 283 ms across the run, measured while core was CPU-busy; on an idle replica it takes 1-12 ms. The database file grows by about 1.3 KB per photo. One gunicorn worker was SIGKILLed once near the end of the runs; it was not repeated.
+
+The first attempt at this ramp was invalid: `index-status` reported `ready: true` while the schema-v8 database was still building, so every page was partial. After a schema bump, wait for `indexPartial` to clear before measuring.
+
+Mixed and search-only ramps were not re-run with the flag on: search ranking is unchanged by this PR.
+
 ## Findings and fixes
 
 1. Gallery rows were fetched with `RowKey eq ... or ...` filters. Table Storage runs these as a partition walk. On a 200k library, scattered rows had median 48 s, against 0.24 s as parallel point reads. Fix: point reads at 10k+ rows (PR #345, merged).
