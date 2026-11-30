@@ -346,6 +346,7 @@ LONE_S_NOUNS = {
 _TRUNCATED_LONE_S_REPAIRS = {word[:-1]: word for word in LONE_S_NOUNS if len(word) > 4}
 
 
+@lru_cache(maxsize=65536)
 def _singularize_word(word: str) -> str:
     if len(word) <= 3 or word.endswith(('ss', 'us', 'is')):
         return word
@@ -362,6 +363,7 @@ def _singularize_word(word: str) -> str:
     return word
 
 
+_NON_ALNUM_RUNS = re.compile(r'[^a-z0-9]+')
 _NORMALIZE_CACHE_MAX_CHARS = 96   # tags, labels, place names; longer text (OCR, captions) is one-off and would fill the cache
 
 
@@ -379,19 +381,21 @@ def _normalize_token_cached(text: str) -> str:
     return _normalize_token_uncached(text)
 
 
+@lru_cache(maxsize=65536)
+def _canonical_word(tok: str) -> str:
+    tok = _TRUNCATED_LONE_S_REPAIRS.get(tok, tok)
+    mapped = TOKEN_CANONICAL_MAP.get(tok, tok)
+    return TOKEN_CANONICAL_MAP.get(mapped, _singularize_word(mapped))
+
+
 def _normalize_token_uncached(text: str) -> str:
-    folded = unicodedata.normalize('NFKD', str(text)).encode('ascii', 'ignore').decode('ascii')
-    cleaned = re.sub(r'\s+', ' ', re.sub(r'[^a-z0-9]+', ' ', folded.lower())).strip()
+    text = str(text)
+    folded = text if text.isascii() else unicodedata.normalize('NFKD', text).encode('ascii', 'ignore').decode('ascii')
+    # Every run of other characters becomes ONE space, so no whitespace run is left to collapse afterwards.
+    cleaned = _NON_ALNUM_RUNS.sub(' ', folded.lower()).strip()
     if not cleaned:
         return ''
-    canonical = []
-    for tok in cleaned.split(' '):
-        if not tok:
-            continue
-        tok = _TRUNCATED_LONE_S_REPAIRS.get(tok, tok)
-        mapped = TOKEN_CANONICAL_MAP.get(tok, tok)
-        canonical.append(TOKEN_CANONICAL_MAP.get(mapped, _singularize_word(mapped)))
-    return ' '.join(canonical)
+    return ' '.join(_canonical_word(tok) for tok in cleaned.split(' ') if tok)
 
 
 _UNPLEASANT_AUTO_TAG_KEYS = {_normalize_token(label) for label in UNPLEASANT_AUTO_TAG_LABELS}

@@ -2205,7 +2205,7 @@ def _point_reader(user_id: str):
             now = time.monotonic()
             if now - _fast_read_fallback_logged[0] > _FAST_READ_FALLBACK_LOG_SECONDS:
                 _fast_read_fallback_logged[0] = now
-                app.logger.warning('Fast table read fell back to the SDK: %s', exc)
+                app.logger.warning('Fast table read fell back to the SDK: %s (counters %s)', exc, reader.stats())
             return _get_metadata_entity(user_id, name)
     return read
 
