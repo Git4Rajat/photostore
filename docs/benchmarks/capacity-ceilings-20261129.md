@@ -161,6 +161,9 @@ Neither run reached saturation: latency was still low at the highest rate offere
 
 Users at one call per 10 s, assuming the same mix: at least about 450 on 5 replicas and about 900 on 10, per 200k library in use. This assumes users spread over libraries that fit the per-replica cache (about 2 per replica) or are routed to a fixed replica; it is an assumption, not a measurement of real user behaviour.
 
+### Ceiling at 20 core replicas, mixed ramp 60 to 260 req/s over 8 min (+1 min hold), one 200k library
+Same mix as the 5 and 10 replica runs (10% search, 20% of gallery requests at deep offsets). Served requests per minute (server logs) rose in step with the offered rate up to about 205 req/s (minute 6 of the ramp) and then stayed flat at 200-207 req/s while the offered rate went on to 260. So the knee is about 205 req/s on 20 replicas, about 10 req/s per 0.5 vCPU replica, in line with 42.7 at 5 and 89.5 at 10 (9 per replica): scaling stays linear out to 20 replicas. Past the knee the run shows 1.6% failed (client `dial: i/o timeout`), gallery p50 0.55 s, p95 3.8 s, 5,473 dropped iterations; the k6 container (4 vCPU) was not the limit at 150 req/s average. At 1 request per user per 10 s that is about 2,000 concurrent users on 20 replicas (an assumption about usage, not measured).
+
 ## Findings and fixes
 
 1. Gallery rows were fetched with `RowKey eq ... or ...` filters. Table Storage runs these as a partition walk. On a 200k library, scattered rows had median 48 s, against 0.24 s as parallel point reads. Fix: point reads at 10k+ rows (PR #345, merged).
