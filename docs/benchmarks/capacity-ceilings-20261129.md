@@ -89,6 +89,21 @@ The tile rows add 117 MB to a 200k database (383 to 500 MB; 0.6 KB per photo). T
 
 Ways to get the third library back: raise `SEARCH_DB_MAX_CACHE_MB` (bounded by the replica's ephemeral disk, about 2 GiB), keep the tile rows in a separate file fetched only for gallery pages, or route each library to a fixed replica (sticky sessions already do this for one client per library).
 
+### After PR #360 (search window 1000 instead of 4000), search-only ramp, one 200k library, 5 core replicas
+
+Ramp 1 to 40 req/s (6 min plus 1 min hold). Server-side per-minute figures from the core request logs, because the k6 container log kept only the last lines:
+
+| Offered (approx.) | Served req/s | Server p50 | Server p95 |
+|---|---|---|---|
+| 3 | 3.1 | 0.33 s | 6.0 s (cold start) |
+| 10 | 9.7 | 0.21 s | 0.8 s |
+| 16 | 15.7 | 0.43 s | 1.4 s |
+| 19+ | 19.1-19.3 (saturated) | 0.9 s | 1.8-1.9 s |
+
+Search-only saturates at about 19 req/s (about 14 after #355). The k6 side reported 14% failures (client dial timeouts) only once the offered rate went far beyond that, up to 40 req/s; the server itself returned no non-200 responses.
+
+The gain is about 35%, far less than the 4x local saving in scoring time, because scoring is no longer the only large cost. Span medians at saturation: `search.candidates` 217 ms, `search.count` 207 ms, `search.score` 194 ms, `search.page_metadata` 296 ms (24 table point reads; search results do not use the tile rows yet), `search.tail` 304 ms (pages past the window). The next levers are tile rows for search result pages and the count query.
+
 ## Findings and fixes
 
 1. Gallery rows were fetched with `RowKey eq ... or ...` filters. Table Storage runs these as a partition walk. On a 200k library, scattered rows had median 48 s, against 0.24 s as parallel point reads. Fix: point reads at 10k+ rows (PR #345, merged).
