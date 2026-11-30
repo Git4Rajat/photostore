@@ -754,7 +754,7 @@ def photos_timeline():
     return app.jsonify(summary)
 
 SEARCH_MAX_PAGE = int(__import__('os').getenv('SEARCH_MAX_PAGE', '500'))
-SEARCH_WINDOW = int(__import__('os').getenv('SEARCH_DB_CANDIDATE_LIMIT', '4000'))
+SEARCH_WINDOW = int(__import__('os').getenv('SEARCH_DB_CANDIDATE_LIMIT', '1000'))
 _SEARCH_WINDOW_TTL_SECONDS = float(__import__('os').getenv('SEARCH_WINDOW_CACHE_SECONDS', '45'))
 _SEARCH_WINDOW_CACHE: dict = {}
 _SEARCH_WINDOW_LOCK = __import__('threading').Lock()
