@@ -119,6 +119,19 @@ Search-only saturates at about 27 req/s (about 19 after the 1000 window, about 1
 
 `search.page_metadata` fell from 296 ms to 3 ms at the median (24 table reads replaced by tile rows). Span medians now: `search.candidates` 98 ms, `search.score` 101 ms, `search.count` 168 ms, `search.tail` 291 ms (pages past the ranked window). The count query and the tail are the largest remaining search costs.
 
+### After PR #364 (index on the default gallery order, schema v10), deep offsets, one 200k library, core at its normal single replica
+
+`/api/photos?sort=capture&offset=N&limit=24`, 12 requests per offset, timed from outside Azure (so each figure includes about 0.1-0.15 s of network):
+
+| Offset | p50 | max |
+|---|---|---|
+| 0 | 172 ms | 704 ms (first request) |
+| 50,000 | 150 ms | 228 ms |
+| 100,000 | 163 ms | 203 ms |
+| 190,000 | 160 ms | 319 ms |
+
+Deep paging is now flat: about 6 s at offset 190k before. Locally the SQL went from 375 ms to 3 ms at 190k. Rebuilding library 0 as v10 took about 9 min.
+
 ## Findings and fixes
 
 1. Gallery rows were fetched with `RowKey eq ... or ...` filters. Table Storage runs these as a partition walk. On a 200k library, scattered rows had median 48 s, against 0.24 s as parallel point reads. Fix: point reads at 10k+ rows (PR #345, merged).
