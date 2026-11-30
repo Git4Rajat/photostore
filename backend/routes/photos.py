@@ -454,9 +454,7 @@ def list_photos():
     if ids_only:
         return app.jsonify({'filenames': filenames, 'total': total, 'offset': offset, 'hasMore': offset + limit < total})
 
-    tiles = _tile_rows_for_page(db, user_id, filenames)
-    fetched = app._get_metadata_entities(user_id, [name for name in filenames if name not in tiles])
-    fetched.update(tiles)
+    fetched = _page_entities(db, user_id, filenames)
     metadata_map = {name: row for name, row in fetched.items() if row and row.get('processing_state') != 'deleted'}
     selected = [name for name in filenames if name in metadata_map]
 
@@ -538,6 +536,16 @@ def _tile_rows_for_page(db, user_id: str, filenames):
     fresh = app.recent_writes.recent(user_id, tiles)
     return {name: row for name, row in tiles.items()
             if name not in fresh and row.get('uploadDate') and row.get('size')}
+
+
+def _page_entities(db, user_id: str, names, **live_options):
+    """The full rows for one page of filenames: tile rows from the library database where they qualify (see
+    _tile_rows_for_page), a live table read for the rest."""
+    tiles = _tile_rows_for_page(db, user_id, names)
+    missing = [name for name in names if name not in tiles]
+    fetched = app._get_metadata_entities(user_id, missing, **live_options) if missing else {}
+    fetched.update(tiles)
+    return fetched
 
 
 @photos_bp.route('/photos/date-position', methods=['GET'])
@@ -862,7 +870,7 @@ def _search_place(place: str, offset: int, limit: int):
     app.g.direct_media = app.request.args.get('directMedia') in ('1', 'true')
     pid_to_name, _ = app._load_people_name_index(user_id)
     with app.perf_instrumentation.span('search.page_metadata', n=len(names)):
-        fetched = app._get_metadata_entities(user_id, names, point_reads=True)
+        fetched = _page_entities(db, user_id, names, point_reads=True)
     page_pairs = [
         (name, fetched.get(name)) for name in names
         if fetched.get(name) and fetched[name].get('processing_state') != 'deleted'
@@ -999,7 +1007,7 @@ def search_photos():
     # being returned needs the full metadata (rating, likes, rotation, status...),
     # so point-read just these few photos, in parallel.
     with app.perf_instrumentation.span('search.page_metadata', n=len(selected)):
-        fetched = app._get_metadata_entities(user_id, [filename for _, filename, _ in selected], point_reads=True)
+        fetched = _page_entities(db, user_id, [filename for _, filename, _ in selected], point_reads=True)
     full_rows = [(filename, fetched.get(filename)) for _, filename, _ in selected]
     page_pairs = [
         (filename, metadata) for filename, metadata in full_rows
