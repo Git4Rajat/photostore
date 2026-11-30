@@ -979,10 +979,13 @@ def search_photos():
     # the rest follows it newest-first (see SearchDatabase.tail_rows) and ``total`` is exact.
     tail_total = 0
     if window['saturated']:
-        with app.perf_instrumentation.span('search.count', user=user_id):
-            tail_total = max(0, db.count_matches(
-                match_terms, person_ids=person_ids, person_groups=matched_person_groups,
-                capture_start_day=start_day, capture_end_day=end_day) - window['candidate_count'])
+        tail_total = window.get('tail_total')
+        if tail_total is None:       # counted once per cached window, not on every page of the same query
+            with app.perf_instrumentation.span('search.count', user=user_id):
+                tail_total = max(0, db.count_matches(
+                    match_terms, person_ids=person_ids, person_groups=matched_person_groups,
+                    capture_start_day=start_day, capture_end_day=end_day) - window['candidate_count'])
+            window['tail_total'] = tail_total
     total = window_len + tail_total
 
     selected = scored[offset:offset + limit]

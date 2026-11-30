@@ -421,3 +421,24 @@ def test_list_page_for_one_person_pages_from_the_people_index(tmp_path):
     page2, total2 = db.list_page(sort='capture', offset=10, limit=10, person_id='ann')
     assert total2 == 30 and page2 == ann_all[10:20]
     assert db.list_page(sort='capture', person_id='nobody') == ([], 0)
+
+
+def test_text_only_count_from_the_index_matches_the_row_join_after_deltas(tmp_path):
+    rows = [{'PartitionKey': 'lib', 'RowKey': f'{n}.jpg', 'tags': json.dumps(['dog'] if n % 3 else ['cat']),
+             'uploadDate': f'2024-01-{1 + n % 28:02d}T10:00:00+00:00'} for n in range(60)]
+    path = str(tmp_path / 'lib.sqlite')
+    search_db.build_database(rows, path)
+    db = search_db.SearchDatabase(path)
+    gone = [f'{n}.jpg' for n in range(0, 60, 4)]
+    upserts = [search_db.row_record({'PartitionKey': 'lib', 'RowKey': f'new{n}.jpg', 'tags': json.dumps(['dog']),
+                                     'uploadDate': '2024-02-01T10:00:00+00:00'}) for n in range(5)]
+    db.apply_delta({'seq': 1, 'upserts': upserts, 'deletes': gone})
+    for word in ('dog', 'cat', 'bird'):
+        terms = search_db.match_terms(search_utils.parse_search_query(word))
+        join = db._conn().execute('SELECT COUNT(*) FROM rows WHERE rows.id IN (SELECT rowid FROM fts WHERE fts MATCH ?)',
+                                  [search_db.fts_expression(terms)]).fetchone()[0]
+        assert db.count_matches(terms) == join
+    dog = search_db.match_terms(search_utils.parse_search_query('dog'))
+    assert db.count_matches(dog) > 0
+    # a date range or a person filter still takes the joined path and narrows the count
+    assert db.count_matches(dog, capture_start_day=date(2024, 2, 1).toordinal()) == 5
