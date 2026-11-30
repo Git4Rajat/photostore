@@ -215,3 +215,14 @@ def test_point_read_threshold_is_inclusive_and_zero_turns_it_off(monkeypatch):
     assert queried == [] and len(points) == 41
     queried, points = _count_metadata_reads(monkeypatch, 200_000, min_rows=0)
     assert len(queried) == 3 and points == []
+
+
+def test_default_gallery_order_is_walked_by_an_index_with_no_sort_step(built):
+    """A deep OFFSET in the default order must be an index walk, not a sort of every row."""
+    db, _rows_ = built
+    plan = ' '.join(str(step[-1]) for step in db._conn().execute(
+        'EXPLAIN QUERY PLAN SELECT filename FROM rows ORDER BY capture_ts DESC, filename ASC LIMIT 24 OFFSET 40'))
+    assert 'rows_capture_order' in plan and 'TEMP B-TREE' not in plan
+    range_plan = ' '.join(str(step[-1]) for step in db._conn().execute(
+        'EXPLAIN QUERY PLAN SELECT COUNT(*) FROM rows WHERE capture_ts > 5'))
+    assert 'rows_capture_order' in range_plan
