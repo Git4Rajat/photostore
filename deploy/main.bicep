@@ -103,6 +103,8 @@ param waveCompatibleCapabilities string = 'ec3e78a6228741cf20eb9ab1ef6395efc2392
 param waveSourceCommit string = '99fb4ef66e560ca43e427f2e1d132fe760387783'
 param waveBootstrapPending bool = false
 param semanticTextEmbeddingEnabled bool = false
+@description('Serve gallery pages from each library database (tile rows) instead of one table read per photo. Off by default; settled photos only, and a photo changed on the serving replica in the last 10 minutes is read live. Libraries built before this release must rebuild their database first.')
+param galleryPagesFromDb bool = false
 
 @description('Provision managed WebSocket notifications when library indexes are published.')
 param enableIndexPush bool = true
@@ -161,6 +163,7 @@ module app 'resources.bicep' = {
     waveSourceCommit: waveSourceCommit
     waveBootstrapPending: waveBootstrapPending
     semanticTextEmbeddingEnabled: semanticTextEmbeddingEnabled
+    galleryPagesFromDb: galleryPagesFromDb
     logAnalyticsWorkspaceName: logAnalyticsWorkspaceName
     enableLogAnalytics: enableLogAnalytics
     enableShareSnapshot: enableShareSnapshot

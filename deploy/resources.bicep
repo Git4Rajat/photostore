@@ -116,6 +116,8 @@ param waveSourceCommit string = '99fb4ef66e560ca43e427f2e1d132fe760387783'
 param waveBootstrapPending bool = false
 @description('Have Vision encode a text vector of each photo description while processing (about 126 ms per photo). Off by default: search ranks on the image vector and the indexes rebuild any text vector they need.')
 param semanticTextEmbeddingEnabled bool = false
+@description('Serve gallery pages from each library database (tile rows) instead of one table read per photo. Off by default; settled photos only, and a photo changed on the serving replica in the last 10 minutes is read live. Libraries built before this release must rebuild their database first.')
+param galleryPagesFromDb bool = false
 
 
 @description('Enable managed WebSocket index-ready notifications. Adds a Free-tier Web PubSub unit (20 concurrent connections, 20,000 messages/day); browsers beyond the cap, and any outage, fall back to polling.')
@@ -883,6 +885,7 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
             { name: 'SEARCH_DB_DIR', value: '/var/lib/photostore/search-db' }
             // Must fit the replica's ephemeral storage (0.5 vCPU -> ~2GiB); oldest files evicted.
             { name: 'SEARCH_DB_MAX_CACHE_MB', value: '1200' }
+            { name: 'GALLERY_PAGES_FROM_DB', value: galleryPagesFromDb ? 'true' : 'false' }
             // Gunicorn workers are separate processes and the app is imported
             // AFTER fork (no --preload), so every worker loads its own copy of
             // numpy/scipy/scikit-learn/Pillow + the Azure SDKs (~250-350 MB

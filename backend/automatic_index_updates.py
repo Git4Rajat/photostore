@@ -55,6 +55,7 @@ from azure.data.tables import UpdateMode
 from index_work import DirtySnapshot, WorkStore, PARTITION, acknowledge_dirty, etag
 from index_publication import serialize_catalog
 
+import recent_writes
 from index_updates import VECTOR_INDEX_AUTOMATIC
 
 KINDS = ('vector', 'people_embedding', 'tag_embedding', 'lexical_artifact', 'hash')
@@ -1248,6 +1249,8 @@ class SourceTable:
         @wraps(method)
         def write(*args, **kwargs):
             import storage_utils as su
+            if self.source == 'metadata':
+                recent_writes.note_call(name, args, kwargs)
             if not su.DURABLE_INDEX_UPDATES:
                 return method(*args, **kwargs)
             scope = _WAVE_ASSIGNMENT_COVERAGE.get()
