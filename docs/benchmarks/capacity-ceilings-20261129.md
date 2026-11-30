@@ -33,6 +33,34 @@ Question: how many libraries of up to 200k photos can one environment serve befo
 
 At saturation the search spans are: candidates p50 0.4 s, score p50 0.3 s, count p50 0.2 s, and `search.page_metadata` (24 point reads) p50 0.5 s. So per-page point reads now cost as much as scoring. The ten-word query set means the window cache hits about 60% of the time, so diverse queries will be closer to the lower number.
 
+### After PR #352 (lean HTTP point reads), one 200k library, 5 core replicas
+
+Served throughput per minute from the request log during a ramp; the ramps are 6 minutes plus a 1-minute hold.
+
+| Traffic | Before #352 | After #352 | Notes |
+|---|---|---|---|
+| First-page gallery only | knee about 16, saturates about 18 req/s (about 0.137 vCPU-s per request) | saturates about 32 req/s (about 0.078 vCPU-s per request); p50 0.1 s at 18 req/s, 0.5 s at 30 req/s; 96.6% ready over the whole ramp | +75% |
+| Mixed (90% gallery, 20% of those deep offsets, 10% search) | knee about 6, saturates about 8.2 req/s | knee about 8-9, saturates about 12.4 req/s; 97.8% ready over the whole ramp | +50% |
+| Search only (10 query words) | saturates about 8.7 req/s | saturates about 9.6 req/s; 100% ready | +10%: search cost is in candidates, scoring and counting, not row reads |
+
+Users at one API call per 10 s per user (planning assumption): gallery-only about 250-320, mixed about 85-125, search-only about 95. Same assumption as before, so only the ratio between rows is solid.
+
+The fast reader fell back to the SDK 22 times in about 25 minutes of load (the warning is logged at most once a minute per process, so the real count is higher). Every one was "Connection reset by peer" on both the first attempt and its retry, and every one began after 21:57, when the first ramp passed 30 req/s and core was saturated. No row was lost. Likely cause: more concurrent connections than the 32 kept idle, so connections are opened and closed constantly under load. Not yet tuned.
+
+### After PRs #354 (fresh-connection retry, pool of 64) and #355 (cheaper search query path), one 200k library, 5 core replicas
+
+Ramps of 6 min plus 1 min hold, served throughput over the last minutes of each ramp.
+
+| Test | After #352 | After #354 + #355 |
+|---|---|---|
+| First-page gallery, ramp 2 to 45 req/s | saturates about 32 req/s | saturates about 34 req/s; p50 1.2 s over the whole ramp, p95 15 s (overloaded above the knee); 1.4% of requests failed at the 45 req/s top |
+| Mixed (10% search, 20% deep offsets), ramp 2 to 20 req/s | saturates about 12.4 req/s | saturates about 14.5 req/s; 100% of responses ready |
+| Search-only, ramp 1 to 16 req/s | levels off at about 9.6 req/s | about 14 req/s; p50 0.73 s, p95 8.4 s over the ramp, 100% ready |
+
+"Fast table read fell back" warnings: 0 in the whole run (22 or more in the #352 run). Gunicorn SIGKILLs: 0. Gallery CPU is unchanged, as expected, because #354 only fixes failure handling. The search gain is mostly #355 (no per-query regex compiles, cached word canonicalisation); the digest of scores over all 200k rows is identical to before.
+
+Users at 1 call per 10 s, scaled from these ceilings with the same assumption as before: mixed about 100-145.
+
 ## Findings and fixes
 
 1. Gallery rows were fetched with `RowKey eq ... or ...` filters. Table Storage runs these as a partition walk. On a 200k library, scattered rows had median 48 s, against 0.24 s as parallel point reads. Fix: point reads at 10k+ rows (PR #345, merged).
