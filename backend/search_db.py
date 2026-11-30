@@ -643,6 +643,10 @@ class SearchDatabase:
         """Exact size of the whole result set (not just the ranked window)."""
         sql, args = self._set_sql(terms, person_ids, person_groups, capture_start_day, capture_end_day)
         try:
+            if terms and not person_ids and not person_groups and capture_start_day is None and capture_end_day is None:
+                # Text-only query: the index alone knows the matches (every indexed document has a row; delta
+                # deletes remove both), so count them there instead of looking up each row (about 20x cheaper).
+                return int(self._conn().execute('SELECT COUNT(*) FROM fts WHERE fts MATCH ?', args).fetchone()[0])
             return int(self._conn().execute(f'SELECT COUNT(*) FROM rows WHERE {sql}', args).fetchone()[0])
         except sqlite3.OperationalError:
             _LOGGER.warning('FTS count failed for terms=%s', list(terms)[:8], exc_info=True)
