@@ -174,3 +174,25 @@ def test_a_pointer_that_does_not_rebuild_is_kept_verbatim_and_a_foreign_grid_rec
     tile = page_rows.decode(page_rows.encode(row), 'owner', 'a.jpg')
     assert tile['thumbnailArtifact'] == bad and 'gridImage' not in tile
     assert grid_images.served_blob(tile) == grid_images.served_blob(row) == ''
+
+
+def _search(query):
+    from routes.photos import search_photos
+    with app.app.test_request_context(f'/photos/search?q={query}'):
+        response = search_photos()
+    return response.get_json() if hasattr(response, 'get_json') else response[0].get_json()
+
+
+def test_search_results_use_tile_rows_and_are_identical(wired, monkeypatch):
+    db = app._open_library_db('owner')
+    monkeypatch.setattr(search_db, 'open_database', lambda uid, **k: db)
+    monkeypatch.setattr(app, '_expand_tokens_with_tag_embeddings', lambda tokens, uid: None)
+    monkeypatch.setattr(app, 'GALLERY_PAGES_FROM_DB', False)
+    off = _search('beach')
+    reads_off = sorted(wired)
+    wired.clear()
+    monkeypatch.setattr(app, 'GALLERY_PAGES_FROM_DB', True)
+    on = _search('beach')
+    strip = lambda page: [{k: v for k, v in p.items() if k not in ('url', 'thumbnailUrl')} for p in page['photos']]
+    assert off['photos'] and strip(on) == strip(off) and on['total'] == off['total']
+    assert sorted(wired) == ['c.jpg', 'd.jpg'] and len(reads_off) == 4     # only unsettled / unbackfilled rows read live
