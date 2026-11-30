@@ -109,6 +109,31 @@ def test_a_dropped_keep_alive_connection_is_retried_once_on_a_fresh_one():
         reader.get_entity('t', 'u1', 'x.jpg')
 
 
+def test_a_retry_never_takes_another_possibly_stale_pooled_connection():
+    log = []
+    stale_first = FakeConnection([ConnectionResetError('stale')], log)
+    stale_second = FakeConnection([ConnectionResetError('stale')], log)
+    fresh = FakeConnection([FakeResponse()], log)
+    made = [fresh]
+    credential = SimpleNamespace(get_token=lambda scope: SimpleNamespace(token='tok', expires_on=10_000))
+    reader = TableFastReader('acct', credential, connection_factory=lambda: made.pop(0), clock=lambda: 0.0)
+    reader._release(stale_second)
+    reader._release(stale_first)                       # the pool hands out the most recently used one first
+    assert reader.get_entity('t', 'u1', 'x.jpg')['rating'] == 4
+    assert stale_first.closed and not stale_second.closed and len(log) == 2 and made == []
+
+
+def test_counters_show_connection_churn_and_retries():
+    reader, _log, connections = reader_with(FakeResponse(will_close=True), ConnectionResetError('x'), FakeResponse(), FakeResponse(503, {}))
+    reader.get_entity('t', 'u1', 'a.jpg')                     # closes: next read needs a new connection
+    reader.get_entity('t', 'u1', 'b.jpg')                     # first attempt resets, retried on a fresh one
+    with pytest.raises(FastReadUnavailable):
+        reader.get_entity('t', 'u1', 'c.jpg')
+    stats = reader.stats()
+    assert stats['reads'] == 3 and stats['retried_on_fresh'] == 1 and stats['unavailable'] == 1
+    assert stats['connections_opened'] == len(connections) == 3
+
+
 def test_token_is_cached_until_shortly_before_it_expires():
     calls, now = [], [0.0]
 
@@ -154,6 +179,9 @@ class StubReader:
 
     def __init__(self, fail=()):
         self.fail, self.reads = set(fail), []
+
+    def stats(self):
+        return {}
 
     def get_entity(self, table, partition_key, row_key):
         self.reads.append((table, partition_key, row_key))
