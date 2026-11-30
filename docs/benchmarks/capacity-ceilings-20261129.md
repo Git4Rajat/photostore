@@ -77,6 +77,18 @@ The first attempt at this ramp was invalid: `index-status` reported `ready: true
 
 Mixed and search-only ramps were not re-run with the flag on: search ranking is unchanged by this PR.
 
+### Cache ceiling after the tile rows (#356, #358), gallery-only rotate, 6 req/s, 6 min, 5 core replicas, flag on
+
+| Libraries rotating | v7 database (383 MB each) | v8 (#356, 740 MB each) | v9 (#358, 500 MB each) |
+|---|---|---|---|
+| 3 | 98.8% ready, p50 0.25 s | 7.9% ready, 91.6% failed; 179 loads, 6 workers killed | 77.1% ready, p50 19.5 s, 21.8% failed; 291 loads, 7 workers killed |
+| 4 | 92% ready, p50 10 s | not measured (setup timed out) | not measured (setup stalled after 66 requests) |
+| 5 | 54% ready, p50 26 s | not measured | 8% ready, 89% failed |
+
+The tile rows add 117 MB to a 200k database (383 to 500 MB; 0.6 KB per photo). The per-replica budget is 1200 MB, so two 200k libraries fit (1000 MB) and three (1500 MB) do not, where three fitted before (1150 MB). The ceiling moved from about 3 libraries per replica to about 2. The single-library gallery result is unaffected (60 req/s offered, 0 failures). The 4-library runs did not produce data twice and should be repeated before relying on the 4-library figures.
+
+Ways to get the third library back: raise `SEARCH_DB_MAX_CACHE_MB` (bounded by the replica's ephemeral disk, about 2 GiB), keep the tile rows in a separate file fetched only for gallery pages, or route each library to a fixed replica (sticky sessions already do this for one client per library).
+
 ## Findings and fixes
 
 1. Gallery rows were fetched with `RowKey eq ... or ...` filters. Table Storage runs these as a partition walk. On a 200k library, scattered rows had median 48 s, against 0.24 s as parallel point reads. Fix: point reads at 10k+ rows (PR #345, merged).
