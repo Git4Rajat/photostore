@@ -132,6 +132,22 @@ Search-only saturates at about 27 req/s (about 19 after the 1000 window, about 1
 
 Deep paging is now flat: about 6 s at offset 190k before. Locally the SQL went from 375 ms to 3 ms at 190k. Rebuilding library 0 as v10 took about 9 min.
 
+### After PR #366 (cheaper result count), search-only ramp, one 200k library, 5 core replicas
+
+Ramp 1 to 45 req/s (6 min plus 1 min hold), server-side per-minute figures from the core request logs:
+
+| Offered (approx.) | Served req/s | Server p50 | Server p95 |
+|---|---|---|---|
+| 8 | 8.2 | 0.07 s | 0.6 s |
+| 15 | 15.3 | 0.08 s | 0.4 s |
+| 23 | 22.9 | 0.11 s | 0.5 s |
+| 30 | 29.7 | 0.13 s | 0.7 s |
+| 34+ | 34-35 (saturated) | 0.40-0.42 s | 1.2 s |
+
+Search-only saturates at about 34 req/s (about 27 after #362, 19 after the 1000 window, 14 after #355, 8.7 originally). The server returned no non-200 search responses; k6 reported 1.0% client failures beyond the ceiling.
+
+`search.count` fell from 168 ms to 2 ms at the median (the count now comes from the FTS index and is computed once per cached window). Span medians now: `search.candidates` 91 ms, `search.score` 93 ms, `search.tail` 206 ms (pages past the ranked window), `search.page_metadata` 3 ms. The tail is the largest remaining search cost.
+
 ## Findings and fixes
 
 1. Gallery rows were fetched with `RowKey eq ... or ...` filters. Table Storage runs these as a partition walk. On a 200k library, scattered rows had median 48 s, against 0.24 s as parallel point reads. Fix: point reads at 10k+ rows (PR #345, merged).
