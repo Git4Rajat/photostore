@@ -164,6 +164,28 @@ Users at one call per 10 s, assuming the same mix: at least about 450 on 5 repli
 ### Ceiling at 20 core replicas, mixed ramp 60 to 260 req/s over 8 min (+1 min hold), one 200k library
 Same mix as the 5 and 10 replica runs (10% search, 20% of gallery requests at deep offsets). Served requests per minute (server logs) rose in step with the offered rate up to about 205 req/s (minute 6 of the ramp) and then stayed flat at 200-207 req/s while the offered rate went on to 260. So the knee is about 205 req/s on 20 replicas, about 10 req/s per 0.5 vCPU replica, in line with 42.7 at 5 and 89.5 at 10 (9 per replica): scaling stays linear out to 20 replicas. Past the knee the run shows 1.6% failed (client `dial: i/o timeout`), gallery p50 0.55 s, p95 3.8 s, 5,473 dropped iterations; the k6 container (4 vCPU) was not the limit at 150 req/s average. At 1 request per user per 10 s that is about 2,000 concurrent users on 20 replicas (an assumption about usage, not measured).
 
+## Upload wave of 10,000 photos (2026-11-30, forenklad2, default scaling)
+
+Setup: a new wave-enrolled empty library (wave libraries can only be created empty, so the seeded 200k libraries cannot be wave libraries). 10,000 real COCO photos (about 160 KB each, EXIF added: dates 2012-2026, GPS on about 60% of events) uploaded through the real web client (headless Chromium on a VM in the same region). Vision, cluster and core at their normal limits (vision max 1 replica, core min 1 / max 5). A steady 10 req/s of gallery and search traffic ran on the 200k library for the whole wave (45,000 requests).
+
+| Time (UTC) | Event |
+|---|---|
+| 18:28:51 | upload starts (the browser opens two upload sessions: 8,000 and 1,999 photos; each becomes its own wave, and waves run one after another) |
+| 18:30-18:51 | first session uploads (about 21 min) |
+| 18:51-18:57 | second session uploads |
+| 18:50-19:55 | vision, about 6,000 photos per hour (one worker); the long pole |
+| 19:45-19:47 | clustering, about 2 min |
+| about 19:56 | first wave published: 9,868 photos visible, 87 min after the start |
+| 20:08 | second wave published: all 10,049 visible, 99 min after the start |
+
+Findings:
+1. Nothing from a wave is visible until its wave is published. For a 10k upload that is about 90 minutes after the start, about an hour after the last byte arrived. Vision throughput sets this, not the index.
+2. Browsing was not affected: 0 failures in 44,998 requests; server-side p50 stayed at about 35 ms in every 10-minute window; client-side gallery p50 42 ms / p95 461 ms, search p50 140 ms / p95 688 ms (a few 13-17 s outliers in the first minutes).
+3. Wave bookkeeping: about 53,000 rows in the jobs table for 10,049 photos (about 5 per photo: item, admitted-source, source-attempt, source-completion, and a per-photo `e` row, plus about 2,600 published-source rows). This is about 1 million rows at 200k photos. See the wave-history expiry backlog item.
+4. Photos uploaded after the first session closes wait for the earlier wave to publish before they show, which is why 181 photos were missing for about 12 minutes.
+
+Not covered: COCO photos are about 20 times smaller than phone photos, so upload time and vision cost per photo are understated; one batch size only (10k); no growth steps to 50k or beyond.
+
 ## Findings and fixes
 
 1. Gallery rows were fetched with `RowKey eq ... or ...` filters. Table Storage runs these as a partition walk. On a 200k library, scattered rows had median 48 s, against 0.24 s as parallel point reads. Fix: point reads at 10k+ rows (PR #345, merged).
