@@ -148,6 +148,19 @@ Search-only saturates at about 34 req/s (about 27 after #362, 19 after the 1000 
 
 `search.count` fell from 168 ms to 2 ms at the median (the count now comes from the FTS index and is computed once per cached window). Span medians now: `search.candidates` 91 ms, `search.score` 93 ms, `search.tail` 206 ms (pages past the ranked window), `search.page_metadata` 3 ms. The tail is the largest remaining search cost.
 
+### Mixed traffic and replica scaling with all the above fixes (#345-#366), one 200k library
+
+Mixed traffic (90% gallery pages of which 20% deep offsets and 5% by name, 10% search; `GALLERY_PAGES_FROM_DB=true`), 6 min ramp plus 1 min hold, core pinned (`minReplicas = maxReplicas`) at 0.5 vCPU per replica. Server-side per-minute figures from the core request logs:
+
+| Replicas | Offered at the top | Served at the top | p50 / p95 at the top | Failures |
+|---|---|---|---|---|
+| 5 | 45 req/s | 42.7 req/s | 81 ms / 520 ms | 0 of 11,162 |
+| 10 | 90 req/s | 89.5 req/s | 105 ms / 588 ms | 0 of 21,962 |
+
+Neither run reached saturation: latency was still low at the highest rate offered, so these are lower bounds. The mixed ceiling was about 14.5 req/s at 5 replicas before the tile rows, the smaller search window and the cheaper count (#354-#366). Doubling the replicas doubled the rate served at the same latency, so throughput scaled linearly to 10 replicas (the Consumption quota allowed it).
+
+Users at one call per 10 s, assuming the same mix: at least about 450 on 5 replicas and about 900 on 10, per 200k library in use. This assumes users spread over libraries that fit the per-replica cache (about 2 per replica) or are routed to a fixed replica; it is an assumption, not a measurement of real user behaviour.
+
 ## Findings and fixes
 
 1. Gallery rows were fetched with `RowKey eq ... or ...` filters. Table Storage runs these as a partition walk. On a 200k library, scattered rows had median 48 s, against 0.24 s as parallel point reads. Fix: point reads at 10k+ rows (PR #345, merged).
