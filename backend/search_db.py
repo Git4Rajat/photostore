@@ -30,6 +30,7 @@ in production, tempdir otherwise).
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import fcntl
 import gzip
@@ -47,6 +48,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+import page_rows
 import perf_instrumentation
 from index_ownership import catalog_publisher
 import search_utils
@@ -56,7 +58,7 @@ from summary_incremental import DatabaseSummaryAdapter, SummarySchemaMissing, sm
 
 _LOGGER = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 'sqlite-v7'  # v7: capture days on the capture's own clock; EXIF offsets and filename dates
+SCHEMA_VERSION = 'sqlite-v8'  # v8: rows.page_json (tile rows); v7: capture days on the capture's own clock; EXIF offsets and filename dates
 SEARCH_DB_DIR = os.getenv('SEARCH_DB_DIR', '').strip() or os.path.join(tempfile.gettempdir(), 'photostore-search')
 # Cap on candidates pulled per query (bm25-ranked); the scorer then ranks them.
 CANDIDATE_LIMIT = int(os.getenv('SEARCH_DB_CANDIDATE_LIMIT', '4000'))
@@ -184,6 +186,15 @@ def _collect_location_terms(into: set, row: Dict) -> None:
                 into.add(phrase)
 
 
+def _page_text(row: Dict) -> Optional[str]:
+    blob = page_rows.encode(row)
+    return base64.b64encode(blob).decode('ascii') if blob else None
+
+
+def _page_blob(value) -> Optional[bytes]:
+    return base64.b64decode(value) if value else None
+
+
 def row_record(row: Dict) -> Optional[Dict]:
     """Everything the database stores for one photo (shared by the full build and by delta
     updates, so both produce byte-identical rows): the reduced JSON, gallery columns, people ids,
@@ -219,6 +230,8 @@ def row_record(row: Dict) -> Optional[Dict]:
         'people': people,
         'doc': document_text(filename, slim),
         'terms': sorted(terms),
+        # base64 so a delta (JSON) can carry it; stored decoded, see _page_blob
+        'page_json': _page_text(row),
     }
 
 
@@ -248,7 +261,8 @@ class DatabaseBuilder:
                 id INTEGER PRIMARY KEY, filename TEXT NOT NULL, capture_day INTEGER, row_json TEXT NOT NULL,
                 capture_ts REAL, upload_ts REAL, capture_year INTEGER, capture_md INTEGER,
                 rating INTEGER NOT NULL DEFAULT 0, likes INTEGER NOT NULL DEFAULT 0,
-                has_likes INTEGER NOT NULL DEFAULT 0, cover_rank INTEGER NOT NULL DEFAULT 0, lat REAL, lon REAL
+                has_likes INTEGER NOT NULL DEFAULT 0, cover_rank INTEGER NOT NULL DEFAULT 0, lat REAL, lon REAL,
+                page_json BLOB
             );
             CREATE TABLE row_people(person_id TEXT NOT NULL, id INTEGER NOT NULL);
             CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
@@ -267,7 +281,7 @@ class DatabaseBuilder:
         self._rows.append((
             self.count, record['filename'], record['capture_day'], record['row_json'], record['capture_ts'],
             record['upload_ts'], record['capture_year'], record['capture_md'], record['rating'], record['likes'], record['has_likes'], record['cover_rank'],
-            record['lat'], record['lon'],
+            record['lat'], record['lon'], _page_blob(record['page_json']),
         ))
         self._fts.append((self.count, record['doc']))
         self._people.extend((pid, self.count) for pid in record['people'])
@@ -279,8 +293,8 @@ class DatabaseBuilder:
     def _flush(self) -> None:
         if self._rows:
             self._conn.executemany(
-                'INSERT INTO rows(id, filename, capture_day, row_json, capture_ts, upload_ts, capture_year, capture_md, rating, likes, has_likes, cover_rank, lat, lon) '
-                'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', self._rows)
+                'INSERT INTO rows(id, filename, capture_day, row_json, capture_ts, upload_ts, capture_year, capture_md, rating, likes, has_likes, cover_rank, lat, lon, page_json) '
+                'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', self._rows)
             self._conn.executemany('INSERT INTO fts(rowid, doc) VALUES(?,?)', self._fts)
         if self._people:
             self._conn.executemany('INSERT INTO row_people(person_id, id) VALUES(?,?)', self._people)
@@ -429,12 +443,12 @@ class SearchDatabase:
             for upsert in upserts:
                 conn.execute(
                     'INSERT INTO rows(id, filename, capture_day, row_json, capture_ts, upload_ts, capture_year, capture_md, '
-                    'rating, likes, has_likes, cover_rank, lat, lon) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    'rating, likes, has_likes, cover_rank, lat, lon, page_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                     (next_id, upsert['filename'], upsert.get('capture_day'), upsert['row_json'], upsert.get('capture_ts'),
                      upsert.get('upload_ts'), upsert.get('capture_year'), upsert.get('capture_md'),
                      int(upsert.get('rating') or 0), int(upsert.get('likes') or 0), int(upsert.get('has_likes') or 0),
                      int(upsert.get('cover_rank') or 0),
-                     upsert.get('lat'), upsert.get('lon')))
+                     upsert.get('lat'), upsert.get('lon'), _page_blob(upsert.get('page_json'))))
                 conn.execute('INSERT INTO fts(rowid, doc) VALUES(?, ?)', (next_id, upsert['doc']))
                 conn.executemany('INSERT INTO row_people(person_id, id) VALUES(?, ?)',
                                  [(str(pid), next_id) for pid in upsert.get('people') or []])
@@ -760,6 +774,23 @@ class SearchDatabase:
         names = [r[0] for r in conn.execute(
             f'SELECT filename FROM {source}{where} ORDER BY {order} LIMIT ? OFFSET ?', [*args, int(limit), max(0, int(offset))])]
         return names, int(total)
+
+    def tile_rows(self, filenames: Sequence[str], partition_key: str) -> Dict[str, Dict]:
+        """Tile rows (see page_rows) for the filenames that have one. Rows still being processed, and rows
+        added before this schema, have none and must be read from the table."""
+        names = [str(n) for n in filenames]
+        found: Dict[str, Dict] = {}
+        conn = self._conn()
+        for start in range(0, len(names), 500):
+            chunk = names[start:start + 500]
+            marks = ','.join('?' * len(chunk))
+            for filename, blob in conn.execute(
+                f'SELECT filename, page_json FROM rows WHERE filename IN ({marks}) AND page_json IS NOT NULL', chunk,
+            ):
+                row = page_rows.decode(blob, partition_key, filename)
+                if row is not None:
+                    found[filename] = row
+        return found
 
     def capture_date_position(
         self, *, date_end_ts: float, rating: int = 0, min_rating: int = 0, min_likes: int = 0,

@@ -48,6 +48,7 @@ from index_ownership import catalog_publisher
 import processing_diagnostics
 from index_publication import serialize_catalog
 import automatic_index_updates
+import recent_writes
 from automatic_index_updates import quiesced_cleanup
 from ipworker_metrics import Metrics as IpworkerMetrics, replica_identity, resource_sample
 from ordering_utils import (
@@ -2171,6 +2172,9 @@ _ENTITY_BATCH_KEYS = 15   # Table Storage allows at most 15 discrete comparisons
 # _prefer_point_reads). The OR query walks the partition (~7 us per row passed), a parallel point read
 # costs ~20 ms regardless of library size, so they cross at roughly 10k rows. 0 turns point reads off.
 METADATA_POINT_READ_MIN_ROWS = 10000
+# Serve gallery pages from the library database's tile rows (page_rows.py) instead of one table read per
+# tile. Settled rows only, and never a row written on this replica in the last RECENT_WRITE_SECONDS.
+GALLERY_PAGES_FROM_DB = os.getenv('GALLERY_PAGES_FROM_DB', 'false').strip().lower() in ('1', 'true', 'yes')
 
 
 def _prefer_point_reads(user_id: str) -> bool:

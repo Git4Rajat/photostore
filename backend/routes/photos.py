@@ -454,7 +454,9 @@ def list_photos():
     if ids_only:
         return app.jsonify({'filenames': filenames, 'total': total, 'offset': offset, 'hasMore': offset + limit < total})
 
-    fetched = app._get_metadata_entities(user_id, filenames)
+    tiles = _tile_rows_for_page(db, user_id, filenames)
+    fetched = app._get_metadata_entities(user_id, [name for name in filenames if name not in tiles])
+    fetched.update(tiles)
     metadata_map = {name: row for name, row in fetched.items() if row and row.get('processing_state') != 'deleted'}
     selected = [name for name in filenames if name in metadata_map]
 
@@ -518,6 +520,24 @@ def list_photos():
     if search_db.is_building(user_id):
         payload['indexPartial'] = True       # first build still running: more photos will appear
     return app.jsonify(payload)
+
+
+def _tile_rows_for_page(db, user_id: str, filenames):
+    """Page rows served from the library database instead of one table read each (GALLERY_PAGES_FROM_DB).
+
+    Only settled rows that need no backfill and that this process has not written lately qualify; every other row
+    on the page is read live, so processing progress and fresh edits show immediately."""
+    if not app.GALLERY_PAGES_FROM_DB or not filenames:
+        return {}
+    try:
+        with app.perf_instrumentation.span('list.tile_rows', n=len(filenames)):
+            tiles = db.tile_rows(filenames, user_id)
+    except Exception:
+        app.app.logger.warning('Tile rows unavailable; reading the page from the table', exc_info=True)
+        return {}
+    fresh = app.recent_writes.recent(user_id, tiles)
+    return {name: row for name, row in tiles.items()
+            if name not in fresh and row.get('uploadDate') and row.get('size')}
 
 
 @photos_bp.route('/photos/date-position', methods=['GET'])
