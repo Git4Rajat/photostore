@@ -47,6 +47,20 @@ Users at one API call per 10 s per user (planning assumption): gallery-only abou
 
 The fast reader fell back to the SDK 22 times in about 25 minutes of load (the warning is logged at most once a minute per process, so the real count is higher). Every one was "Connection reset by peer" on both the first attempt and its retry, and every one began after 21:57, when the first ramp passed 30 req/s and core was saturated. No row was lost. Likely cause: more concurrent connections than the 32 kept idle, so connections are opened and closed constantly under load. Not yet tuned.
 
+### After PRs #354 (fresh-connection retry, pool of 64) and #355 (cheaper search query path), one 200k library, 5 core replicas
+
+Ramps of 6 min plus 1 min hold, served throughput over the last minutes of each ramp.
+
+| Test | After #352 | After #354 + #355 |
+|---|---|---|
+| First-page gallery, ramp 2 to 45 req/s | saturates about 32 req/s | saturates about 34 req/s; p50 1.2 s over the whole ramp, p95 15 s (overloaded above the knee); 1.4% of requests failed at the 45 req/s top |
+| Mixed (10% search, 20% deep offsets), ramp 2 to 20 req/s | saturates about 12.4 req/s | saturates about 14.5 req/s; 100% of responses ready |
+| Search-only, ramp 1 to 16 req/s | levels off at about 9.6 req/s | about 14 req/s; p50 0.73 s, p95 8.4 s over the ramp, 100% ready |
+
+"Fast table read fell back" warnings: 0 in the whole run (22 or more in the #352 run). Gunicorn SIGKILLs: 0. Gallery CPU is unchanged, as expected, because #354 only fixes failure handling. The search gain is mostly #355 (no per-query regex compiles, cached word canonicalisation); the digest of scores over all 200k rows is identical to before.
+
+Users at 1 call per 10 s, scaled from these ceilings with the same assumption as before: mixed about 100-145.
+
 ## Findings and fixes
 
 1. Gallery rows were fetched with `RowKey eq ... or ...` filters. Table Storage runs these as a partition walk. On a 200k library, scattered rows had median 48 s, against 0.24 s as parallel point reads. Fix: point reads at 10k+ rows (PR #345, merged).
