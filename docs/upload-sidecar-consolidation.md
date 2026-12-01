@@ -59,12 +59,9 @@ A PUT is never a CORS "simple" request, and the preflight cache is keyed by full
 
 ## What the saving is worth
 
-Approximate, from public Azure list prices for Hot LRS; confirm against Cost Management for the subscription before relying on it. Write operations are in the region of USD 0.065 per 10,000 and "other" operations (which include preflights) in the region of USD 0.005 per 10,000. For one million photos:
+Approximate, from public Azure list prices for Hot LRS; confirm against Cost Management for the subscription before relying on it. Write operations are in the region of USD 0.065 per 10,000. CORS preflights are not billed (confirmed by the owner, 2026-12-01), so only the writes count. For one million photos, 3 sidecar writes each is 3 million writes, about USD 20.
 
-- 3 sidecar writes each = 3 million writes, about USD 20.
-- 4 preflights each = 4 million other operations, about USD 2.
-
-Option A would save at most about half of that, roughly USD 10 per million photos. Storage capacity and egress for 30 MB originals (about 30 TB per million photos) dominate by orders of magnitude, so this is not where cost is.
+Option A would save at most about two of those three writes, roughly USD 13 per million photos, less than that once the gallery changes it needs are paid for. Storage capacity and egress for 30 MB originals (about 30 TB per million photos) dominate by orders of magnitude, so this is not where cost is.
 
 Request count still matters for latency (each request is a round trip) and for the browser's six-connection limit, but the sidecars are tiny and run in parallel with the original's transfer, so on the measured links they did not limit upload speed.
 
@@ -74,12 +71,11 @@ Do not consolidate the sidecars. The only option that saves meaningfully (A) con
 
 If request volume still needs to come down, in order of value:
 
-1. Confirm what is actually billed: group the storage account's transactions by API name in Cost Management for a week of real uploads, and check whether preflights (`BlobPreflightRequest`) are billed at all in this subscription.
+1. Confirm what is actually billed: group the storage account's transactions by API name in Cost Management for a week of real uploads.
 2. Measure option D on real photos (how often a preview or packet is redundant) before changing anything.
 3. Revisit A only together with a gallery change that already needs ranged reads, for example a tile-sheet format; do not do it for upload savings alone.
 
 ## Not verified
 
 - Azure prices above are from memory of list prices, not this subscription's invoice.
-- Whether preflights are billed here.
 - Real-device behavior; all request counts came from headless Chromium.
