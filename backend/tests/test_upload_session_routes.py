@@ -75,7 +75,7 @@ def test_finalize_replay_retries_handoff_before_removing_directory(live_api,monk
     client,store,_,_=live_api
     assert client.post('/upload/waves/live/sessions',json=dict(sessionId='close-retry',declaredCount=0)).status_code==200
     parent=store._required(store.session_key('close-retry'))
-    def unavailable(*args):
+    def unavailable(*args,**kwargs):
         raise AzureError('handoff unavailable')
     monkeypatch.setattr('routes.upload_wave_shadow._drive',unavailable)
     with pytest.raises(AzureError):
@@ -84,7 +84,7 @@ def test_finalize_replay_retries_handoff_before_removing_directory(live_api,monk
     assert directory.get('session!close-retry')
     assert store._required(store.session_key('close-retry'))['state']=='closed'
     driven=[]
-    monkeypatch.setattr('routes.upload_wave_shadow._drive',lambda *args:driven.append(args))
+    monkeypatch.setattr('routes.upload_wave_shadow._drive',lambda *args,**kwargs:driven.append(args))
     close_resolved_intake(store,store._required(store.session_key('close-retry')))
     assert len(driven)==1 and directory.get('session!close-retry') is None
 

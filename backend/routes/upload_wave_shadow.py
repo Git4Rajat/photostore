@@ -426,7 +426,9 @@ def _maybe_recover_stuck_stages(store):
         app.app.logger.exception('Opportunistic wave-stage recovery sweep failed for %s', store.library)
 
 
-def _drive(store,wave_id):
+def _drive(store,wave_id,*,defer=None):
+    """Advance one wave's handoffs. `defer`, when given, is how a caller whose response is not yet
+    sent (Response.call_on_close) postpones the advisory recovery sweep until after it is."""
     from upload_wave_execution import advance_wave,stage_work_store,release_and_relay,execution_enabled
     if not execution_enabled():return False
     from wave_runtime import send_stage
@@ -448,18 +450,25 @@ def _drive(store,wave_id):
     # Piggyback recovery of any OTHER stage this library left stuck (e.g. a
     # prior wave whose wake got lost to a worker scale-down race) on this
     # genuine event; independent recovery covers browser and worker loss.
-    _maybe_recover_stuck_stages(store)
+    if defer is None:_maybe_recover_stuck_stages(store)
+    else:defer(lambda:_recover_after_response(store))
     return True
 
 
-def close_resolved_intake(store,session):
+def _recover_after_response(store):
+    # Runs outside the request, so nobody is left to handle a failure.
+    try:_maybe_recover_stuck_stages(store)
+    except Exception:app.app.logger.exception('Deferred wave-stage recovery failed for %s',store.library)
+
+
+def close_resolved_intake(store,session,*,defer=None):
     if (session['state']=='open' and session['registeredCount']==session['declaredCount']
             and session['resolvedCount']==session['declaredCount']):
         session=store.close(session['sessionId'],session['manifestRevision'],'auto-complete')
     if session['state'] != 'open':
         # A finalize replay can observe the committed close after a failed
         # handoff. Replay the handoff before removing its recovery directory.
-        _drive(store,session['waveId'])
+        _drive(store,session['waveId'],defer=defer)
         from upload_session_registry import finish
         finish(store, session)
     return session
