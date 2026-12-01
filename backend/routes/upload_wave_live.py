@@ -139,8 +139,9 @@ def install(blueprint):
                         app.perf_instrumentation.log_event('wave_bind',files=len(pending),**timings)
                 if session is None:
                     session=store._required(store.session_key(session_id))
+                # The recovery sweep this can trigger takes ~10 s and nothing in the reply depends on it.
                 with app.perf_instrumentation.span('wave.bind.close_intake'):
-                    session=close_resolved_intake(store,session)
+                    session=close_resolved_intake(store,session,defer=response.call_on_close)
                 for _index,binding,entry in group:
                     entry['waveResolution']=dict(sessionId=binding[0],itemId=binding[1],
                         manifestRevision=session['manifestRevision'],state=session['state'])

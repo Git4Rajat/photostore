@@ -243,6 +243,41 @@ def test_partial_finalize_batch_replays_and_keeps_unadmitted_sources_publishable
     assert all(not member['needsProjection'] for member in store._page('e!'+parent['waveId']+'!m!'))
 
 
+def test_finalize_closing_the_intake_defers_the_recovery_sweep_until_the_reply_is_sent(live_api, monkeypatch):
+    from flask import Blueprint, Flask, jsonify
+    from routes.upload_wave_live import install
+    import wave_recovery
+    _, store, metadata, _ = live_api
+    store.open_session('last', 1)
+    store.register('last', [dict(itemId='a', filename='a.jpg')])
+    metadata.create_entity(dict(PartitionKey='u', RowKey='a.jpg', anonymousImageId='a', processingRevision='r-a'))
+    bp = Blueprint('deferred_sweep', __name__); install(bp)
+    @bp.route('/upload/finalize-batch', methods=['POST'])
+    def finalized():
+        return jsonify(results=[dict(complete=True, filename='a.jpg', duplicates=[])])
+    api = Flask('deferred_sweep_test'); api.register_blueprint(bp)
+    sweeps = []
+    monkeypatch.setattr(wave_recovery, 'recover_library', lambda *a, **k: (sweeps.append(a[1]) or (0, 0, '')))
+    response = api.test_client().post('/upload/finalize-batch', json=dict(files=[dict(
+        filename='a.jpg', sha256='a'*64, waveSessionId='last', waveItemId='a')]))
+    assert response.status_code == 200 and response.json['results'][0]['waveResolution']['state'] == 'closed'
+    assert sweeps == []
+    assert store._get('recovery-nudge') is None
+    response.close()
+    assert sweeps == ['u']
+    assert store._get('recovery-nudge') is not None
+
+
+def test_a_failing_deferred_recovery_sweep_is_contained(live_api, monkeypatch):
+    from routes.upload_wave_shadow import _recover_after_response
+    _, store, _, _ = live_api
+    import wave_recovery
+    def broken(*args, **kwargs):
+        raise RuntimeError('sweep failed')
+    monkeypatch.setattr(wave_recovery, 'recover_library', broken)
+    _recover_after_response(store)
+
+
 @pytest.mark.parametrize('path',['/upload/waves/protocol','/upload/init','/upload/finalize-batch'])
 def test_fresh_preparation_blocks_intake_instead_of_legacy_fallback(live_api,monkeypatch,path):
     client,store,metadata,library=live_api
