@@ -33,6 +33,9 @@ export interface AppConfig {
     browserUploadPreparation?: boolean;
     /** Prepare several photos at once on desktop-class devices (default on; false restores the old limits). */
     uploadPreparationParallel?: boolean;
+    /** Original block size: 'dynamic' (default) follows the measured link speed from 8 MB; 'fixed' uses uploadBlockBytes. */
+    uploadBlockMode?: 'dynamic' | 'fixed';
+    uploadBlockBytes?: number;
     /** Deployment opt-in; durable per-library ownership is still discovered by Upload. */
     uploadWaveExecutionEnabled?: boolean;
 }
