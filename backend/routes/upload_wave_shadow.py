@@ -216,7 +216,7 @@ def register_routes(blueprint):
             result = source.resolve_sources(store, app.metadata_table_client, session,
                 [(item['itemId'], item['outcome'], item.get('filename', ''))], find_stored=find_stored)
             adopted.extend(result.get('adoptedItems', ()))
-        result = close_resolved_intake(store, result) if '/waves/live/' in app.request.path else result
+        result = close_resolved_intake(store, result, defer=after_response) if '/waves/live/' in app.request.path else result
         return dict(result, adoptedItems=adopted) if adopted else result
 
     @blueprint.route('/upload/waves/live/sessions/<session>/resolve', methods=['POST'])
@@ -231,7 +231,7 @@ def register_routes(blueprint):
         result=source.resolve_sources(store, app.metadata_table_client, session,
                                       [(data['itemId'], data['outcome'], filename)], find_stored=_find_stored(store))
         adopted=result.get('adoptedItems')
-        result=close_resolved_intake(store,result) if '/waves/live/' in app.request.path else result
+        result=close_resolved_intake(store,result,defer=after_response) if '/waves/live/' in app.request.path else result
         return dict(result,adoptedItems=adopted) if adopted else result
 
     @blueprint.route('/upload/waves/live/sessions/<session>/close', methods=['POST'])
@@ -241,7 +241,7 @@ def register_routes(blueprint):
         # Explicit resolution is required even for stopped/failed selections.
         result=store.close(session, data['manifestRevision'], data['closeId'])
         if '/waves/live/' in app.request.path:
-            _drive(store,result['waveId'])
+            _drive(store,result['waveId'],defer=after_response)
             from upload_session_registry import finish
             finish(store, result)
         return result
@@ -271,7 +271,7 @@ def register_routes(blueprint):
                 app._cleanup_failed_upload(store.library,name)
         result=abandon(store,session,data.get('manifestRevision',parent['manifestRevision']),reason=reason,
                        on_cancelled=release_tracking,adopt=stored_reservation_adopter(store))
-        _drive(store,result['waveId'])
+        _drive(store,result['waveId'],defer=after_response)
         from upload_session_registry import finish
         finish(store, result)
         return result
@@ -424,6 +424,15 @@ def _maybe_recover_stuck_stages(store):
             emit=lambda **fields: processing_diagnostics.emit(fields.pop('event'), **fields))
     except Exception:
         app.app.logger.exception('Opportunistic wave-stage recovery sweep failed for %s', store.library)
+
+
+def after_response(function):
+    """Run function once this request's reply has been sent, for endpoint code that has no response yet."""
+    from flask import after_this_request
+    @after_this_request
+    def defer(response):
+        response.call_on_close(function)
+        return response
 
 
 def _drive(store,wave_id,*,defer=None):

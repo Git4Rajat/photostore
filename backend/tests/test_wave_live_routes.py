@@ -85,12 +85,16 @@ def test_lifecycle_events_claim_the_opportunistic_recovery_nudge_at_most_once_pe
     import wave_recovery
     monkeypatch.setattr(wave_recovery,'recover_library',
         lambda *a,**k:(calls.append((a,k)) or (0,0,'')))
+    sweeps_so_far=[]
     for session in ('s1','s2'):
         opened=client.post(root,json=dict(sessionId=session,declaredCount=3)).json
         manifest=store._required('session!'+session)['manifestRevision']
         result=client.post(root+'/'+session+'/abandon',
             json=dict(manifestRevision=manifest,reason='Desktop lost'))
         assert result.status_code==200
+        assert len(calls)==len(sweeps_so_far)  # not run until the reply is sent
+        result.close()
+        sweeps_so_far=calls[:]
     assert len(calls)==1
     assert calls[0][0][1]=='u'  # library id passed through unchanged
     claim=store._get('recovery-nudge')
