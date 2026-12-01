@@ -1,6 +1,7 @@
 import { hasForegroundDemand, onForegroundReturn } from '../services/foregroundDemand';
 import { sessionScope } from '../services/sessionScope';
 import { FINALIZE_BATCH_MAX_SIZE, finalizeBatchWindow } from '../services/finalizeBatchPolicy';
+import { UploadBlockSizer, blockBytesForFile } from '../services/uploadBlockSize';
 import { acknowledgeStaleUpload, reconcileUploadSessions } from '../services/uploadSessionRecovery';
 import { activityNotifications, fetchActivity, fetchProcessingSummary, loadAnnouncedActivity, processingSummaryText, resendInvite as postInviteResend, saveAnnouncedActivity } from '../services/activityNotifications';
 import { observeExpiredWaveSession } from '../services/uploadWaveSync';
@@ -523,11 +524,18 @@ const PREPARATION_RECHECK_MS = 500;
 // than this, so the cap only ever lowers the large desktop sizes.
 const PARALLEL_UPLOAD_BLOCK_BYTES = 8 * MB;
 
-// A fresh original that fits in one normal browser request does not benefit
-// from stageBlock + commitBlockList: those two operations add a second Blob
-// request and a block-list round trip for every small photo. Keep resumed
-// uploads on the block path so their persisted checkpoints remain valid.
-const SINGLE_PUT_UPLOAD_MAX_BYTES = 8 * MB;
+// Starts at PARALLEL_UPLOAD_BLOCK_BYTES and follows the speed measured on the blocks already sent,
+// so a fast link sends fewer, larger blocks. Constrained devices stay at 8 MB. A file picks its
+// size once, when it starts, and a resumed file keeps the size it was staged with.
+// uploadBlockMode 'fixed' (with uploadBlockBytes) switches the adaptation off.
+const uploadBlockSizer = new UploadBlockSizer();
+const currentUploadBlockBytes = (): number => {
+    const config = getRuntimeConfig();
+    if (config.uploadBlockMode === 'fixed') {
+        return Math.max(512 * 1024, Math.min(MAX_BACKEND_UPLOAD_CHUNK_BYTES, config.uploadBlockBytes || PARALLEL_UPLOAD_BLOCK_BYTES));
+    }
+    return isConstrainedUploadDevice() ? PARALLEL_UPLOAD_BLOCK_BYTES : uploadBlockSizer.blockBytes();
+};
 
 // A single file's block-staging loop (stageBlock/commitBlockList) goes straight
 // to Blob Storage and never otherwise touches the backend between /upload/init
@@ -3593,14 +3601,19 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             // size we settle on is persisted (via onBlockCommitted) and fed back as
             // options.chunkSizeBytes on resume, so the block layout never shifts
             // between runs.
-            const stagingBlockSize = Math.min(configuredChunkSize, PARALLEL_UPLOAD_BLOCK_BYTES);
+            const resumedBlocks = !!options?.existingBlockIds?.length;
+            const stagingBlockSize = resumedBlocks
+                ? configuredChunkSize
+                : Math.min(configuredChunkSize, getRuntimeConfig().uploadBlockMode === 'fixed'
+                    ? currentUploadBlockBytes()
+                    : blockBytesForFile(file.size, currentUploadBlockBytes(), options?.blockConcurrency || TARGET_CONCURRENT_UPLOAD_BLOCKS));
             const chunkSize = file.size <= stagingBlockSize ? file.size : stagingBlockSize;
             const BlockBlobClient = await loadBlockBlobClient();
             const blockBlobClient = new BlockBlobClient(initResponse.blobUrl);
             // Fresh small originals need one atomic PUT, not a block PUT plus
             // a block-list commit. Keep retries bounded to the explicit limit
             // above and retain the block checkpoint path for every resume.
-            const singlePut = file.size > 0 && file.size <= Math.min(stagingBlockSize, SINGLE_PUT_UPLOAD_MAX_BYTES)
+            const singlePut = file.size > 0 && file.size <= stagingBlockSize
                 && !options?.existingUploadId && !options?.existingBlockIds?.length;
 
             // Enumerate every block up front. Block IDs are derived from the block
@@ -3672,10 +3685,15 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                         try {
                             const connection = await blobHostGate.acquire(options?.signal ?? new AbortController().signal);
                             if (!connection) throw new Error(UPLOAD_STOPPED_ERROR);
+                            const blockStartedAt = performance.now();
                             try {
                                 await blockBlobClient.stageBlock(blockId, file.slice(start, end), end - start, {
                                     abortSignal: options?.signal,
                                 });
+                                uploadBlockSizer.report({ bytes: end - start, ms: performance.now() - blockStartedAt, ok: true });
+                            } catch (stageErr) {
+                                if (!isAbortUploadError(stageErr)) uploadBlockSizer.report({ bytes: end - start, ms: performance.now() - blockStartedAt, ok: false });
+                                throw stageErr;
                             } finally {
                                 connection();
                             }
@@ -3739,8 +3757,13 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                         try {
                             const connection = await blobHostGate.acquire(options?.signal ?? new AbortController().signal);
                             if (!connection) throw new Error(UPLOAD_STOPPED_ERROR);
+                            const putStartedAt = performance.now();
                             try {
                                 await blockBlobClient.upload(file, file.size, commitOptions);
+                                uploadBlockSizer.report({ bytes: file.size, ms: performance.now() - putStartedAt, ok: true });
+                            } catch (putErr) {
+                                if (!isAbortUploadError(putErr)) uploadBlockSizer.report({ bytes: file.size, ms: performance.now() - putStartedAt, ok: false });
+                                throw putErr;
                             } finally {
                                 connection();
                             }
