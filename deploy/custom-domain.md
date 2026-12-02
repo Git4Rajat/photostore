@@ -52,6 +52,26 @@ Then, in Cloudflare:
 A deployment restarts the apps and aborts in-flight browser uploads, so run it
 when no upload is running.
 
+## Rolling out a backend change (for example the client-IP fix)
+
+Template changes and image changes ship separately. The custom-domain template
+is enough to serve the domain; the client-IP handling only takes effect once the
+backend image that contains it is running.
+
+1. **Publish images:** run the *Publish public container images* workflow on
+   `main` (Actions, then Run workflow). It needs admin approval in the `publish`
+   environment, builds the backend, frontend and vision images, and a follow-up
+   job pins the new digests into the template defaults on `main`.
+2. **Wait for the pin commit** ("Pin Deploy to Azure image defaults to release
+   digests") before deploying, so the template and images match.
+3. **Redeploy as an upgrade** from the updated template with the same
+   custom-domain settings (`customDomain` set, `customDomainBind` true). Run it
+   when no upload is running: it restarts the apps and aborts in-flight browser
+   uploads.
+4. **Verify:** sign in from two networks and confirm failed logins from one do not
+   throttle the other; the service logs show the visitor address, not a
+   Cloudflare one.
+
 ## Client IP behind Cloudflare
 
 When the connecting peer is a Cloudflare address the backend takes the visitor
