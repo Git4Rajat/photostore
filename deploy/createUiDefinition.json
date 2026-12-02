@@ -158,6 +158,28 @@
           ]
         },
         "visible": "[not(equals(basics('mode'),'upgrade'))]"
+      },
+      {
+        "name": "customDomainInfo",
+        "type": "Microsoft.Common.InfoBox",
+        "visible": true,
+        "options": {
+          "icon": "Info",
+          "text": "Optional. Serve the app on your own domain (for example behind Cloudflare). Leave the domain empty to keep the Azure addresses. Before deploying, create DNS records for app., api., upload., indexer., recovery. and archive. under your domain: a CNAME to each app's Azure address and a TXT asuid.<host> record. The deployment's customDomainVerificationId output has the TXT value."
+        }
+      },
+      {
+        "name": "customDomain",
+        "type": "Microsoft.Common.TextBox",
+        "label": "Custom domain (optional)",
+        "defaultValue": "",
+        "toolTip": "Domain you own, e.g. photostore.cloud. Apps are served at app., api., upload., indexer., recovery. and archive. under it. Leave empty to use the Azure-provided addresses.",
+        "constraints": {
+          "required": false,
+          "regex": "^$|^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$",
+          "validationMessage": "Enter a domain such as photostore.cloud, lowercase, without https:// or a path."
+        },
+        "visible": true
       }
     ],
     "steps": [],
@@ -168,7 +190,8 @@
       "emailDataLocation": "[if(equals(basics('mode'),'upgrade'), 'Europe', basics('emailDataLocation'))]",
       "processingMode": "[if(equals(basics('mode'),'upgrade'), 'backend', basics('processingMode'))]",
       "location": "[if(equals(basics('mode'),'upgrade'), basics('existing').location, location())]",
-      "upgradeExisting": "[equals(basics('mode'),'upgrade')]"
+      "upgradeExisting": "[equals(basics('mode'),'upgrade')]",
+      "customDomain": "[basics('customDomain')]"
     }
   }
 }

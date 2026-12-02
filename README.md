@@ -289,6 +289,9 @@ The template deploys at **subscription scope** and **creates its own resource
 group** (`<appName>-rg` by default), so you're only asked for a subscription,
 a region, and a few details — no need to pick or create a resource group first.
 
+To serve the apps on your own domain (for example behind Cloudflare), see the
+[custom domain guide](deploy/custom-domain.md).
+
 ### Image updates on wave-active deployments
 
 **Updating images on a wave-active deployment is not supported.** Each

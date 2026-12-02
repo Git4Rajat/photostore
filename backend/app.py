@@ -253,6 +253,9 @@ app.logger.setLevel(os.getenv('LOG_LEVEL', 'INFO').upper())
 # development there is no proxy, so these headers are absent and behavior is unchanged.
 from werkzeug.middleware.proxy_fix import ProxyFix
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+# Behind Cloudflare the ingress only sees a Cloudflare edge; recover the visitor.
+from cloudflare_proxy import CloudflareClientIP
+app.wsgi_app = CloudflareClientIP(app.wsgi_app)
 worker_logger = logging.getLogger(__name__)
 import album_store
 import grid_images
