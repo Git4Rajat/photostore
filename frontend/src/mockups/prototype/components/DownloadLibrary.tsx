@@ -58,7 +58,7 @@ const DownloadLibrary: React.FC = () => {
                     </button>
                 )}
                 {!busy && folder && (
-                    <button type="button" className="mock-link muted" onClick={() => void download.start(true)}>
+                    <button type="button" className="btn-link muted" onClick={() => void download.start(true)}>
                         Choose another folder
                     </button>
                 )}

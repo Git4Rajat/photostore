@@ -49,7 +49,7 @@ describe('albums page ways in', () => {
         mocks.albumsIndex.mockResolvedValue([]);
         render(<StoreProvider><Probe /><AlbumsPage /></StoreProvider>);
         await act(async () => { store.navigate('albums'); await store.fetchAlbums(true); });
-        expect(await screen.findByText('No albums yet.')).toBeTruthy();
+        expect(await screen.findByText('No albums yet')).toBeTruthy();
         expect(screen.getByRole('heading', { name: 'People & places' })).toBeTruthy();
         const links = screen.getByRole('navigation', { name: 'People and places' });
         expect(within(links).getByRole('button', { name: /People/ })).toBeTruthy();

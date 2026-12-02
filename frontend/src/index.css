@@ -479,13 +479,32 @@ a {
   margin: 2px 0;
 }
 
+/* The one text link: blue for an action, .muted for a quiet one, .danger for one that can't be undone. */
 .btn-link {
   border-color: transparent;
   background: transparent;
   box-shadow: none;
   color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
   min-height: auto;
   padding: 6px 4px;
+  text-decoration: none;
+}
+
+.btn-link.muted {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.btn-link.danger {
+  color: var(--danger);
+}
+
+.btn-link:disabled {
+  color: var(--muted);
+  opacity: 0.6;
+  cursor: default;
   text-decoration: none;
 }
 
@@ -550,17 +569,14 @@ a {
 
 .additional-kicker {
   margin: 0;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
+  font-size: 13.5px;
+  font-weight: 600;
   color: var(--muted);
 }
 
 .additional-title {
   margin: 8px 0 6px;
-  font-size: clamp(1.4rem, 3vw, 2rem);
-  letter-spacing: -0.02em;
-  font-family: var(--font-display);
+  font: 600 clamp(1.4rem, 3vw, 2rem)/1.2 var(--font-display);
 }
 
 .additional-subtitle {
@@ -576,18 +592,14 @@ a {
 }
 
 .additional-card {
-  border: 1px solid var(--lg-edge);
-  border-radius: var(--r-lg);
-  background: var(--lg-surface);
-  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
-  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
-  box-shadow: var(--lg-shadow-resting);
-  padding: 14px;
+  border-radius: 16px;
+  background: var(--surface);
+  padding: 18px;
 }
 
 .additional-card h3 {
-  margin: 0 0 8px;
-  font-size: 1rem;
+  margin: 0 0 10px;
+  font: 600 18px/1.25 var(--font-display);
 }
 
 .additional-card p,
@@ -631,13 +643,10 @@ a {
    Glass surfaces, toolbars, gallery
    ================================================================= */
 
+/* A grouped surface, as in the redesign: flat, no edge, no shadow, no blur. */
 .card-glass {
-  border-radius: var(--r-xl);
-  border: 1px solid var(--lg-edge);
-  box-shadow: var(--lg-shadow-resting);
-  background: var(--lg-surface);
-  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
-  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
+  border-radius: 16px;
+  background: var(--surface);
 }
 
 .toolbar {
@@ -1970,26 +1979,23 @@ video.photo-preview-media.is-loading {
 }
 
 /* ---- Branded empty states (zero-data views) ---- */
+/* Empty and error states follow the redesign: centred, no box, a round tinted
+   icon, the title in the display face and one muted line under it. */
 .empty-state {
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 8px;
-  padding: 44px 24px;
-  margin: 16px 0;
-  border-radius: var(--r-lg);
-  border: 1px dashed var(--lg-edge);
-  background: var(--lg-surface-wash);
+  gap: 12px;
+  padding: 48px 26px;
 }
 
 .empty-state-icon {
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
-  margin-bottom: 4px;
-  border-radius: 16px;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
   color: var(--accent);
   background: var(--accent-soft);
 }
@@ -2001,21 +2007,21 @@ video.photo-preview-media.is-loading {
 
 .empty-state-title {
   margin: 0;
-  font-size: 16px;
-  font-weight: 650;
+  font: 600 23px/1.2 var(--font-display);
+  text-wrap: balance;
   color: var(--text);
 }
 
 .empty-state-message {
   margin: 0;
   max-width: 44ch;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.5;
   color: var(--muted);
 }
 
 .empty-state-action {
-  margin-top: 8px;
+  margin-top: 4px;
 }
 
 .error-state-icon {
@@ -2023,40 +2029,58 @@ video.photo-preview-media.is-loading {
   background: var(--danger-soft);
 }
 
-/* ---- Toasts (services/toast.ts) ---- */
+/* ---- Toasts (services/toast.ts) ----
+   Only pages without the bell (the shared album) show these; they look like the
+   app's own toasts (.pt-toast): one pill at the bottom, red for failures. */
 .app-toast-stack {
   position: fixed;
-  top: 16px;
+  left: 16px;
   right: 16px;
+  bottom: calc(24px + env(safe-area-inset-bottom));
   z-index: 9999;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: 8px;
   pointer-events: none;
 }
 
 .app-toast {
-  max-width: min(340px, calc(100vw - 32px));
-  padding: 10px 14px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--lg-edge-strong);
-  border-left: 3px solid var(--accent);
-  background: var(--lg-surface-strong);
-  color: var(--text);
-  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: min(440px, 100%);
+  padding: 10px 16px;
+  border-radius: var(--r-pill);
+  background: var(--text);
+  color: var(--bg-1);
+  font-size: 0.85rem;
   line-height: 1.4;
-  box-shadow: var(--lg-shadow-raised);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
   opacity: 0;
-  transform: translateX(12px);
+  transform: translateY(8px);
   transition: opacity var(--dur-base) var(--ease-glass), transform var(--dur-base) var(--ease-glass);
 }
 
 .app-toast.is-visible {
   opacity: 1;
-  transform: translateX(0);
+  transform: translateY(0);
+}
+
+.app-toast--error {
+  background: var(--danger);
+  color: var(--on-danger);
+}
+
+.app-toast__action {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 /* Toasts and the bell's preview close on a tap or a flick (services/swipeDismiss.ts):

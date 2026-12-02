@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CalendarDays as CalendarDaysIcon, Sparkles as SparklesIcon, Tag as TagIcon } from 'lucide-react';
-import { BackGlyph as ArrowLeftIcon, BackGlyph as ChevronLeftIcon, CheckGlyph as CheckIcon, ClockGlyph as ClockIcon, AddToAlbumGlyph as AddPhotosIcon, LinkGlyph as LinkIcon, PinGlyph as MapPinIcon, MoreGlyph as MoreIcon, PlusGlyph as PlusIcon, ShareGlyph as ShareIcon, TrashGlyph as TrashIcon, UsersGlyph as UserGroupIcon } from '../components/RedesignIcons';
+import { BackGlyph as ArrowLeftIcon, BackGlyph as ChevronLeftIcon, CheckGlyph as CheckIcon, ClockGlyph as ClockIcon, AddToAlbumGlyph as AddPhotosIcon, LinkGlyph as LinkIcon, PinGlyph as MapPinIcon, MoreGlyph as MoreIcon, PlusGlyph as PlusIcon, ShareGlyph as ShareIcon, TrashGlyph as TrashIcon, UsersGlyph as UserGroupIcon, AlbumsGlyph as AlbumIcon, AlertGlyph as AlertIcon } from '../components/RedesignIcons';
 import { isVideoFilename, shownAlbum, swatchFor, useStore } from '../store';
 import PhotoGrid from '../components/PhotoGrid';
 import ScrollSentinel from '../components/ScrollSentinel';
@@ -257,20 +257,26 @@ export const AlbumsPage: React.FC = () => {
 
     if (albumMissing) {
         return (
-            <div className="pt-empty-page">
-                <p>Album not found.</p>
-                <p className="pt-empty-page-hint">It may have been deleted, or the link may be wrong.</p>
-                <button type="button" className="btn" onClick={() => navigate('albums', {})}>Back to albums</button>
+            <div className="empty-state">
+                <span className="empty-state-icon" aria-hidden="true"><AlbumIcon /></span>
+                <p className="empty-state-title">Album not found</p>
+                <p className="empty-state-message">It may have been deleted, or the link may be wrong.</p>
+                <div className="empty-state-action">
+                    <button type="button" className="btn" onClick={() => navigate('albums', {})}>Back to albums</button>
+                </div>
             </div>
         );
     }
 
     if (albumOpenTerminal) {
         return (
-            <div className="pt-empty-page">
-                <p>This album cannot be opened.</p>
-                <p className="pt-empty-page-hint">Check the link and your access to this album.</p>
-                <button type="button" className="btn" onClick={() => navigate('albums', {})}>Back to albums</button>
+            <div className="empty-state error-state" role="alert">
+                <span className="empty-state-icon error-state-icon" aria-hidden="true"><AlertIcon /></span>
+                <p className="empty-state-title">This album can’t be opened</p>
+                <p className="empty-state-message">Check the link and your access to this album.</p>
+                <div className="empty-state-action">
+                    <button type="button" className="btn" onClick={() => navigate('albums', {})}>Back to albums</button>
+                </div>
             </div>
         );
     }
@@ -295,10 +301,12 @@ export const AlbumsPage: React.FC = () => {
         return (
             <div className="pt-albums-wrapper">
                 <div className="pt-albums-mobile-list">
-                    <div className="pt-empty-page">
-                        {albumsLoading ? <Spinner label="Loading albums…" /> : <p>No albums yet.</p>}
-                        {!albumsLoading && (
-                            <div className="pt-arrive-actions">
+                    {albumsLoading ? <div className="pt-empty-page"><Spinner label="Loading albums…" /></div> : (
+                        <div className="empty-state">
+                            <span className="empty-state-icon" aria-hidden="true"><AlbumIcon /></span>
+                            <p className="empty-state-title">No albums yet</p>
+                            <p className="empty-state-message">Gather photos into an album, or let a smart album fill itself.</p>
+                            <div className="empty-state-action pt-arrive-actions">
                                 <button type="button" className="btn btn-primary" onClick={() => void handleCreate(true)}>
                                     <PlusIcon className="toolbar-icon" /> New album
                                 </button>
@@ -306,8 +314,8 @@ export const AlbumsPage: React.FC = () => {
                                     <SparklesIcon className="toolbar-icon" /> {smartCreatingRule ? 'Creating…' : 'Smart album'}
                                 </button>
                             </div>
-                        )}
-                    </div>
+                        </div>
+                    )}
                     <div className="pt-section-head"><h2>People &amp; places</h2></div>
                     <BrowseLinks />
                 </div>

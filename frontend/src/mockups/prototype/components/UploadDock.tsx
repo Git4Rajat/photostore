@@ -66,6 +66,24 @@ const ResultBar: React.FC<{
     </StackWidget>
 );
 
+/** iOS hands a large selection over one photo at a time before the page hears anything: a live card says so. */
+export const PickerWaitCard: React.FC = () => {
+    const { pickerWaitNotice } = useAppServices();
+    const narrow = useNarrow();
+    if (!pickerWaitNotice) return null;
+    return (
+        <StackWidget id="picker-wait">
+            <div className={`up-dock up-result ${narrow ? 'up-bar' : 'up-tray'}`} role="status" aria-live="polite">
+                <div className="up-rr">
+                    <span className="up-ico"><CloudUpload aria-hidden="true" /></span>
+                    <span className="up-t"><b>Preparing your photos…</b><span>Large selections can take a few minutes. Don’t tap Add again.</span></span>
+                </div>
+                <Progress />
+            </div>
+        </StackWidget>
+    );
+};
+
 const FailedRows: React.FC<{ files: PersistedUploadFile[]; onRetry?: () => void; retryDisabled?: boolean }> = ({ files, onRetry, retryDisabled }) => {
     const [all, setAll] = useState(false);
     const shown = all ? files : files.slice(0, FAILURES_SHOWN);

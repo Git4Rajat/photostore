@@ -285,9 +285,13 @@ export const PersonDetailPage: React.FC = () => {
 
     if (!person) {
         return (
-            <div className="pt-empty-page">
-                <p>That person no longer exists.</p>
-                <button type="button" className="btn" onClick={() => navigate('people')}>Back to People</button>
+            <div className="empty-state">
+                <span className="empty-state-icon" aria-hidden="true"><UserGroupIcon /></span>
+                <p className="empty-state-title">That person no longer exists</p>
+                <p className="empty-state-message">They may have been merged into someone else or removed.</p>
+                <div className="empty-state-action">
+                    <button type="button" className="btn" onClick={() => navigate('people')}>Back to People</button>
+                </div>
             </div>
         );
     }
