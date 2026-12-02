@@ -7,8 +7,11 @@ def post_fork(server, worker):
     # every fork, or the first synchronous reverse-geocode call on each
     # fresh worker (MAPS_ON_UPLOAD=true) would pay the ~1s offline K-D tree
     # build inline on a real upload request.
+    # In a thread so the worker accepts requests (and answers probes) while the tree builds; the build is
+    # lock-guarded, so a request arriving first just waits for it instead of building a second copy.
+    import threading
     import maps_utils
-    maps_utils.prewarm_offline_geocoder()
+    threading.Thread(target=maps_utils.prewarm_offline_geocoder, name='geocoder-prewarm', daemon=True).start()
 
 
 def post_worker_init(worker):
