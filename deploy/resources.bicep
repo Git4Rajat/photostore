@@ -125,6 +125,8 @@ param enableIndexPush bool = true
 
 @description('Custom domain (e.g. photostore.cloud). Empty keeps the Azure-provided addresses. When set, the apps are served at app., api., upload., indexer., recovery. and archive. under it.')
 param customDomain string = ''
+@description('Custom-domain deployment phase. false: add the hostnames unbound and create the free managed certificates (the DNS records must already exist). true: bind the certificates. Deploy once with false, then again with true.')
+param customDomainBind bool = false
 
 @description('Secret used to sign login sessions. Always auto-generated fresh at deploy time -- intentionally not persisted. Every deployment therefore signs out all existing sessions (by design: simplest and safest default). What matters is that every app which validates these tokens restarts on the SAME new value together -- see revisionSuffix below -- so a login right after a deploy finishes always works.')
 @secure()
@@ -196,8 +198,11 @@ var storageRoleIds = [
 ]
 
 // ---------------------------------------------------------------------------
-// Custom domain: bindingType 'Auto' has Azure issue and renew a free managed
-// certificate per hostname, so one deployment is enough once the DNS records exist.
+// Custom domain: free Azure managed certificates on the Consumption plan.
+// A managed certificate can only be created once its hostname is on the app,
+// and the app can only bind it afterwards, hence the two phases. The binding
+// refers to the certificate by id string (not symbol) so the template has no
+// cycle; the certificates depend on the apps instead.
 var customDomainEnabled = !empty(customDomain)
 var customHostLabels = {
   web: 'app'
@@ -210,7 +215,8 @@ var customHostLabels = {
 var customDomainConfig = toObject(items(customHostLabels), entry => entry.key, entry => customDomainEnabled ? [
   {
     name: '${entry.value}.${customDomain}'
-    bindingType: 'Auto'
+    bindingType: customDomainBind ? 'SniEnabled' : 'Disabled'
+    certificateId: customDomainBind ? '${managedEnvironment.id}/managedCertificates/cert-${entry.key}' : null
   }
 ] : [])
 var corePublicUrl = customDomainEnabled ? 'https://${customHostLabels.core}.${customDomain}' : 'https://${core.properties.configuration.ingress.fqdn}'
@@ -478,6 +484,17 @@ resource managedEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' = {
     }
   }
 }
+
+resource customDomainCerts 'Microsoft.App/managedEnvironments/managedCertificates@2024-03-01' = [for entry in items(customHostLabels): if (customDomainEnabled) {
+  parent: managedEnvironment
+  name: 'cert-${entry.key}'
+  location: location
+  properties: {
+    subjectName: '${entry.value}.${customDomain}'
+    domainControlValidation: 'CNAME'
+  }
+  dependsOn: [ web, core, upload, indexer, recovery, archive ]
+}]
 
 resource workerCheckpointStorage 'Microsoft.App/managedEnvironments/storages@2025-01-01' = {
   parent: managedEnvironment
