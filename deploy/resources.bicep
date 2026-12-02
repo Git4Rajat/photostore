@@ -774,6 +774,8 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
   properties: {
     managedEnvironmentId: managedEnvironment.id
     configuration: {
+      // Session affinity (stickySessions) is only valid in Single revision mode.
+      activeRevisionsMode: 'Single'
       ingress: {
         external: true
         allowInsecure: false

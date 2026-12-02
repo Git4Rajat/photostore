@@ -1054,6 +1054,7 @@
               "properties": {
                 "managedEnvironmentId": "[resourceId('Microsoft.App/managedEnvironments', variables('environmentName'))]",
                 "configuration": {
+                  "activeRevisionsMode": "Single",
                   "ingress": {
                     "external": true,
                     "allowInsecure": false,
