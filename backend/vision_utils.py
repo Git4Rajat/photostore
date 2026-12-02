@@ -8,7 +8,6 @@ import unicodedata
 from typing import Dict, List, Optional
 
 import numpy as np
-from sklearn.feature_extraction.text import HashingVectorizer
 
 try:
     import torch
@@ -148,23 +147,38 @@ def _text_tower_features(tokens):
 _FALLBACK_EMBEDDING_DIMS = max(256, int(os.getenv('TEXT_EMBEDDING_FALLBACK_DIMS', '1024')))
 if _FALLBACK_EMBEDDING_DIMS % 2:
     _FALLBACK_EMBEDDING_DIMS += 1
-_WORD_HASHER = HashingVectorizer(
-    n_features=_FALLBACK_EMBEDDING_DIMS // 2,
-    alternate_sign=False,
-    norm='l2',
-    analyzer='word',
-    ngram_range=(1, 2),
-    lowercase=True,
-    token_pattern=r'(?u)\b\w+\b',
-)
-_CHAR_HASHER = HashingVectorizer(
-    n_features=_FALLBACK_EMBEDDING_DIMS // 2,
-    alternate_sign=False,
-    norm='l2',
-    analyzer='char_wb',
-    ngram_range=(3, 5),
-    lowercase=True,
-)
+_hashers = None
+_hashers_lock = threading.Lock()
+
+
+def _fallback_hashers():
+    """The word and character hashers, built on first use: importing scikit-learn is ~1 s of every boot
+    (half of importing app) and only the text-embedding fallback needs it."""
+    global _hashers
+    if _hashers is None:
+        with _hashers_lock:
+            if _hashers is None:
+                from sklearn.feature_extraction.text import HashingVectorizer
+                _hashers = (
+                    HashingVectorizer(
+                        n_features=_FALLBACK_EMBEDDING_DIMS // 2,
+                        alternate_sign=False,
+                        norm='l2',
+                        analyzer='word',
+                        ngram_range=(1, 2),
+                        lowercase=True,
+                        token_pattern=r'(?u)\b\w+\b',
+                    ),
+                    HashingVectorizer(
+                        n_features=_FALLBACK_EMBEDDING_DIMS // 2,
+                        alternate_sign=False,
+                        norm='l2',
+                        analyzer='char_wb',
+                        ngram_range=(3, 5),
+                        lowercase=True,
+                    ),
+                )
+    return _hashers
 
 
 def _normalize_embedding_text(text: str) -> str:
@@ -212,8 +226,9 @@ def _hash_text_embedding(text: str) -> List[float]:
     if not clean:
         return []
     try:
-        word = _WORD_HASHER.transform([clean]).toarray()[0]
-        char = _CHAR_HASHER.transform([clean]).toarray()[0]
+        word_hasher, char_hasher = _fallback_hashers()
+        word = word_hasher.transform([clean]).toarray()[0]
+        char = char_hasher.transform([clean]).toarray()[0]
         embedding = np.concatenate([word, char]).astype(np.float32, copy=False)
         norm = float(np.linalg.norm(embedding))
         if norm <= 0:
