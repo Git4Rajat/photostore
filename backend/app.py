@@ -3254,6 +3254,7 @@ def _is_safe_path_segment(name: str) -> bool:
 
 
 _MAX_MEDIA_FILENAME_BYTES = 512
+_TABLE_KEY_UNSAFE_CHARS = re.compile(r'[\x00-\x1f\x7f-\x9f#?]')
 
 
 def _validate_media_filename(filename: str) -> Optional[str]:
@@ -3274,7 +3275,12 @@ def _validate_media_filename(filename: str) -> Optional[str]:
     Table Storage key limit is rejected here instead of failing at write time.
     """
     name = unicodedata.normalize('NFC', (filename or '').strip())
-    if not _is_safe_path_segment(name) or not allowed_file(name):
+    if not _is_safe_path_segment(name):
+        return None
+    # '#', '?' and control characters are not allowed in Table Storage keys, so a name like
+    # "Mello Yello - # 6352.png" made every upload/init fail (503, retried forever).
+    name = _TABLE_KEY_UNSAFE_CHARS.sub('_', name)
+    if not allowed_file(name):
         return None
     if len(name.encode('utf-8')) > _MAX_MEDIA_FILENAME_BYTES:
         return None

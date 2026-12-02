@@ -74,3 +74,13 @@ def test_same_emoji_name_with_different_content_gets_a_suffix(monkeypatch):
     assert first == name
     assert second != name and second.startswith('Birthday 🎂-') and second.endswith('.HEIC')
     assert again == name
+
+
+@pytest.mark.parametrize('name, expected', [
+    ('Mello Yello - # 63521565.png', 'Mello Yello - _ 63521565.png'),
+    ('what?.jpg', 'what_.jpg'),
+    ('tab\there.jpg', 'tab_here.jpg'),
+])
+def test_table_key_forbidden_characters_are_replaced(name, expected):
+    assert app._validate_media_filename(name) == expected
+    assert storage_utils._is_table_key_name(expected)
