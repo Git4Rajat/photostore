@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.37.4.10188",
-      "templateHash": "10725419675516905649"
+      "templateHash": "10507781361863394565"
     }
   },
   "parameters": {
@@ -222,7 +222,7 @@
       "type": "string",
       "defaultValue": "",
       "metadata": {
-        "description": "Custom domain (e.g. photostore.cloud). Empty keeps the Azure-provided addresses. When set, the apps are served at app., api., upload., indexer., recovery. and archive. under it."
+        "description": "Custom domain (e.g. example.com). Empty keeps the Azure-provided addresses. When set, the apps are served at app., api., upload., indexer., recovery. and archive. under it."
       }
     },
     "customDomainBind": {
@@ -419,7 +419,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.37.4.10188",
-              "templateHash": "7491879003968334348"
+              "templateHash": "1584052793662112211"
             }
           },
           "parameters": {
@@ -649,7 +649,7 @@
               "type": "string",
               "defaultValue": "",
               "metadata": {
-                "description": "Custom domain (e.g. photostore.cloud). Empty keeps the Azure-provided addresses. When set, the apps are served at app., api., upload., indexer., recovery. and archive. under it."
+                "description": "Custom domain (e.g. example.com). Empty keeps the Azure-provided addresses. When set, the apps are served at app., api., upload., indexer., recovery. and archive. under it."
               }
             },
             "customDomainBind": {

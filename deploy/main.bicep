@@ -109,7 +109,7 @@ param galleryPagesFromDb bool = false
 @description('Provision managed WebSocket notifications when library indexes are published.')
 param enableIndexPush bool = true
 
-@description('Custom domain (e.g. photostore.cloud). Empty keeps the Azure-provided addresses. When set, the apps are served at app., api., upload., indexer., recovery. and archive. under it.')
+@description('Custom domain (e.g. example.com). Empty keeps the Azure-provided addresses. When set, the apps are served at app., api., upload., indexer., recovery. and archive. under it.')
 param customDomain string = ''
 @description('Custom-domain deployment phase. false: add the hostnames unbound and create the free managed certificates (the DNS records must already exist). true: bind the certificates. Deploy once with false, then again with true.')
 param customDomainBind bool = false
