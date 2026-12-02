@@ -1644,6 +1644,13 @@ def _init_storage_clients():
         credential = DefaultAzureCredential()
         if not account_name:
             raise RuntimeError('STORAGE_ACCOUNT_NAME must be set for managed identity authentication.')
+        # Fetch the token once before the startup calls fan out in parallel. The credential's cache doesn't
+        # dedupe concurrent misses, so ~18 simultaneous first calls each made their own managed-identity request
+        # (37 fetches / 17.5 s per boot in Log Analytics, PERF io_totals localhost:GET:msi, 2026-12-02).
+        try:
+            credential.get_token('https://storage.azure.com/.default')
+        except Exception as exc:
+            app.logger.warning('Storage token warm-up skipped: %s', exc)
 
         if BLOB_CONNECTION_STRING:
             blob_service_client_local = BlobServiceClient.from_connection_string(
