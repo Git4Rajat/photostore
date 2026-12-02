@@ -58,7 +58,8 @@ describe('notification panel', () => {
             note({ id: 'run', title: 'Upload in progress', timestamp: Date.now() - 5000, progress: { ...done, uploadedCount: 1 } }),
         ]);
         act(() => { fireEvent.click(screen.getByLabelText(/^Open notifications/)); });
-        await act(async () => { await Promise.resolve(); });
+        // The strip asks for thumbnails from a zero-delay timer, so let it fire before reading.
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
         const [finished, running] = Array.from(view.container.querySelectorAll('.notification-item'));
         expect(finished.querySelector('.notification-progress')).toBeNull();
         expect(Array.from(finished.querySelectorAll('.notification-thumb img')).map((img) => img.getAttribute('src'))).toEqual(['https://blob/a.jpg']);
