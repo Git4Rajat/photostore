@@ -3072,6 +3072,9 @@ def _is_safe_path_segment(name: str) -> bool:
     return os.path.basename(name) == name
 
 
+_MAX_MEDIA_FILENAME_BYTES = 512
+
+
 def _validate_media_filename(filename: str) -> Optional[str]:
     """Validate a user-supplied photo/video filename for use as a metadata
     key. Returns the filename unchanged if it is safe (no path traversal)
@@ -3083,9 +3086,16 @@ def _validate_media_filename(filename: str) -> Optional[str]:
     (the AdobeRGB-color-space naming convention), either rejecting them
     outright (round-trip equality checks) or renaming them out from under
     the caller (bare sanitize-and-continue call sites).
+
+    The name is returned in NFC so the same visible name (an accented letter
+    or an emoji with a variation selector, sent decomposed by one device and
+    composed by another) always maps to one key. A name over the 512-byte
+    Table Storage key limit is rejected here instead of failing at write time.
     """
-    name = (filename or '').strip()
+    name = unicodedata.normalize('NFC', (filename or '').strip())
     if not _is_safe_path_segment(name) or not allowed_file(name):
+        return None
+    if len(name.encode('utf-8')) > _MAX_MEDIA_FILENAME_BYTES:
         return None
     return name
 
@@ -13341,7 +13351,7 @@ def _access_url_response(url: str, expires_at: str, filename: str, kind: str) ->
 # Helper to return backend proxy URLs instead of SAS URLs when using managed identity
 def make_proxy_url(filename: str, kind: str = 'thumbnail') -> str:
     """Return a backend proxy URL instead of a SAS URL."""
-    return f'/api/photos/{kind}/{filename}'
+    return f'/api/photos/{kind}/{_urlquote(filename, safe="")}'
 
 
 # ---------------------------------------------------------------------------
