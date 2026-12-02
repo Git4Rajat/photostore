@@ -78,7 +78,10 @@ const FailedRows: React.FC<{ files: PersistedUploadFile[]; onRetry?: () => void;
                         : <span className="up-th up-th-empty"><PhotoIcon aria-hidden="true" /></span>}
                     <span className="up-rt">
                         <b>{file.name}</b>
-                        <span className="why">{plainFailureReason(file.error)}</span>
+                        <span className="why" title={file.error}>
+                            {plainFailureReason(file.error)}
+                            {file.error && file.error.trim() !== plainFailureReason(file.error) ? ` (${file.error.trim().slice(0, 160)})` : ''}
+                        </span>
                     </span>
                     {onRetry && index === 0 ? <button type="button" className="up-link" onClick={onRetry} disabled={retryDisabled}>Retry</button> : null}
                 </li>
