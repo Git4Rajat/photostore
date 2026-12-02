@@ -123,6 +123,9 @@ param galleryPagesFromDb bool = false
 @description('Enable managed WebSocket index-ready notifications. Adds a Free-tier Web PubSub unit (20 concurrent connections, 20,000 messages/day); browsers beyond the cap, and any outage, fall back to polling.')
 param enableIndexPush bool = true
 
+@description('Custom domain (e.g. photostore.cloud). Empty keeps the Azure-provided addresses. When set, the apps are served at app., api., upload., indexer., recovery. and archive. under it.')
+param customDomain string = ''
+
 @description('Secret used to sign login sessions. Always auto-generated fresh at deploy time -- intentionally not persisted. Every deployment therefore signs out all existing sessions (by design: simplest and safest default). What matters is that every app which validates these tokens restarts on the SAME new value together -- see revisionSuffix below -- so a login right after a deploy finishes always works.')
 @secure()
 param sessionSecretParam string = '${newGuid()}${newGuid()}'
@@ -192,9 +195,33 @@ var storageRoleIds = [
   roleBlobDelegator
 ]
 
+// ---------------------------------------------------------------------------
+// Custom domain: bindingType 'Auto' has Azure issue and renew a free managed
+// certificate per hostname, so one deployment is enough once the DNS records exist.
+var customDomainEnabled = !empty(customDomain)
+var customHostLabels = {
+  web: 'app'
+  core: 'api'
+  upload: 'upload'
+  indexer: 'indexer'
+  recovery: 'recovery'
+  archive: 'archive'
+}
+var customDomainConfig = toObject(items(customHostLabels), entry => entry.key, entry => customDomainEnabled ? [
+  {
+    name: '${entry.value}.${customDomain}'
+    bindingType: 'Auto'
+  }
+] : [])
+var corePublicUrl = customDomainEnabled ? 'https://${customHostLabels.core}.${customDomain}' : 'https://${core.properties.configuration.ingress.fqdn}'
+var uploadPublicUrl = customDomainEnabled ? 'https://${customHostLabels.upload}.${customDomain}' : 'https://${upload.properties.configuration.ingress.fqdn}'
+var indexerPublicUrl = customDomainEnabled ? 'https://${customHostLabels.indexer}.${customDomain}' : 'https://${indexer.properties.configuration.ingress.fqdn}'
+var recoveryPublicUrl = customDomainEnabled ? 'https://${customHostLabels.recovery}.${customDomain}' : 'https://${recovery.properties.configuration.ingress.fqdn}'
+var archivePublicUrl = customDomainEnabled ? 'https://${customHostLabels.archive}.${customDomain}' : 'https://${archive.properties.configuration.ingress.fqdn}'
+
 // Web URL is predicted from the environment's default domain so the
 // core API can reference it without a circular dependency.
-var webUrl = 'https://${webAppName}.${managedEnvironment.properties.defaultDomain}'
+var webUrl = customDomainEnabled ? 'https://${customHostLabels.web}.${customDomain}' : 'https://${webAppName}.${managedEnvironment.properties.defaultDomain}'
 
 // ---------------------------------------------------------------------------
 // Azure Communication Services — email for password recovery.
@@ -318,7 +345,7 @@ resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01'
     cors: {
       corsRules: [
         {
-          allowedOrigins: [ webUrl ]
+          allowedOrigins: customDomainEnabled ? [ webUrl, 'https://${webAppName}.${managedEnvironment.properties.defaultDomain}' ] : [ webUrl ]
           allowedMethods: [ 'GET', 'HEAD', 'PUT', 'OPTIONS', 'POST' ]
           allowedHeaders: [ '*' ]
           exposedHeaders: [ '*' ]
@@ -781,6 +808,7 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
         allowInsecure: false
         targetPort: 5000
         transport: 'auto'
+        customDomains: customDomainConfig.core
         // Each client stays on one replica, so a replica only caches the search databases of its own clients.
         stickySessions: {
           affinity: 'sticky'
@@ -972,7 +1000,7 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
             // still builds the shared publicUrl -- without this, it defaulted
             // to this app's OWN host, which 404s since backend no longer
             // serves that route. See public-album-share-preview memory.
-            { name: 'ARCHIVE_PUBLIC_BASE_URL', value: 'https://${archive.properties.configuration.ingress.fqdn}' }
+            { name: 'ARCHIVE_PUBLIC_BASE_URL', value: archivePublicUrl }
             // Lets the search-index/sort-index SAS-mint routes fire a
             // fire-and-forget rebuild on the indexer role when they observe a
             // dirty manifest -- replacing the in-process background rebuild
@@ -1133,6 +1161,7 @@ resource indexer 'Microsoft.App/containerApps@2025-01-01' = {
         allowInsecure: false
         targetPort: 5000
         transport: 'auto'
+        customDomains: customDomainConfig.indexer
         traffic: [
           { latestRevision: true, weight: 100 }
         ]
@@ -1314,6 +1343,7 @@ resource recovery 'Microsoft.App/containerApps@2025-01-01' = {
         allowInsecure: false
         targetPort: 5000
         transport: 'auto'
+        customDomains: customDomainConfig.recovery
         traffic: [
           { latestRevision: true, weight: 100 }
         ]
@@ -1415,6 +1445,7 @@ resource archive 'Microsoft.App/containerApps@2025-01-01' = {
         allowInsecure: false
         targetPort: 5000
         transport: 'auto'
+        customDomains: customDomainConfig.archive
         traffic: [
           { latestRevision: true, weight: 100 }
         ]
@@ -1529,6 +1560,7 @@ resource upload 'Microsoft.App/containerApps@2025-01-01' = {
         allowInsecure: false
         targetPort: 5000
         transport: 'auto'
+        customDomains: customDomainConfig.upload
         traffic: [
           { latestRevision: true, weight: 100 }
         ]
@@ -1639,6 +1671,7 @@ resource web 'Microsoft.App/containerApps@2025-01-01' = {
         allowInsecure: false
         targetPort: 80
         transport: 'auto'
+        customDomains: customDomainConfig.web
         traffic: [
           { latestRevision: true, weight: 100 }
         ]
@@ -1654,11 +1687,11 @@ resource web 'Microsoft.App/containerApps@2025-01-01' = {
             memory: '0.5Gi'
           }
           env: [
-            { name: 'APP_CONFIG_API_BASE_URL', value: 'https://${core.properties.configuration.ingress.fqdn}' }
-            { name: 'APP_CONFIG_UPLOAD_BASE_URL', value: 'https://${upload.properties.configuration.ingress.fqdn}' }
-            { name: 'APP_CONFIG_INDEXER_API_BASE_URL', value: 'https://${indexer.properties.configuration.ingress.fqdn}' }
-            { name: 'APP_CONFIG_RECOVERY_API_BASE_URL', value: 'https://${recovery.properties.configuration.ingress.fqdn}' }
-            { name: 'APP_CONFIG_ARCHIVE_API_BASE_URL', value: 'https://${archive.properties.configuration.ingress.fqdn}' }
+            { name: 'APP_CONFIG_API_BASE_URL', value: corePublicUrl }
+            { name: 'APP_CONFIG_UPLOAD_BASE_URL', value: uploadPublicUrl }
+            { name: 'APP_CONFIG_INDEXER_API_BASE_URL', value: indexerPublicUrl }
+            { name: 'APP_CONFIG_RECOVERY_API_BASE_URL', value: recoveryPublicUrl }
+            { name: 'APP_CONFIG_ARCHIVE_API_BASE_URL', value: archivePublicUrl }
             { name: 'APP_CONFIG_SPA_BASE_URL', value: webUrl }
             // Lets the web container's CSP allow only this storage account instead of *.blob.core.windows.net.
             { name: 'STORAGE_ACCOUNT_NAME', value: storageAccountName }
@@ -1749,7 +1782,7 @@ resource cluster 'Microsoft.App/containerApps@2025-01-01' = {
           env: concat(backendEnv, [
             { name: 'APP_ROLE', value: 'cluster' }
             // The share-snapshot job writes the static page's archive API origin (full-resolution and download links).
-            { name: 'ARCHIVE_PUBLIC_BASE_URL', value: 'https://${archive.properties.configuration.ingress.fqdn}' }
+            { name: 'ARCHIVE_PUBLIC_BASE_URL', value: archivePublicUrl }
             { name: 'UPLOAD_WAVE_DEPLOYMENT_ID', value: coreImage }
             { name: 'PEOPLE_FAISS_WORK_DIR', value: '/var/lib/photostore/faiss-work' }
             { name: 'PEOPLE_FAISS_CHECKPOINT_DIR', value: '/mnt/photostore/faiss-checkpoints' }
@@ -2224,19 +2257,19 @@ output appUrl string = webUrl
 output homeUrl string = enableShareSnapshot ? storage.properties.primaryEndpoints.web : webUrl
 
 @description('Core API URL.')
-output apiUrl string = 'https://${core.properties.configuration.ingress.fqdn}'
+output apiUrl string = corePublicUrl
 
 @description('Indexer (workbench action-history + derived-index builder) API URL.')
-output indexerUrl string = 'https://${indexer.properties.configuration.ingress.fqdn}'
+output indexerUrl string = indexerPublicUrl
 
 @description('Upload API URL.')
-output uploadUrl string = 'https://${upload.properties.configuration.ingress.fqdn}'
+output uploadUrl string = uploadPublicUrl
 
 @description('Recovery (Tools/Workbench recovery actions) API URL.')
-output recoveryUrl string = 'https://${recovery.properties.configuration.ingress.fqdn}'
+output recoveryUrl string = recoveryPublicUrl
 
 @description('Archive (people/library/public) API URL.')
-output archiveUrl string = 'https://${archive.properties.configuration.ingress.fqdn}'
+output archiveUrl string = archivePublicUrl
 
 
 // There is no standing wave-recovery compute host: no scheduled sweep, no
@@ -2247,3 +2280,6 @@ output archiveUrl string = 'https://${archive.properties.configuration.ingress.f
 // same-protocol upgrade migration each provision a throwaway Manual-trigger
 // job of their own at deploy time (see deploy/fresh_wave.py, deploy/
 // upgrade_wave.py) instead of reusing a pre-declared standing resource.
+
+@description('TXT value for the asuid.<host> DNS records that prove domain ownership when adding custom domains.')
+output customDomainVerificationId string = managedEnvironment.properties.customDomainConfiguration.customDomainVerificationId

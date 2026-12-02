@@ -109,6 +109,9 @@ param galleryPagesFromDb bool = false
 @description('Provision managed WebSocket notifications when library indexes are published.')
 param enableIndexPush bool = true
 
+@description('Custom domain (e.g. photostore.cloud). Empty keeps the Azure-provided addresses. When set, the apps are served at app., api., upload., indexer., recovery. and archive. under it.')
+param customDomain string = ''
+
 @description('Name of an existing Log Analytics workspace (in this resource group) to send Container Apps console/system logs to. Leave blank (the one-click-deploy default) for no log destination. Required on every redeploy of an EXISTING environment that already has this wired up -- the managedEnvironment resource replaces its properties wholesale, so omitting this on a redeploy silently disconnects logging even if it was set up out-of-band or by a previous deploy.')
 param logAnalyticsWorkspaceName string = ''
 
@@ -167,6 +170,7 @@ module app 'resources.bicep' = {
     logAnalyticsWorkspaceName: logAnalyticsWorkspaceName
     enableLogAnalytics: enableLogAnalytics
     enableShareSnapshot: enableShareSnapshot
+    customDomain: customDomain
   }
 }
 
@@ -190,3 +194,6 @@ output recoveryUrl string = app.outputs.recoveryUrl
 
 @description('URL of the archive (people/library/public) API.')
 output archiveUrl string = app.outputs.archiveUrl
+
+@description('TXT value for the asuid.<host> DNS records that prove domain ownership when adding custom domains.')
+output customDomainVerificationId string = app.outputs.customDomainVerificationId
