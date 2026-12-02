@@ -263,17 +263,6 @@
 }
 
 /* generic inline text link/button used across the prototypes */
-.mock-link {
-    color: var(--accent);
-    font-weight: 650;
-    font-size: 0.82rem;
-    background: none;
-    border: 0;
-    cursor: pointer;
-    padding: 4px 6px;
-}
-.mock-link.muted { color: var(--muted); font-weight: 500; }
-.mock-link:disabled { color: var(--muted); opacity: 0.6; cursor: default; }
 
 /* ---- Frame 09 additions: create album + inline rename ---- */
 .albm-newbtn {

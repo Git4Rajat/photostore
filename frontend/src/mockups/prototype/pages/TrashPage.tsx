@@ -83,7 +83,7 @@ const TrashPage: React.FC = () => {
             {trash.length === 0 ? (
                 <div className="empty-state">
                     <span className="empty-state-icon"><TrashIcon /></span>
-                    <p className="empty-state-title">{trashLoading ? 'Loading…' : 'Nothing in Recently Deleted'}</p>
+                    <p className="empty-state-title">{trashLoading ? 'Loading…' : 'Nothing recently deleted'}</p>
                     <p className="empty-state-message">Deleted photos rest here for 30 days before they’re gone for good.</p>
                     <div className="empty-state-action">
                         <button type="button" className="btn" onClick={() => navigate('gallery')}>Back to Photos</button>
@@ -123,7 +123,7 @@ const TrashPage: React.FC = () => {
                                     <span className="pt-album-trash-label">{t.album.name || 'Untitled album'} · purges in {t.purgesInDays}d</span>
                                     <span className="pt-album-trash-actions">
                                         <button type="button" className="btn-link" onClick={() => restoreAlbum(t.album.id)}>Restore</button>
-                                        <button type="button" className="btn-link pt-album-trash-purge" onClick={() => void confirmPurgeAlbum(t.album.id, t.album.name || 'Untitled album')}>Delete forever</button>
+                                        <button type="button" className="btn-link danger" onClick={() => void confirmPurgeAlbum(t.album.id, t.album.name || 'Untitled album')}>Delete forever</button>
                                     </span>
                                 </div>
                             ))

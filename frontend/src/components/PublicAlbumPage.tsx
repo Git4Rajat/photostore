@@ -131,10 +131,13 @@ const writeToPopup = (popup: Window | null, heading: string, detail: string): vo
     popup.document.write(
         '<!doctype html><html><head><title>Keepsake download</title>'
         + '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        + '<style>body{display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;'
-        + 'font:15px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#333;background:#fafafa;'
+        // The app's ground, text and muted colours (index.css), light and dark; the popup can't load the stylesheet.
+        + '<style>:root{color-scheme:light dark}'
+        + 'body{display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;'
+        + 'font:15px/1.45 "Figtree Variable",-apple-system,"Segoe UI",Roboto,sans-serif;color:#1d1a16;background:#f5f1ea;'
         + 'text-align:center;padding:24px;box-sizing:border-box}'
-        + 'p{margin:4px 0}p:first-child{font-weight:600}</style></head>'
+        + '@media(prefers-color-scheme:dark){body{color:#ede7da;background:#131316}#d{color:#a39b8c}}'
+        + 'p{margin:4px 0}#h{font-weight:600}#d{color:#665f54}</style></head>'
         + '<body><div><p id="h"></p><p id="d"></p></div></body></html>',
     );
     popup.document.close();

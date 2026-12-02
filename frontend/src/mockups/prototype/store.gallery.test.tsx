@@ -398,7 +398,7 @@ describe('index-backed gallery', () => {
         });
         render(<StoreProvider><Probe /><AlbumsPage /></StoreProvider>);
         await act(async () => { store.navigate('albums', {albumId: 'a1'}); });
-        await waitFor(() => expect(screen.getByText('This album cannot be opened.')).toBeTruthy());
+        await waitFor(() => expect(screen.getByText('This album can’t be opened')).toBeTruthy());
         expect(screen.queryByRole('button', {name: /retry/i})).toBeNull();
         expect(hasAlbumDeleteTombstone('a1')).toBe(false);
     });
@@ -426,7 +426,7 @@ describe('index-backed gallery', () => {
         render(<StoreProvider><Probe /><AlbumsPage /></StoreProvider>);
         await act(async () => { await store.fetchAlbums(true); store.navigate('albums', {albumId: 'a1'}); });
         await waitFor(() => expect(store.isAlbumOpenTerminal('a1')).toBe(true));
-        expect(screen.queryByText('This album cannot be opened.')).toBeNull();
+        expect(screen.queryByText('This album can’t be opened')).toBeNull();
         expect(screen.getAllByText('Birthday').length).toBeGreaterThan(0);
     });
 
@@ -838,7 +838,7 @@ describe('index-backed gallery', () => {
         await act(async () => { store.navigate('albums', { albumId: 'zz1' }); });
         await waitFor(() => expect(store.isAlbumMissing('zz1')).toBe(true));
         expect(screen.queryByText('Opening album…')).toBeNull();
-        expect(screen.getByText('Album not found.')).toBeTruthy();
+        expect(screen.getByText('Album not found')).toBeTruthy();
         expect(mocks.get.mock.calls.some(([url]) => String(url).startsWith('/albums/zz1'))).toBe(false);
     });
 

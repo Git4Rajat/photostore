@@ -29,10 +29,10 @@ const AdditionalInfoPage: React.FC = () => {
     const uploadsMbPerSecond = Number(throughput?.uploads?.mbPerSecond || 0).toFixed(2);
     const processedMbPerSecond = Number(throughput?.processed?.mbPerSecond || 0).toFixed(2);
     return (
-        <section className="card-glass additional-info-wrap">
+        <section className="additional-info-wrap">
             <header className="additional-hero">
-                <p className="additional-kicker">OPEN SOURCE AND SELF HOSTED</p>
-                <h2 className="additional-title">What Keepsake Does For You</h2>
+                <p className="additional-kicker">Open source and self-hosted</p>
+                <h2 className="additional-title">What Keepsake does for you</h2>
                 <p className="additional-subtitle">
                     A private photo library that keeps every original, organizes it automatically, and lets you find any
                     memory in seconds — on infrastructure you own, not a subscription photo service.
@@ -41,7 +41,7 @@ const AdditionalInfoPage: React.FC = () => {
 
             <div className="additional-grid">
                 <article className="additional-card">
-                    <h3>Your Originals, Safe and Untouched</h3>
+                    <h3>Your originals, safe and untouched</h3>
                     <ul>
                         <li>Every photo and video is stored as a permanent, unmodified original in storage you own.</li>
                         <li>Thumbnails, dates, camera details, and GPS locations are prepared on arrival, so new photos are ready to browse right away.</li>
@@ -50,7 +50,7 @@ const AdditionalInfoPage: React.FC = () => {
                 </article>
 
                 <article className="additional-card">
-                    <h3>Uploads That Survive Interruptions</h3>
+                    <h3>Uploads that survive interruptions</h3>
                     <ul>
                         <li>Upload large batches of photos, RAW files, and video from any device; transfers continue in the background.</li>
                         <li>A dropped connection, closed tab, or sleeping phone resumes where it left off — no starting over.</li>
@@ -61,7 +61,7 @@ const AdditionalInfoPage: React.FC = () => {
                 </article>
 
                 <article className="additional-card">
-                    <h3>Find Any Photo in Seconds</h3>
+                    <h3>Find any photo in seconds</h3>
                     <ul>
                         <li>Search in plain language — “red dress,” “birthday cake,” “dog at the beach.”</li>
                         <li>Search uses everything Keepsake knows: tags, captions, text in the image, people, and place.</li>
@@ -71,7 +71,7 @@ const AdditionalInfoPage: React.FC = () => {
                 </article>
 
                 <article className="additional-card">
-                    <h3>Recognize the People You Love</h3>
+                    <h3>Recognize the people you love</h3>
                     <ul>
                         <li>Faces are grouped into people automatically — search a name to see every photo they&apos;re in.</li>
                         <li>Merge duplicate groups (with undo), split mixed-up ones, and confirm, reject, or manually assign individual faces.</li>
@@ -80,7 +80,7 @@ const AdditionalInfoPage: React.FC = () => {
                 </article>
 
                 <article className="additional-card">
-                    <h3>Albums, Trash, and Tools</h3>
+                    <h3>Albums, Recently deleted and Tools</h3>
                     <ul>
                         <li>Build albums by hand, or use smart albums that fill themselves by place, date, person, or subject.</li>
                         <li>Download a selection or a whole album in one package.</li>
@@ -90,7 +90,7 @@ const AdditionalInfoPage: React.FC = () => {
                 </article>
 
                 <article className="additional-card">
-                    <h3>Share With Family</h3>
+                    <h3>Share with family</h3>
                     <ul>
                         <li>Turn any album into a public, read-only link — no account needed — optionally locked with an access code.</li>
                         <li>Invite up to 15 members into one shared library; invitees can also choose to start their own library.</li>
@@ -100,7 +100,7 @@ const AdditionalInfoPage: React.FC = () => {
                 </article>
 
                 <article className="additional-card">
-                    <h3>Private and Low-Cost by Design</h3>
+                    <h3>Private and low-cost by design</h3>
                     <ul>
                         <li>Sign in with email and password, or with your personal Microsoft account.</li>
                         <li>You only ever see photos in your own library — in the gallery, in search, and through shared links.</li>
@@ -110,7 +110,7 @@ const AdditionalInfoPage: React.FC = () => {
                 </article>
 
                 <article className="additional-card">
-                    <h3>Coming Next</h3>
+                    <h3>Coming next</h3>
                     <ul>
                         <li>Near-duplicate detection (similar shots, not just exact copies), run in the background without slowing uploads.</li>
                         <li>Faster “find similar photos” using precomputed embeddings.</li>
