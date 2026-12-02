@@ -1897,16 +1897,28 @@ except Exception as exc:
     app.logger.error('Storage init failed: %s', exc)
 
 
-def _ensure_table_service_client():
-    if STORAGE_CONNECTION_STRING:
-        return TableServiceClient.from_connection_string(STORAGE_CONNECTION_STRING)
+_ensure_table_service_lock = threading.Lock()
+_ensure_table_service = None
 
-    # Enforce managed identity only for table access
-    if not STORAGE_ACCOUNT_NAME:
-        raise RuntimeError('STORAGE_ACCOUNT_NAME is required to initialize TableServiceClient with managed identity.')
-    credential = DefaultAzureCredential()
-    table_endpoint = f'https://{STORAGE_ACCOUNT_NAME}.table.core.windows.net'
-    return TableServiceClient(endpoint=table_endpoint, credential=credential)
+
+def _ensure_table_service_client():
+    # One shared client (and the credential already built by _init_storage_clients): each create_*_table
+    # helper used to build its own DefaultAzureCredential, so a cold start paid ~17 separate managed-identity
+    # token fetches back to back before the worker could accept a request.
+    global _ensure_table_service
+    with _ensure_table_service_lock:
+        if _ensure_table_service is not None:
+            return _ensure_table_service
+        if STORAGE_CONNECTION_STRING:
+            _ensure_table_service = TableServiceClient.from_connection_string(STORAGE_CONNECTION_STRING)
+            return _ensure_table_service
+
+        # Enforce managed identity only for table access
+        if not STORAGE_ACCOUNT_NAME:
+            raise RuntimeError('STORAGE_ACCOUNT_NAME is required to initialize TableServiceClient with managed identity.')
+        table_endpoint = f'https://{STORAGE_ACCOUNT_NAME}.table.core.windows.net'
+        _ensure_table_service = TableServiceClient(endpoint=table_endpoint, credential=credential or DefaultAzureCredential())
+        return _ensure_table_service
 
 
 def create_metadata_table() -> None:
@@ -2048,13 +2060,17 @@ def create_albums_dirty_set_table() -> None:
 def create_blob_containers() -> None:
     if blob_service_client is None:
         return
-    for container_name in (BLOB_IMAGE_CONTAINER, BLOB_THUMBNAIL_CONTAINER, BLOB_VECTOR_INDEX_CONTAINER, BLOB_LEXICAL_INDEX_CONTAINER, BLOB_PEOPLE_EMBEDDING_INDEX_CONTAINER, BLOB_TAG_EMBEDDING_INDEX_CONTAINER, BLOB_EXPORTS_CONTAINER, BLOB_MERGE_PAYLOADS_CONTAINER):
-        if not container_name:
-            continue
+    names = [n for n in (BLOB_IMAGE_CONTAINER, BLOB_THUMBNAIL_CONTAINER, BLOB_VECTOR_INDEX_CONTAINER, BLOB_LEXICAL_INDEX_CONTAINER, BLOB_PEOPLE_EMBEDDING_INDEX_CONTAINER, BLOB_TAG_EMBEDDING_INDEX_CONTAINER, BLOB_EXPORTS_CONTAINER, BLOB_MERGE_PAYLOADS_CONTAINER) if n]
+
+    def _create(container_name):
         try:
             blob_service_client.create_container(container_name)
         except AzureError:
             pass
+
+    if names:
+        with ThreadPoolExecutor(max_workers=len(names)) as pool:
+            list(pool.map(_create, names))
 
 
 # Use the implementations from the utility modules (`image_utils`, `storage_utils`).
@@ -19766,13 +19782,21 @@ def _remove_file_quietly(path: str) -> None:
 
 
 # Guard other optional startup helpers to avoid import-time failures
-for _fn in ('create_blob_containers', 'create_metadata_table', 'create_embeddings_table', 'create_face_embeddings_table', 'create_search_index_dirty_table', 'create_albums_table', 'create_album_token_index_table', 'create_face_table', 'create_person_table', 'create_merge_table', 'create_jobs_table', 'create_workbench_actions_table', 'create_image_names_table', 'create_hash_index_table', 'create_filename_owners_table', 'create_trash_index_table', 'create_people_dirty_set_table', 'create_albums_dirty_set_table'):
-    if _fn in globals() and callable(globals().get(_fn)):
+# They are independent idempotent round-trips ("already exists" on every boot after the first), so run them
+# together: the sole gunicorn worker waits for the slowest one instead of the sum of all of them.
+def _run_optional_startup_helper(fn_name):
+    fn = globals().get(fn_name)
+    if callable(fn):
         try:
-            globals().get(_fn)()
+            fn()
         except Exception:
             # Ignore errors during optional startup actions
             pass
+
+
+_OPTIONAL_STARTUP_HELPERS = ('create_blob_containers', 'create_metadata_table', 'create_embeddings_table', 'create_face_embeddings_table', 'create_search_index_dirty_table', 'create_albums_table', 'create_album_token_index_table', 'create_face_table', 'create_person_table', 'create_merge_table', 'create_jobs_table', 'create_workbench_actions_table', 'create_image_names_table', 'create_hash_index_table', 'create_filename_owners_table', 'create_trash_index_table', 'create_people_dirty_set_table', 'create_albums_dirty_set_table')
+with ThreadPoolExecutor(max_workers=len(_OPTIONAL_STARTUP_HELPERS), thread_name_prefix='startup-ensure') as _startup_pool:
+    list(_startup_pool.map(_run_optional_startup_helper, _OPTIONAL_STARTUP_HELPERS))
 
 
 # --- Blueprints -------------------------------------------------------
