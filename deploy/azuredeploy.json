@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.37.4.10188",
-      "templateHash": "15876465366853266988"
+      "templateHash": "10725419675516905649"
     }
   },
   "parameters": {
@@ -225,6 +225,13 @@
         "description": "Custom domain (e.g. photostore.cloud). Empty keeps the Azure-provided addresses. When set, the apps are served at app., api., upload., indexer., recovery. and archive. under it."
       }
     },
+    "customDomainBind": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Custom-domain deployment phase. false: add the hostnames unbound and create the free managed certificates (the DNS records must already exist). true: bind the certificates. Deploy once with false, then again with true."
+      }
+    },
     "logAnalyticsWorkspaceName": {
       "type": "string",
       "defaultValue": "",
@@ -400,6 +407,9 @@
           },
           "customDomain": {
             "value": "[parameters('customDomain')]"
+          },
+          "customDomainBind": {
+            "value": "[parameters('customDomainBind')]"
           }
         },
         "template": {
@@ -409,7 +419,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.37.4.10188",
-              "templateHash": "12479126023195655658"
+              "templateHash": "7491879003968334348"
             }
           },
           "parameters": {
@@ -642,6 +652,13 @@
                 "description": "Custom domain (e.g. photostore.cloud). Empty keeps the Azure-provided addresses. When set, the apps are served at app., api., upload., indexer., recovery. and archive. under it."
               }
             },
+            "customDomainBind": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Custom-domain deployment phase. false: add the hostnames unbound and create the free managed certificates (the DNS records must already exist). true: bind the certificates. Deploy once with false, then again with true."
+              }
+            },
             "sessionSecretParam": {
               "type": "securestring",
               "defaultValue": "[format('{0}{1}', newGuid(), newGuid())]",
@@ -732,7 +749,7 @@
               "recovery": "recovery",
               "archive": "archive"
             },
-            "customDomainConfig": "[toObject(items(variables('customHostLabels')), lambda('entry', lambdaVariables('entry').key), lambda('entry', if(variables('customDomainEnabled'), createArray(createObject('name', format('{0}.{1}', lambdaVariables('entry').value, parameters('customDomain')), 'bindingType', 'Auto')), createArray())))]",
+            "customDomainConfig": "[toObject(items(variables('customHostLabels')), lambda('entry', lambdaVariables('entry').key), lambda('entry', if(variables('customDomainEnabled'), createArray(createObject('name', format('{0}.{1}', lambdaVariables('entry').value, parameters('customDomain')), 'bindingType', if(parameters('customDomainBind'), 'SniEnabled', 'Disabled'), 'certificateId', if(parameters('customDomainBind'), format('{0}/managedCertificates/cert-{1}', resourceId('Microsoft.App/managedEnvironments', variables('environmentName')), lambdaVariables('entry').key), null()))), createArray())))]",
             "createLogWorkspace": "[and(parameters('enableLogAnalytics'), empty(parameters('logAnalyticsWorkspaceName')))]",
             "indexMaintenanceScaleRules": [
               {
@@ -1029,6 +1046,30 @@
               "properties": "[if(and(empty(parameters('logAnalyticsWorkspaceName')), not(variables('createLogWorkspace'))), createObject(), createObject('appLogsConfiguration', createObject('destination', 'log-analytics', 'logAnalyticsConfiguration', createObject('customerId', if(empty(parameters('logAnalyticsWorkspaceName')), reference(resourceId('Microsoft.OperationalInsights/workspaces', format('{0}-logs', parameters('appName'))), '2023-09-01').customerId, reference(resourceId('Microsoft.OperationalInsights/workspaces', parameters('logAnalyticsWorkspaceName')), '2023-09-01').customerId), 'sharedKey', if(empty(parameters('logAnalyticsWorkspaceName')), listKeys(resourceId('Microsoft.OperationalInsights/workspaces', format('{0}-logs', parameters('appName'))), '2023-09-01').primarySharedKey, listKeys(resourceId('Microsoft.OperationalInsights/workspaces', parameters('logAnalyticsWorkspaceName')), '2023-09-01').primarySharedKey)))))]",
               "dependsOn": [
                 "[resourceId('Microsoft.OperationalInsights/workspaces', format('{0}-logs', parameters('appName')))]"
+              ]
+            },
+            {
+              "copy": {
+                "name": "customDomainCerts",
+                "count": "[length(items(variables('customHostLabels')))]"
+              },
+              "condition": "[variables('customDomainEnabled')]",
+              "type": "Microsoft.App/managedEnvironments/managedCertificates",
+              "apiVersion": "2024-03-01",
+              "name": "[format('{0}/{1}', variables('environmentName'), format('cert-{0}', items(variables('customHostLabels'))[copyIndex()].key))]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "subjectName": "[format('{0}.{1}', items(variables('customHostLabels'))[copyIndex()].value, parameters('customDomain'))]",
+                "domainControlValidation": "CNAME"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.App/containerApps', variables('archiveAppName'))]",
+                "[resourceId('Microsoft.App/containerApps', variables('coreAppName'))]",
+                "[resourceId('Microsoft.App/containerApps', variables('indexerAppName'))]",
+                "[resourceId('Microsoft.App/managedEnvironments', variables('environmentName'))]",
+                "[resourceId('Microsoft.App/containerApps', variables('recoveryAppName'))]",
+                "[resourceId('Microsoft.App/containerApps', variables('uploadAppName'))]",
+                "[resourceId('Microsoft.App/containerApps', variables('webAppName'))]"
               ]
             },
             {

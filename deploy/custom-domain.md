@@ -5,7 +5,8 @@ Setting **Custom domain** on the deploy form (the `customDomain` parameter)
 serves them on a domain you own instead. Leave it empty to change nothing.
 
 Works on the default Consumption plan; the certificates are free Azure managed
-certificates (`bindingType: Auto`), issued and renewed by Azure.
+certificates. A certificate can only be created once its hostname is on the app, so
+it takes two deployments (the `customDomainBind` parameter / form checkbox).
 
 ## Hostnames
 
@@ -32,12 +33,14 @@ The app's base URLs, CORS origin and CSP follow the new names.
 
 ## Steps
 
-**Existing install (upgrade):** create the records, run the upgrade with the
-domain filled in. One deployment.
+Create the DNS records first (the Azure addresses and verification ID exist only
+once the app is deployed, so a fresh install deploys once without a domain
+first and then continues as an upgrade).
 
-**Fresh install:** the Azure addresses and verification ID only exist after the
-first deployment, so deploy once without a domain, create the records, then
-deploy again as an upgrade with the domain filled in.
+1. Deploy with the domain set and `customDomainBind` **false**: adds the hostnames
+   unbound and creates the free managed certificates.
+2. Deploy again with `customDomainBind` **true** (tick the form's checkbox):
+   binds the certificates.
 
 Then, in Cloudflare:
 
