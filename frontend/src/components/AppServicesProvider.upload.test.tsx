@@ -36,6 +36,10 @@ vi.mock('../services/indexReadyPush', () => ({
 
 vi.mock('../config/appConfig', () => ({ getRuntimeConfig: () => ({ processingMode: mocks.processingMode, browserUploadPreparation: mocks.preparationEnabled }) }));
 vi.mock('../services/uploadPreparationPipeline', () => ({
+    // The real gate is a process-wide singleton; these tests leave transfers in flight, so an
+    // ungated stand-in keeps one test's permits from starving the next.
+    blobHostGate: { acquire: async (signal: AbortSignal) => (signal.aborted ? null : () => undefined) },
+    BLOB_PRIORITY_SMALL: 1,
     preparedThumbnail: (prepared: object) => mocks.thumbs.get(prepared),
     UploadPreparationPipeline: class {
         start = mocks.prepared;
@@ -612,7 +616,8 @@ describe('browser upload selection and startup', () => {
         expect(services.pendingUploadSummary).toBeNull();
     });
 
-    it.each([1, 1024 * 1024, 8 * 1024 * 1024])('uploads a fresh %i-byte original with one PUT and no block commit', async (size) => {
+    // A lone file is split across spare connections down to MIN_BLOCK_BYTES (4 MB), so that is the largest single PUT.
+    it.each([1, 1024 * 1024, 4 * 1024 * 1024])('uploads a fresh %i-byte original with one PUT and no block commit', async (size) => {
         const file = new File([new Uint8Array(size)], 'small.jpg', {type: 'image/jpeg'});
         select([file]);
         await advance(4000);
