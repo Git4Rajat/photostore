@@ -2,6 +2,7 @@ import { hasForegroundDemand, onForegroundReturn } from '../services/foregroundD
 import { sessionScope } from '../services/sessionScope';
 import { FINALIZE_BATCH_MAX_SIZE, finalizeBatchWindow } from '../services/finalizeBatchPolicy';
 import { UploadBlockSizer, blockBytesForFile } from '../services/uploadBlockSize';
+import { UploadLaneController } from '../services/uploadLaneController';
 import { acknowledgeStaleUpload, reconcileUploadSessions } from '../services/uploadSessionRecovery';
 import { activityNotifications, fetchActivity, fetchProcessingSummary, loadAnnouncedActivity, processingSummaryText, resendInvite as postInviteResend, saveAnnouncedActivity } from '../services/activityNotifications';
 import { observeExpiredWaveSession } from '../services/uploadWaveSync';
@@ -535,6 +536,19 @@ const currentUploadBlockBytes = (): number => {
         return Math.max(512 * 1024, Math.min(MAX_BACKEND_UPLOAD_CHUNK_BYTES, config.uploadBlockBytes || PARALLEL_UPLOAD_BLOCK_BYTES));
     }
     return isConstrainedUploadDevice() ? PARALLEL_UPLOAD_BLOCK_BYTES : uploadBlockSizer.blockBytes();
+};
+
+// How many files upload at once. The profile gives the starting count; the controller then follows
+// the committed bytes: it adds lanes while they raise the throughput, undoes a step that gained
+// nothing and sheds lanes on failures or a sharp slowdown. Constrained devices, a start of 1 lane
+// and uploadLaneMode 'fixed' keep the static count.
+const MAX_DYNAMIC_UPLOAD_LANES = 20;
+const uploadLaneController = new UploadLaneController();
+const dynamicUploadLanesEnabled = (initialLanes: number): boolean =>
+    getRuntimeConfig().uploadLaneMode !== 'fixed' && initialLanes >= 2 && !isConstrainedUploadDevice();
+const reportUploadBlock = (bytes: number, ms: number, ok: boolean): void => {
+    uploadBlockSizer.report({ bytes, ms, ok });
+    uploadLaneController.report({ bytes, ok });
 };
 
 // A single file's block-staging loop (stageBlock/commitBlockList) goes straight
@@ -3690,9 +3704,9 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                                 await blockBlobClient.stageBlock(blockId, file.slice(start, end), end - start, {
                                     abortSignal: options?.signal,
                                 });
-                                uploadBlockSizer.report({ bytes: end - start, ms: performance.now() - blockStartedAt, ok: true });
+                                reportUploadBlock(end - start, performance.now() - blockStartedAt, true);
                             } catch (stageErr) {
-                                if (!isAbortUploadError(stageErr)) uploadBlockSizer.report({ bytes: end - start, ms: performance.now() - blockStartedAt, ok: false });
+                                if (!isAbortUploadError(stageErr)) reportUploadBlock(end - start, performance.now() - blockStartedAt, false);
                                 throw stageErr;
                             } finally {
                                 connection();
@@ -3760,9 +3774,9 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                             const putStartedAt = performance.now();
                             try {
                                 await blockBlobClient.upload(file, file.size, commitOptions);
-                                uploadBlockSizer.report({ bytes: file.size, ms: performance.now() - putStartedAt, ok: true });
+                                reportUploadBlock(file.size, performance.now() - putStartedAt, true);
                             } catch (putErr) {
-                                if (!isAbortUploadError(putErr)) uploadBlockSizer.report({ bytes: file.size, ms: performance.now() - putStartedAt, ok: false });
+                                if (!isAbortUploadError(putErr)) reportUploadBlock(file.size, performance.now() - putStartedAt, false);
                                 throw putErr;
                             } finally {
                                 connection();
@@ -4105,6 +4119,12 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             // for the initial spawn count below and the later retry pass)
             // stays untouched by this.
             let laneBudget = activeLaneCount;
+            // Dynamic lanes: the controller owns the count, so the one-shot raise from the first
+            // init latency below stays off. liveWorkers counts running worker loops so a loop can
+            // stop between files when the controller lowers the count.
+            const dynamicLanes = dynamicUploadLanesEnabled(activeLaneCount) && pendingFiles.length > activeLaneCount;
+            let liveWorkers = 0;
+            let lanesActive = dynamicLanes;
             let laneReevaluationDone = pendingFiles.length <= activeLaneCount;
             const currentBlockConcurrency = () => Math.max(1, Math.round(TARGET_CONCURRENT_UPLOAD_BLOCKS / laneBudget));
 
@@ -4473,10 +4493,18 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             };
 
             let nextFileIndex = 0;
-            const worker = async () => {
+            const workerLoop = async (counted: { value: boolean }) => {
                 let holdStartedAt: number | null = null;
                 while (true) {
                     if (uploadStopRequestedRef.current || uploadDrainRequestedRef.current) {
+                        return;
+                    }
+                    // The controller lowered the lane count: this loop ends after its current file.
+                    // The count drops here, not when the promise settles: workers that all check in the
+                    // same tick would each still see the old count and every one would stop.
+                    if (lanesActive && liveWorkers > uploadLaneController.lanes()) {
+                        counted.value = false;
+                        liveWorkers -= 1;
                         return;
                     }
                     if (awaitingPreparation.size >= MAX_FILES_AWAITING_PREPARATION) {
@@ -4624,7 +4652,11 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                                     }
                                     const freshProfile = getAdaptiveUploadProfile(remaining, { measuredRttMs: ms });
                                     const newLaneCount = Math.min(freshProfile.fileParallelism, pendingFiles.length);
-                                    if (newLaneCount > laneBudget) {
+                                    if (dynamicLanes) {
+                                        // The measured latency can lift the starting count; the
+                                        // controller then carries on from it.
+                                        uploadLaneController.raiseTo(newLaneCount);
+                                    } else if (newLaneCount > laneBudget) {
                                         const added = newLaneCount - laneBudget;
                                         laneBudget = newLaneCount;
                                         spawnWorkers(added);
@@ -4704,12 +4736,34 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                 }
             };
 
+            const worker = async () => {
+                liveWorkers += 1;
+                const counted = { value: true };
+                try {
+                    await workerLoop(counted);
+                } finally {
+                    if (counted.value) liveWorkers -= 1;
+                }
+            };
+
             const workerPromises: Promise<void>[] = [];
             const spawnWorkers = (count: number) => {
                 for (let i = 0; i < count; i += 1) {
                     workerPromises.push(worker());
                 }
             };
+            if (dynamicLanes) {
+                // A raised count starts workers for files still waiting; a lowered one is applied by
+                // workerLoop at its next file boundary.
+                uploadLaneController.start(activeLaneCount, MAX_DYNAMIC_UPLOAD_LANES);
+                uploadLaneController.onChange(() => {
+                    if (!lanesActive) return;
+                    laneBudget = uploadLaneController.lanes();
+                    const waiting = pendingFiles.length - nextFileIndex;
+                    spawnWorkers(Math.max(0, Math.min(uploadLaneController.lanes() - liveWorkers, waiting)));
+                    perf.recordSpan('upload.lanes.target', 0, { n: uploadLaneController.lanes() });
+                });
+            }
             spawnWorkers(activeLaneCount);
             // Not a plain Promise.all(workerPromises): the onInitLatencyMs
             // re-evaluation above can call spawnWorkers again after this
@@ -4734,6 +4788,9 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                     }
                 }
             }
+            // The main pass is over: the retry pass below keeps its fixed lane count.
+            lanesActive = false;
+            uploadLaneController.onChange(null);
             if (firstWorkerError !== undefined) {
                 throw firstWorkerError;
             }
