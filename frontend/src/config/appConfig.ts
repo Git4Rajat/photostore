@@ -36,6 +36,8 @@ export interface AppConfig {
     /** Original block size: 'dynamic' (default) follows the measured link speed from 8 MB; 'fixed' uses uploadBlockBytes. */
     uploadBlockMode?: 'dynamic' | 'fixed';
     uploadBlockBytes?: number;
+    /** Upload lane count: 'dynamic' (default) follows the measured throughput from the profile's count; 'fixed' keeps that count. */
+    uploadLaneMode?: 'dynamic' | 'fixed';
     /** Deployment opt-in; durable per-library ownership is still discovered by Upload. */
     uploadWaveExecutionEnabled?: boolean;
 }
