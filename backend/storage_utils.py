@@ -53,7 +53,7 @@ from image_utils import (
     RAW_EXTENSIONS_TIFF_CONTAINER,
 )
 from exif_utils import extract_exif_from_bytes, extract_gps_decimal_from_exif
-from ordering_utils import capture_iso, metadata_capture_datetime, parse_iso_date
+from ordering_utils import capture_iso, metadata_capture_datetime, metadata_capture_source, parse_iso_date
 from search_utils import AI_TAG_MIN_CONFIDENCE, MAX_TAGS_STORED, PERSON_SCORE_THRESHOLD, build_semantic_layers, build_semantic_text, curate_tag_records, effective_tags, is_sensitive_auto_tag_label, normalize_tags, visible_tags
 import album_store
 import grid_images
@@ -98,7 +98,7 @@ PHOTO_LIST_SELECT_FIELDS = [
     'face_status', 'ai_vision_status', 'map_detection_status',
     'processing_lease_owner', 'processing_lease_expires_at',
     'anonymousImageId', 'thumbnailArtifact', 'previewArtifact', 'processing_state', 'deletedAt',
-    'uploadDate', 'upload_started_at', 'last_processing_update', 'clientLastModified', 'gridImage',
+    'uploadDate', 'upload_started_at', 'last_processing_update', 'clientLastModified', 'userCaptureDate', 'gridImage',
 ]
 # Off by default: encoding each photo's text description costs about 126 ms per photo in Vision.
 SEMANTIC_TEXT_EMBEDDING_ENABLED = os.getenv('SEMANTIC_TEXT_EMBEDDING_ENABLED', 'false').lower() in ('1', 'true', 'yes')
@@ -405,7 +405,7 @@ _SORT_INDEX_RELEVANT_FIELDS = {
     'processing_metadata', 'processing_state', 'anonymousImageId',
     'preview_status', 'thumbnail_status', 'thumbnailArtifact', 'previewArtifact', 'exif_status', 'ocr_status',
     'face_status', 'ai_vision_status', 'map_detection_status',
-    'exifData', 'clientLastModified', 'uploadDate', 'tagMetadata',
+    'exifData', 'clientLastModified', 'userCaptureDate', 'uploadDate', 'tagMetadata',
     'address', 'locationCity', 'locationCountry', 'locationRegion',
     'livePhotoOf', 'livePhotoClip', 'gridImage',
 }
@@ -974,7 +974,7 @@ def track_index_source_table(table, source):
 # album's cover -- see metadata_updates_affect_album_covers below, shared
 # with the non-durable fallback in app.py's _update_metadata_entity_fields so
 # the two paths can't drift apart the way the old duplicated field lists did.
-_ALBUM_COVER_RELEVANT_FIELDS = {'rating', 'likes', 'exifData', 'clientLastModified', 'uploadDate', 'processing_state'}
+_ALBUM_COVER_RELEVANT_FIELDS = {'rating', 'likes', 'exifData', 'clientLastModified', 'userCaptureDate', 'uploadDate', 'processing_state'}
 
 
 def metadata_updates_affect_album_covers(updates) -> bool:
@@ -4638,7 +4638,7 @@ SEARCH_INDEX_PREDICTION_MIN_SCORE = float(os.getenv('SEARCH_INDEX_PREDICTION_MIN
 SEARCH_INDEX_MAX_PREDICTIONS = int(os.getenv('SEARCH_INDEX_MAX_PREDICTIONS', '8'))
 _SEARCH_SLIM_PASSTHROUGH_FIELDS = (
     'peopleIds', 'locationCity', 'locationRegion', 'locationCountry', 'address',
-    'faceCount', 'aiPersonLabel', 'caption', 'clientLastModified',
+    'faceCount', 'aiPersonLabel', 'caption', 'clientLastModified', 'userCaptureDate',
 )
 _SEARCH_SLIM_EXIF_KEYS = (
     'Model', 'DateTimeOriginal', 'DateTime', 'CreationDate', 'CreateDate',
@@ -5920,7 +5920,7 @@ def get_user_lexical_index(
 # _VECTOR_INDEX_RELEVANT_FIELDS/_SORT_INDEX_RELEVANT_FIELDS above). A rating
 # tap needs to cheaply re-sort a number, not pay for a full OCR/tag/embedding
 # lexical rebuild -- so this index tracks its own staleness end to end.
-_SORT_INDEX_SCHEMA_VERSION = 'v7'  # v7: versioned-derivative rows carry `preview`/`original`; v6: captureDate keeps its EXIF offset (none when unknown); filename dates
+_SORT_INDEX_SCHEMA_VERSION = 'v8'  # v8: undated photos have no captureDate (not upload time); v7: versioned-derivative rows carry `preview`/`original`; v6: captureDate keeps its EXIF offset (none when unknown); filename dates
 _SORT_INDEX_CACHE_LOCK = threading.RLock()
 _SORT_INDEX_CACHE: Dict[str, Dict[str, object]] = _serve_only_cache()
 _SORT_INDEX_REBUILD_LOCKS = _KeyedLockRegistry()
@@ -5929,7 +5929,7 @@ _SORT_INDEX_REBUILD_LOCKS = _KeyedLockRegistry()
 _SORT_INDEX_SOURCE_FIELDS = sorted(set(CATALOG_ADMISSION_FIELDS) | {
     'PartitionKey', 'RowKey', 'processing_state',
     'rating', 'likes', 'uploadDate',
-    'exifData', 'clientLastModified', 'upload_started_at', 'last_processing_update',
+    'exifData', 'clientLastModified', 'userCaptureDate', 'upload_started_at', 'last_processing_update',
     'anonymousImageId', 'thumbnail_status', 'thumbnailArtifact', 'previewArtifact', 'gridImage',
     'likedBy', 'rotation', 'tags', 'tagMetadata', 'peopleIds', 'processing_metadata',
     'preview_status', 'exif_status', 'ocr_status', 'face_status',
@@ -6185,7 +6185,7 @@ def _sort_index_row(entity: Dict) -> Optional[Dict[str, object]]:
     filename = str(entity.get('RowKey') or '').strip()
     if not filename or is_upload_reservation_only(entity) or is_live_photo_clip(entity):
         return None
-    capture_dt = metadata_capture_datetime(entity)
+    capture_dt, date_source = metadata_capture_source(entity)
     processing = _safe_json_load(entity.get('processing_metadata'))
     thumbnail = processing.get('client_thumbnail') if isinstance(processing, dict) else None
     receipt = _catalog_derivative_receipt(entity, 'thumbnail')
@@ -6199,6 +6199,7 @@ def _sort_index_row(entity: Dict) -> Optional[Dict[str, object]]:
     return {
         'RowKey': filename,
         'captureDate': capture_iso(capture_dt),
+        'dateSource': date_source,
         'rating': entity.get('rating') or 0,
         'likes': entity.get('likes') or 0,
         'uploadDate': entity.get('uploadDate') or None,

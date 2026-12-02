@@ -90,7 +90,7 @@ def test_build_snapshot_projects_only_sort_relevant_fields(sort_ctx):
     assert snapshot is not None
     assert len(snapshot.rows) == 1
     row = snapshot.rows[0]
-    assert set(row.keys()) == {'RowKey', 'captureDate', 'rating', 'likes', 'uploadDate', 'thumb', 'gallery'}
+    assert set(row.keys()) == {'RowKey', 'captureDate', 'dateSource', 'rating', 'likes', 'uploadDate', 'thumb', 'gallery'}
     assert row['rating'] == 4
     assert row['likes'] == 2
     assert row['uploadDate'] == '2026-01-01T00:00:00+00:00'
@@ -99,13 +99,16 @@ def test_build_snapshot_projects_only_sort_relevant_fields(sort_ctx):
     assert 'photoEmbedding' not in row
 
 
-def test_build_snapshot_computes_capture_date_from_upload_date_fallback(sort_ctx):
+def test_build_snapshot_leaves_a_photo_with_no_capture_date_undated(sort_ctx):
     table, _, _ = sort_ctx
     _seed_row(table, 'lib-A', 'no-exif.jpg', uploadDate='2026-03-15T10:00:00+00:00')
+    _seed_row(table, 'lib-A', 'set-by-hand.jpg', uploadDate='2026-03-15T10:00:00+00:00', userCaptureDate='1998-07-14')
 
-    snapshot = storage_utils._build_user_sort_index_snapshot('lib-A', 'v1')
+    rows = {r['RowKey']: r for r in storage_utils._build_user_sort_index_snapshot('lib-A', 'v1').rows}
 
-    assert snapshot.rows[0]['captureDate'] == '2026-03-15T10:00:00+00:00'
+    assert rows['no-exif.jpg']['captureDate'] is None and rows['no-exif.jpg']['dateSource'] == 'none'
+    assert rows['set-by-hand.jpg']['captureDate'] == '1998-07-14T12:00:00'
+    assert rows['set-by-hand.jpg']['dateSource'] == 'user'
 
 
 def test_build_snapshot_skips_deleted_and_missing_filename_rows(sort_ctx):

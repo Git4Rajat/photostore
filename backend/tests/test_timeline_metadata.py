@@ -38,13 +38,19 @@ def test_basic_day_month_year_bucketing_and_cumulative():
     assert summary['undatedCount'] == 0
 
 
-def test_exif_absent_falls_back_to_upload_date():
-    # No EXIF at all; must still bucket via uploadDate, matching the gallery's
-    # default sort (ordering_utils.metadata_capture_datetime) and the
-    # _capture_in_range fix that keeps /photos filtering consistent with this.
+def test_exif_absent_is_undated_not_bucketed_by_upload_date():
+    # No EXIF and no filename date: the upload time says when the file arrived, not when
+    # the photo was taken, so it is counted as undated rather than put on the upload day.
     dataset = [{'uploadDate': '2026-03-10T09:00:00+00:00', 'exifData': '{}'}]
     summary = timeline_metadata.build_timeline_summary(dataset)
-    assert summary['years']['2026']['months']['03']['days']['10'] == 1
+    assert summary['years'] == {}
+    assert summary['undatedCount'] == 1
+
+
+def test_a_date_set_by_hand_buckets_the_photo():
+    dataset = [{'uploadDate': '2026-03-10T09:00:00+00:00', 'userCaptureDate': '1998-07-14'}]
+    summary = timeline_metadata.build_timeline_summary(dataset)
+    assert summary['years']['1998']['months']['07']['days']['14'] == 1
     assert summary['undatedCount'] == 0
 
 
@@ -100,9 +106,9 @@ def test_empty_input_returns_empty_summary_without_error():
 
 def test_period_covers_prefer_a_liked_photo_and_are_stable():
     rows = [
-        {'RowKey': 'plain-a.jpg', 'uploadDate': '2024-03-01T10:00:00+00:00', 'likes': 0},
-        {'RowKey': 'favorite.jpg', 'uploadDate': '2024-03-02T10:00:00+00:00', 'likes': 1},
-        {'RowKey': 'plain-b.jpg', 'uploadDate': '2024-03-03T10:00:00+00:00', 'likes': 0},
+        {'RowKey': 'plain-a.jpg', 'exifData': _exif('2024:03:01 10:00:00'), 'likes': 0},
+        {'RowKey': 'favorite.jpg', 'exifData': _exif('2024:03:02 10:00:00'), 'likes': 1},
+        {'RowKey': 'plain-b.jpg', 'exifData': _exif('2024:03:03 10:00:00'), 'likes': 0},
     ]
     first = timeline_metadata.build_timeline_summary(rows)
     second = timeline_metadata.build_timeline_summary(reversed(rows))

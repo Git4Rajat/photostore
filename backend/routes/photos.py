@@ -7,11 +7,12 @@ the code relied on when these functions lived in app.py directly, so
 test-time monkeypatching of app.<name> globals still works unchanged).
 """
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from flask import Blueprint
 
 import app
+import ordering_utils
 import search_db
 import storage_utils
 
@@ -1552,6 +1553,61 @@ def rate_multiple_photos():
             errors.append(f'{safe_name}: {error}')
 
     return app.jsonify({'rated': rated, 'rating': rating, 'errors': errors, 'success': len(rated) > 0})
+
+@photos_bp.route('/photos/set-capture-date', methods=['POST'])
+@photos_bp.route('/photos/set-capture-date/', methods=['POST'])
+@photos_bp.route('/api/photos/set-capture-date', methods=['POST'])
+@photos_bp.route('/api/photos/set-capture-date/', methods=['POST'])
+def set_capture_date_multiple():
+    """Give photos a date by hand -- the fix for scans and downloads that carry none.
+
+    Same {filenames: [...]} body as /photos/rate-multiple, plus one shared ``date``
+    ("YYYY-MM-DD", or a full ISO time) applied to every valid photo, or null to
+    remove the date a person set (the photo falls back to its EXIF/filename date, or
+    to undated). A date set here wins over everything the file carries.
+    """
+    user_id, error = app._require_user_id()
+    if error:
+        return error
+
+    data = app.request.get_json(silent=True) or {}
+    raw_date = data.get('date')
+    if raw_date in (None, ''):
+        stored = ''
+        parsed = None
+    else:
+        parsed = ordering_utils.parse_user_capture_date(raw_date)
+        if parsed is None:
+            return app.jsonify({'error': 'date must be YYYY-MM-DD'}), 400
+        if parsed.date() > datetime.now(timezone.utc).date() + timedelta(days=1):
+            return app.jsonify({'error': 'date cannot be in the future'}), 400
+        stored = str(raw_date).strip()
+
+    valid_names, errors = _parse_filenames_request()
+    updated = []
+    if not valid_names:
+        return app.jsonify({'updated': updated, 'errors': errors, 'success': False})
+
+    def _set_one(safe_name: str) -> app.Tuple[str, str]:
+        try:
+            if not app._get_metadata_entity(user_id, safe_name):
+                return safe_name, 'Not found'
+            saved = app._update_metadata_entity_fields(user_id, safe_name, {ordering_utils.USER_CAPTURE_FIELD: stored})
+            return safe_name, '' if saved is not None else 'Could not save date'
+        except Exception:
+            app.app.logger.exception('Could not save capture date for %s', safe_name)
+            return safe_name, 'Could not save date'
+
+    with ThreadPoolExecutor(max_workers=app.DELETE_IO_CONCURRENCY) as executor:
+        results = list(executor.map(_set_one, valid_names))
+
+    for safe_name, error in results:
+        if not error:
+            updated.append(safe_name)
+        else:
+            errors.append(f'{safe_name}: {error}')
+
+    return app.jsonify({'updated': updated, 'date': stored or None, 'errors': errors, 'success': len(updated) > 0})
 
 @photos_bp.route('/photos/<filename>/like', methods=['POST'])
 @photos_bp.route('/photos/<filename>/like/', methods=['POST'])

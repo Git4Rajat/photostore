@@ -20,7 +20,7 @@ from ordering_utils import metadata_capture_datetime
 PAGE = 1000
 # exifData is the one heavy column; it is what the capture date (and so the folder) comes from.
 FIELDS = ['PartitionKey', 'RowKey', 'anonymousImageId', 'size', 'fileHash', 'processing_state', 'uploadDate',
-          'clientLastModified', 'exifData', 'livePhotoOf', 'caption', 'rating', 'likedBy', 'peopleIds']
+          'clientLastModified', 'userCaptureDate', 'exifData', 'livePhotoOf', 'caption', 'rating', 'likedBy', 'peopleIds']
 UNDATED = 'undated'
 # Characters no common filesystem accepts in a name, plus control characters.
 _ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')

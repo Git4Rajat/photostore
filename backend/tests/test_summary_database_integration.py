@@ -31,7 +31,11 @@ def fixed_today(monkeypatch):
 
 
 def row(name, **fields):
-    return {'RowKey': name, 'uploadDate': '2020-05-01T12:00:00+00:00', **fields}
+    out = {'RowKey': name, 'uploadDate': '2020-05-01T12:00:00+00:00', **fields}
+    # These tests place a photo on the day in uploadDate; only a capture date does that now, so it gets one.
+    if out['uploadDate'] and 'exifData' not in out:
+        out['exifData'] = json.dumps({'DateTimeOriginal': out['uploadDate'].replace('T', ' ')})
+    return out
 
 
 def database(tmp_path, rows):

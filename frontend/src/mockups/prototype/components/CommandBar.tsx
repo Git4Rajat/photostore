@@ -3,6 +3,7 @@ import { Wrench as WrenchScrewdriverIcon } from 'lucide-react';
 import {
     AddToAlbumGlyph as AddToAlbumIcon,
     DownloadGlyph as DownloadIcon,
+    CalendarGlyph as CalendarIcon,
     HeartGlyph as HeartIcon,
     MoreGlyph as MoreIcon,
     RemoveFromAlbumGlyph as MinusCircleIcon,
@@ -10,6 +11,7 @@ import {
     TrashGlyph as TrashIcon, CloseGlyph as XMarkIcon } from './RedesignIcons';
 import { Menu, Stars } from './bits';
 import { AddToAlbumSheet } from './AddToAlbumMenu';
+import SetDateMenu from './SetDateMenu';
 import { confirmDeleteItems } from './confirmDelete';
 import { shownAlbum, useStore } from '../store';
 import { downloadPhoto } from '../media';
@@ -94,6 +96,15 @@ const CommandBar: React.FC = () => {
                     </div>
                 )}
             </Menu>
+            <SetDateMenu
+                ids={selection}
+                onSaved={clearSelection}
+                renderTrigger={(toggle) => (
+                    <button type="button" className="pt-ab-btn" disabled={none} onClick={toggle}>
+                        <CalendarIcon /> <span>Set date</span>
+                    </button>
+                )}
+            />
             <button type="button" className="pt-ab-btn" disabled={none} onClick={() => navigate('tools', { filenames: selection.slice(0, 50).join(',') })}>
                 <WrenchScrewdriverIcon /> <span>Workbench</span>
             </button>

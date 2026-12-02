@@ -34,7 +34,7 @@ DATASET = {
     'p_c.jpg': {'upload_started_at': '2026-02-01T09:00:00+00:00'},
     # No date information at all.
     'p_d.jpg': {},
-    # Ties p_b on upload date; no EXIF (capture falls back to upload date).
+    # Ties p_b on upload date; no EXIF, so no capture date.
     'p_e.jpg': {'uploadDate': '2026-03-10T09:00:00+00:00'},
 }
 
@@ -51,11 +51,11 @@ def test_recent_upload_first():
     assert _order('date') == ['p_b.jpg', 'p_e.jpg', 'p_c.jpg', 'p_a.jpg', 'p_d.jpg']
 
 
-def test_capture_chronology_with_upload_fallback():
-    # 'capture' sort = most recently captured first. Photos without EXIF fall
-    # back to their upload date (p_c via upload_started_at, p_e via uploadDate),
-    # so they still slot into the chronology instead of disappearing.
-    assert _order('capture') == ['p_e.jpg', 'p_c.jpg', 'p_a.jpg', 'p_b.jpg', 'p_d.jpg']
+def test_capture_chronology_puts_undated_photos_last():
+    # 'capture' sort = most recently captured first. A photo with no capture date
+    # is undated, not "captured when it was uploaded": p_c, p_d and p_e sink below
+    # every dated photo, in filename order, however recently they were uploaded.
+    assert _order('capture') == ['p_a.jpg', 'p_b.jpg', 'p_c.jpg', 'p_d.jpg', 'p_e.jpg']
 
 
 def test_order_is_independent_of_input_row_order():
@@ -94,15 +94,15 @@ def test_legacy_rows_sort_chronologically_via_processing_fallback():
     names = list(legacy.keys())
     expected = ['img_002.jpg', 'img_003.jpg', 'img_001.jpg']
     assert ordering_utils.order_photo_entries(names, legacy, 'date') == expected
-    # capture falls back to the upload chain too, so same chronology.
-    assert ordering_utils.order_photo_entries(names, legacy, 'capture') == expected
+    # They have no capture date, so capture order is undated, in filename order.
+    assert ordering_utils.order_photo_entries(names, legacy, 'capture') == sorted(names)
 
 
 def test_newest_first_directionality():
     # Explicit guard for sort direction: the most recent timestamp must be the
     # FIRST item for both 'date' and 'capture', never the last.
     assert _order('date')[0] == 'p_b.jpg'    # newest uploadDate in DATASET
-    assert _order('capture')[0] == 'p_e.jpg'  # newest effective capture date
+    assert _order('capture')[0] == 'p_a.jpg'  # newest capture date
     assert _order('date')[-1] == 'p_d.jpg'    # dateless sinks to the bottom
 
 
@@ -145,25 +145,50 @@ def test_capture_parser_supports_fractional_no_timezone_format():
     assert ordered == ['newer.jpg', 'older.jpg']
 
 
-def test_capture_falls_back_to_client_last_modified_before_upload_date():
-    # A photo downloaded from the web has no EXIF capture date, but the
-    # browser's File.lastModified (persisted at finalize as clientLastModified)
-    # is a better proxy for "where it sat in the user's library" than the
-    # upload instant -- it must outrank uploadDate in the fallback chain.
+def test_upload_and_file_modified_times_are_not_capture_dates():
+    # A photo downloaded from the web or scanned has no EXIF capture date. The
+    # browser's File.lastModified and the upload instant say when the file reached
+    # the library, so they must not make it look new: it is undated and sorts last.
     dataset = {
         'downloaded.jpg': {
             'uploadDate': '2026-01-05T09:00:00+00:00',
-            'clientLastModified': '2019-06-01T12:00:00+00:00',
+            'clientLastModified': '2026-01-05T12:00:00+00:00',
         },
-        'freshly_taken.jpg': {
+        'old_exif.jpg': {
             'uploadDate': '2026-01-05T09:00:00+00:00',
-            'exifData': _exif('2026:01:04 08:00:00'),
+            'exifData': _exif('1999:01:04 08:00:00'),
         },
     }
     ordered = ordering_utils.order_photo_entries(list(dataset.keys()), dataset, 'capture')
-    # Real EXIF still outranks clientLastModified.
-    assert ordered == ['freshly_taken.jpg', 'downloaded.jpg']
-    assert ordering_utils.metadata_capture_datetime(dataset['downloaded.jpg']).year == 2019
+    assert ordered == ['old_exif.jpg', 'downloaded.jpg']
+    assert ordering_utils.metadata_capture_datetime(dataset['downloaded.jpg']) is None
+    assert ordering_utils.metadata_capture_source(dataset['downloaded.jpg']) == (None, 'none')
+
+
+def test_capture_source_names_where_the_date_came_from():
+    exif_row = {'exifData': _exif('2020:06:01 12:00:00')}
+    assert ordering_utils.metadata_capture_source(exif_row)[1] == 'exif'
+    assert ordering_utils.metadata_capture_source({'RowKey': 'IMG_20240105_101112.jpg'})[1] == 'filename'
+    assert ordering_utils.metadata_capture_source({'RowKey': 'scan.jpg'})[1] == 'none'
+
+
+def test_user_date_beats_exif_and_filename_and_is_wall_clock():
+    row = {
+        'RowKey': 'IMG_20240105_101112.jpg',
+        'exifData': _exif('2020:06:01 12:00:00'),
+        'userCaptureDate': '1998-07-14',
+    }
+    captured, source = ordering_utils.metadata_capture_source(row)
+    assert source == 'user'
+    # "1998-07-14" is that day wherever the viewer is: no zone shift onto the 13th.
+    assert ordering_utils.capture_iso(captured) == '1998-07-14T12:00:00'
+    assert captured.tzinfo is ordering_utils.FLOATING
+
+
+def test_blank_or_invalid_user_date_is_ignored():
+    for value in ('', None, 'not-a-date', '1900-01-01'):
+        row = {'userCaptureDate': value, 'exifData': _exif('2020:06:01 12:00:00')}
+        assert ordering_utils.metadata_capture_source(row)[1] == 'exif'
 
 
 def test_capture_parser_supports_mediainfo_dash_utc_dates_for_video():
@@ -184,15 +209,15 @@ def test_placeholder_1904_video_date_falls_through():
         'exifData': json.dumps({'CreateDate': '1904-01-01 00:33:24 UTC'}),
         'clientLastModified': '2026-10-14T18:55:53+00:00',
     }
-    assert ordering_utils.metadata_capture_datetime(row).year == 2026
+    assert ordering_utils.metadata_capture_datetime(row) is None
     row['exifData'] = json.dumps({'CreateDate': '1904-01-01 00:33:24 UTC', 'MediaCreateDate': '2024-03-02 10:00:00 UTC'})
     assert ordering_utils.metadata_capture_datetime(row).year == 2024
 
 
-def test_client_last_modified_ignored_when_missing_or_invalid():
-    for row in ({}, {'clientLastModified': ''}, {'clientLastModified': 'not-a-date'}):
+def test_client_last_modified_never_dates_a_photo():
+    for row in ({}, {'clientLastModified': ''}, {'clientLastModified': '2024-02-02T00:00:00+00:00'}):
         row_with_upload = {**row, 'uploadDate': '2026-01-05T09:00:00+00:00'}
-        assert ordering_utils.metadata_capture_datetime(row_with_upload).year == 2026
+        assert ordering_utils.metadata_capture_datetime(row_with_upload) is None
 
 
 def test_creation_date_preferred_over_container_create_date_for_video():

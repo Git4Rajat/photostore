@@ -43,7 +43,7 @@ def test_manifest_lists_every_file_with_place_size_and_hash(table):
     add(table, 'IMG_1.HEIC', anonymousImageId='anon1', size=2_000_000, fileHash=SHA.upper(),
         exifData=exif('2024:05:17 10:00:00'), caption='Beach', rating=4, likedBy=json.dumps([LIB]),
         peopleIds=json.dumps(['p1']))
-    add(table, 'old.jpg', size='300', uploadDate='2023-01-02T03:04:05+00:00')  # pre-anonymization row
+    add(table, 'old.jpg', size='300', exifData=exif('2023:01:02 03:04:05'))  # pre-anonymization row
     add(table, 'gone.jpg', anonymousImageId='x', processing_state='deleted')
     add(table, 'IMG_1.HEIC', lib='other', anonymousImageId='theirs', size=9)
 
@@ -69,7 +69,7 @@ def test_live_photo_clip_is_filed_beside_its_still(table):
 
 def test_unsafe_and_colliding_names_get_distinct_safe_paths(table):
     for name in ('a:b.jpg', 'a_b.jpg', 'A_B.JPG', 'CON.jpg', 'trail. '):
-        add(table, name, anonymousImageId=name, uploadDate='2024-03-01T00:00:00+00:00')
+        add(table, name, anonymousImageId=name, exifData=exif('2024:03:01 00:00:00'))
 
     *files, _ = manifest()
 

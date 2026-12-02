@@ -287,6 +287,8 @@
 /* One heading per capture day, spanning the full row. */
 .pt-day-heading { grid-column: 1 / -1; margin: 0; padding: 14px 2px 6px; font: 700 0.9rem/1.2 var(--font-ui); color: var(--text); }
 .pt-day-heading:first-child { padding-top: 2px; }
+.pt-vi-link { align-self: flex-start; background: none; border: 0; padding: 4px 0; font: 600 0.8rem var(--font-ui); color: var(--accent); cursor: pointer; }
+.pt-day-hint { grid-column: 1 / -1; margin: -2px 0 6px; padding: 0 2px; font-size: 0.8rem; color: var(--muted); }
 .pt-tile-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; -webkit-user-drag: none; user-select: none; }
 /* 44x44 tap target flush with the tile's corner (the tile clips overflow, so
    the hit area can't extend past it) with the 22px glyph inset via padding
@@ -669,6 +671,11 @@
 .pt-fm-rate { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; border-bottom: 1px solid var(--lg-edge); margin-bottom: 4px; }
 .pt-fm-rate > span { display: inline-flex; align-items: center; gap: 8px; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
 .pt-fm-rate > span svg { width: 16px; height: 16px; }
+.pt-date-form { display: flex; flex-direction: column; gap: 10px; padding: 10px; min-width: 220px; }
+.pt-date-form label { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+.pt-date-form input { font: inherit; color: var(--text); background: var(--bg-1); border: 1px solid var(--lg-edge); border-radius: 8px; padding: 8px; min-height: var(--tap-min); }
+.pt-date-save { font: 600 0.9rem var(--font-ui); color: var(--bg-1); background: var(--accent); border: 0; border-radius: 8px; padding: 10px; min-height: var(--tap-min); cursor: pointer; }
+.pt-date-save:disabled { opacity: 0.4; cursor: default; }
 @media (max-width: 805px) {
   /* Edge to edge where the tab bar was, same height and safe-area padding. */
   .pt-action-bar { left: 0; right: 0; bottom: 0; transform: none; justify-content: space-around; gap: 0; padding: 9px 2px calc(9px + env(safe-area-inset-bottom)); border-radius: 0; border-width: 1px 0 0; box-shadow: none; }
