@@ -16,8 +16,11 @@ export interface Photo {
     lastModified?: string | null;
     /** When the photo was uploaded (ISO-8601). Drives the "Recent" sort. */
     uploadDate?: string | null;
-    /** EXIF capture time, or the upload time when no capture date exists (ISO-8601). Drives the "Captured" sort. */
+    /** When the photo was taken (ISO-8601): a date set by hand, else EXIF, else a date in the filename.
+     * Null when none is known (an undated photo, listed last). Drives the "Captured" sort. */
     captureDate?: string | null;
+    /** Where captureDate came from; 'none' marks an undated photo. */
+    dateSource?: 'user' | 'exif' | 'filename' | 'none';
     rating?: number;
     likes?: number;
     liked?: boolean;

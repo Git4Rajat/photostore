@@ -194,6 +194,9 @@ const PhotoGrid: React.FC<{ photos: Photo[]; emptyHint?: string; gridRef?: React
                 return (
                     <React.Fragment key={photo.id}>
                     {showHeading && <h2 className="pt-day-heading">{heading}</h2>}
+                    {showHeading && heading === 'Undated' && (
+                        <p className="pt-day-hint">These photos carry no date. Select them and choose Set date to place them in time.</p>
+                    )}
                     <div
                         className={`pt-tile mock-swatch ${photo.swatch}${selected ? ' selected' : ''}`}
                         role="button"

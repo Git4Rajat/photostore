@@ -19,6 +19,8 @@ import type { Photo } from '../types/uiTypes';
 export interface SortIndexRow {
     filename: string;
     captureDate: string | null;
+    /** Where captureDate came from; absent in snapshots built before the date-source schema. */
+    dateSource?: 'user' | 'exif' | 'filename' | 'none';
     rating: number;
     likes: number;
     uploadDate: string | null;
@@ -153,6 +155,7 @@ const normalizeRows = (raw: Record<string, unknown>[]): SortIndexRow[] => raw
     .map((row): SortIndexRow => ({
         filename: String(row.RowKey || ''),
         captureDate: typeof row.captureDate === 'string' ? row.captureDate : null,
+        ...(typeof row.dateSource === 'string' ? { dateSource: row.dateSource as SortIndexRow['dateSource'] } : {}),
         rating: Number(row.rating) || 0,
         likes: Number(row.likes) || 0,
         uploadDate: typeof row.uploadDate === 'string' ? row.uploadDate : null,
@@ -270,18 +273,20 @@ let cachedKey: string | null = null;
 let cachedIndex: SortIndexRow[] | null = null;
 let inFlight: Promise<SortIndexRow[] | null> | null = null;
 let generation = 0;
-type RowPatch = { rating?: number; likes?: number; liked?: boolean; rotation?: number };
+type RowPatch = { rating?: number; likes?: number; liked?: boolean; rotation?: number; captureDate?: string | null; dateSource?: SortIndexRow['dateSource'] };
 const applyRowPatches = (rows: SortIndexRow[], version?: string, scope = pendingEditScope(), readTokens?: ReadonlySet<string>): SortIndexRow[] => {
     const edited = new Set(pendingEntityIds('photo', scope));
     if (!edited.size) return rows;
     let changed = false;
     const merged = rows.map(row => {
         if (!edited.has(row.filename)) return row;
-        const original = { rating: row.rating, likes: row.likes, liked: row.gallery?.liked, rotation: row.gallery?.rotation };
+        const original = { rating: row.rating, likes: row.likes, liked: row.gallery?.liked, rotation: row.gallery?.rotation,
+            captureDate: row.captureDate, dateSource: row.dateSource };
         const tile = applyPendingEdits('photo', row.filename, original, version, scope, readTokens);
         if (tile === original) return row;
         changed = true;
-        return { ...row, rating: tile.rating, likes: tile.likes,
+        return { ...row, rating: tile.rating, likes: tile.likes, captureDate: tile.captureDate ?? null,
+            ...(tile.dateSource ? { dateSource: tile.dateSource } : {}),
             ...(row.gallery ? { gallery: { ...row.gallery, liked: tile.liked ?? row.gallery.liked,
                 rotation: tile.rotation ?? row.gallery.rotation } } : {}),
         };

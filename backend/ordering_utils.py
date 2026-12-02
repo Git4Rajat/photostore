@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 # Sentinel used as the sort value for photos whose date is unknown. Kept
 # timezone-aware so it never raises when compared against real, aware datetimes.
@@ -250,24 +250,59 @@ def metadata_client_last_modified_datetime(metadata: Dict) -> Optional[datetime]
     return parse_iso_date(str(metadata.get('clientLastModified') or ''))
 
 
-def metadata_capture_datetime(metadata: Dict) -> Optional[datetime]:
-    """Return the capture time, falling back to the upload time.
+USER_CAPTURE_FIELD = 'userCaptureDate'
 
-    Implements the product rule "if a photo has no capture date, use its upload
-    date as the capture date", with two intermediate fallbacks: a date the
-    camera or app wrote into the filename (DJI, Android, WhatsApp and screenshot
-    exports carry no EXIF date but name the file after the moment), then the
-    client's own file-modified time (see
-    ``metadata_client_last_modified_datetime``), which for a download or an
-    AirDrop is the transfer time, not the capture. Returns None only when none
-    is known.
+
+def parse_user_capture_date(value: object) -> Optional[datetime]:
+    """The date a person assigned to a photo by hand ("YYYY-MM-DD", or a full ISO time), or None.
+
+    Read as wall-clock time (FLOATING) unless it carries an offset: someone typing
+    "1998-07-14" means that day wherever the viewer is, so it must not shift to the
+    day before in a zone west of UTC.
     """
-    return (
-        parse_capture_date(_exif_dict(metadata))
-        or parse_filename_capture_date(str(metadata.get('RowKey') or ''))
-        or metadata_client_last_modified_datetime(metadata)
-        or metadata_upload_datetime(metadata)
-    )
+    raw = str(value or '').strip()
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        if len(raw) <= 10:
+            parsed = parsed.replace(hour=12)
+        parsed = parsed.replace(tzinfo=FLOATING)
+    if parsed.year < _MIN_PLAUSIBLE_CAPTURE_YEAR:
+        return None
+    return parsed
+
+
+def metadata_capture_source(metadata: Dict) -> Tuple[Optional[datetime], str]:
+    """The capture time and where it came from: ``user``, ``exif``, ``filename`` or ``none``.
+
+    A date a person set wins, then the file's own EXIF, then a date the camera or
+    app wrote into the filename (DJI, Android, WhatsApp and screenshot exports carry
+    no EXIF date but name the file after the moment). Nothing else counts: the
+    upload time and the device's file-modified time say when the file reached the
+    library, not when the photo was taken, and used to pull every scan or download
+    with no date to the top of the gallery as if it were new. Those photos are
+    "none" -- undated -- and the gallery shows them last, flagged, until a person
+    gives them a date.
+    """
+    user = parse_user_capture_date(metadata.get(USER_CAPTURE_FIELD))
+    if user:
+        return user, 'user'
+    exif = parse_capture_date(_exif_dict(metadata))
+    if exif:
+        return exif, 'exif'
+    named = parse_filename_capture_date(str(metadata.get('RowKey') or ''))
+    if named:
+        return named, 'filename'
+    return None, 'none'
+
+
+def metadata_capture_datetime(metadata: Dict) -> Optional[datetime]:
+    """Return the capture time, or None for an undated photo (see ``metadata_capture_source``)."""
+    return metadata_capture_source(metadata)[0]
 
 
 def order_photo_entries(

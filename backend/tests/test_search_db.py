@@ -72,10 +72,10 @@ def db(tmp_path):
     rows = [
         {'RowKey': 'IMG_1.jpg', 'tags': json.dumps(['dog', 'grass']), 'subjectTags': json.dumps(['dog']),
          'locationCity': 'Paris', 'locationCountry': 'France', 'ocrText': 'welcome to the cafe',
-         'uploadDate': '2020-05-01T00:00:00+00:00', 'peopleIds': json.dumps(['p1'])},
+         'uploadDate': '2020-05-01T00:00:00+00:00', 'exifData': json.dumps({'DateTimeOriginal': '2020:05:01 00:00:00'}), 'peopleIds': json.dumps(['p1'])},
         {'RowKey': 'IMG_2.jpg', 'tags': json.dumps(['beach', 'sunset']), 'subjectTags': json.dumps(['beach']),
-         'locationCity': 'Goa', 'uploadDate': '2021-01-01T00:00:00+00:00'},
-        {'RowKey': 'IMG_3.jpg', 'tags': json.dumps(['dogs']), 'uploadDate': '2022-01-01T00:00:00+00:00',
+         'locationCity': 'Goa', 'uploadDate': '2021-01-01T00:00:00+00:00', 'exifData': json.dumps({'DateTimeOriginal': '2021:01:01 00:00:00'})},
+        {'RowKey': 'IMG_3.jpg', 'tags': json.dumps(['dogs']), 'uploadDate': '2022-01-01T00:00:00+00:00', 'exifData': json.dumps({'DateTimeOriginal': '2022:01:01 00:00:00'}),
          'peopleIds': json.dumps(['p2'])},
         {'RowKey': '', 'tags': '[]'},  # no filename -> skipped
     ]
@@ -109,8 +109,8 @@ def test_location_vocabulary_is_stored(db):
 def test_timeline_period_cover_prefers_liked_photo(tmp_path):
     path = str(tmp_path / 'covers.sqlite')
     rows = [
-        {'RowKey': 'plain.jpg', 'uploadDate': '2024-03-01T00:00:00+00:00', 'likes': 0},
-        {'RowKey': 'liked.jpg', 'uploadDate': '2024-03-02T00:00:00+00:00', 'likes': 2},
+        {'RowKey': 'plain.jpg', 'exifData': json.dumps({'DateTimeOriginal': '2024:03:01 00:00:00'}), 'likes': 0},
+        {'RowKey': 'liked.jpg', 'exifData': json.dumps({'DateTimeOriginal': '2024:03:02 00:00:00'}), 'likes': 2},
     ]
     assert search_db.build_database(rows, path) == 2
     summary = search_db.SearchDatabase(path).timeline_summary(today=date(2026, 1, 1))
@@ -425,13 +425,13 @@ def test_list_page_for_one_person_pages_from_the_people_index(tmp_path):
 
 def test_text_only_count_from_the_index_matches_the_row_join_after_deltas(tmp_path):
     rows = [{'PartitionKey': 'lib', 'RowKey': f'{n}.jpg', 'tags': json.dumps(['dog'] if n % 3 else ['cat']),
-             'uploadDate': f'2024-01-{1 + n % 28:02d}T10:00:00+00:00'} for n in range(60)]
+             'exifData': json.dumps({'DateTimeOriginal': f'2024:01:{1 + n % 28:02d} 10:00:00'})} for n in range(60)]
     path = str(tmp_path / 'lib.sqlite')
     search_db.build_database(rows, path)
     db = search_db.SearchDatabase(path)
     gone = [f'{n}.jpg' for n in range(0, 60, 4)]
     upserts = [search_db.row_record({'PartitionKey': 'lib', 'RowKey': f'new{n}.jpg', 'tags': json.dumps(['dog']),
-                                     'uploadDate': '2024-02-01T10:00:00+00:00'}) for n in range(5)]
+                                     'exifData': json.dumps({'DateTimeOriginal': '2024:02:01 10:00:00'})}) for n in range(5)]
     db.apply_delta({'seq': 1, 'upserts': upserts, 'deletes': gone})
     for word in ('dog', 'cat', 'bird'):
         terms = search_db.match_terms(search_utils.parse_search_query(word))

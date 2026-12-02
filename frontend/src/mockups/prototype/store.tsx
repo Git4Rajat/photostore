@@ -130,7 +130,8 @@ export const swatchFor = (filename: string): SwatchKey => {
 
 export const mapPhoto = (b: BackendPhoto, token: MediaToken | null = getCachedMediaToken()): Photo => {
     b = applyPendingEdits('photo', b.filename, b);
-    const iso = b.captureDate || b.uploadDate || b.lastModified || null;
+    // No capture date means undated, not "uploaded on": the grid lists those last, flagged.
+    const iso = b.captureDate || null;
     const valid = captureWallClock(iso);
     return {
         id: b.filename,
@@ -151,6 +152,7 @@ export const mapPhoto = (b: BackendPhoto, token: MediaToken | null = getCachedMe
         rotation: b.rotation,
         thumbnailRotation: b.thumbnailRotation,
         captureDate: iso,
+        ...(b.dateSource ? { dateSource: b.dateSource } : {}),
         processing: b.processing,
         ...(b.liveClip ? { liveClip: b.liveClip } : {}),
     };
@@ -159,9 +161,11 @@ export const mapPhoto = (b: BackendPhoto, token: MediaToken | null = getCachedMe
 // v4 snapshots carry the complete tile; older snapshots use enrichment only
 // while the indexer upgrades them in the background.
 export const galleryIndexPhoto = (row: SortIndexRow, token: MediaToken | null): Photo => {
-    const edit = applyPendingEdits('photo', row.filename, { rating: row.rating, likes: row.likes, ...row.gallery });
-    row = { ...row, rating: edit.rating, likes: edit.likes, ...(row.gallery ? { gallery: { ...row.gallery, ...edit } } : {}) };
-    const iso = row.captureDate || row.uploadDate || null;
+    const edit = applyPendingEdits('photo', row.filename, { rating: row.rating, likes: row.likes, captureDate: row.captureDate, dateSource: row.dateSource, ...row.gallery });
+    row = { ...row, rating: edit.rating, likes: edit.likes, captureDate: edit.captureDate ?? null,
+        ...(edit.dateSource ? { dateSource: edit.dateSource } : {}),
+        ...(row.gallery ? { gallery: { ...row.gallery, ...edit } } : {}) };
+    const iso = row.captureDate || null;
     const valid = captureWallClock(iso);
     return {
         id: row.filename,
@@ -181,6 +185,7 @@ export const galleryIndexPhoto = (row: SortIndexRow, token: MediaToken | null): 
         thumbnailUrl: thumbnailUrlForBlob(row.thumb, token) || `/api/photos/thumbnail/${encodeURIComponent(row.filename)}`,
         ...(row.grid ? { gridBlob: row.grid } : {}),
         captureDate: iso,
+        ...(row.dateSource ? { dateSource: row.dateSource } : {}),
         ...(row.gallery?.liveClip ? { liveClip: row.gallery.liveClip } : {}),
     };
 };
@@ -461,6 +466,8 @@ interface Store {
 
     // photo mutations
     ratePhotos: (ids: string[], rating: number) => void;
+    /** Gives photos a capture date ('YYYY-MM-DD'), the fix for scans and downloads that carry none. */
+    setPhotoDate: (ids: string[], date: string) => void;
     toggleLike: (id: string) => void;
     applyPhotoRotation: (filename: string, rotation: number) => void;
     savePhotoRotation: (filename: string, rotation: number, previous: number) => void;
@@ -1534,6 +1541,56 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 });
         },
         [photos, toast, reloadAlbums],
+    );
+
+    // A date set by hand wins over everything the file carries (see ordering_utils.metadata_capture_source).
+    // Photos are only re-placed in the grid by the next reload, so one is requested once the save lands.
+    const setPhotoDate = useCallback(
+        (ids: string[], date: string) => {
+            if (!ids.length) return;
+            const set = new Set(ids);
+            const captured = `${date}T12:00:00`;
+            const wall = captureWallClock(captured);
+            const previous = new Map(photos.filter((p) => set.has(p.id)).map((p) => [p.id, p]));
+            const dated = (p: Photo, captureDate: string | null | undefined, dateSource: Photo['dateSource']): Photo => {
+                const day = captureWallClock(captureDate ?? null);
+                return {
+                    ...p, captureDate, dateSource,
+                    dateLabel: day ? `${MONTHS[day.getMonth()]} ${day.getDate()}, ${day.getFullYear()}` : 'Undated',
+                    year: day ? day.getFullYear() : 0,
+                };
+            };
+            if (!wall) { toast('That date isn’t valid', undefined, undefined, 'error'); return; }
+            setPhotos((prev) => prev.map((p) => (set.has(p.id) ? dated(p, captured, 'user') : p)));
+            const edits = ids.map((id) => beginPendingEdit('photo', id, { captureDate: captured, dateSource: 'user' }));
+            const restore = () => setPhotos((prev) => prev.map((p) => {
+                const before = previous.get(p.id);
+                return before ? applyPendingEdits('photo', p.id, dated(p, before.captureDate, before.dateSource)) : p;
+            }));
+            void savePendingEdits(edits, () => post<{ updated: string[] }>('/photos/set-capture-date', { filenames: ids, date }))
+                .then((result) => {
+                    const saved = new Set(result.updated || []);
+                    edits.forEach((edit, index) => {
+                        if (saved.has(ids[index])) confirmPendingEdit(edit);
+                        else rollbackPendingEdit(edit);
+                    });
+                    if (edits[0]?.scope !== pendingEditScope()) return;
+                    if (ids.some((id) => !saved.has(id))) {
+                        restore();
+                        toast('Some dates could not be saved', undefined, undefined, 'error');
+                    }
+                    invalidateLocalSortIndex();
+                    invalidateLocalAlbumsIndex();
+                    if (saved.size) { toast(saved.size === 1 ? 'Date saved' : `Dated ${saved.size} photos`); reloadPhotos(); }
+                })
+                .catch(() => {
+                    edits.forEach((edit) => rollbackPendingEdit(edit));
+                    if (edits[0]?.scope !== pendingEditScope()) return;
+                    restore();
+                    toast('Couldn’t save the date', undefined, undefined, 'error');
+                });
+        },
+        [photos, toast, reloadPhotos],
     );
 
     const toggleLike = useCallback(
@@ -3214,6 +3271,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             viewerStep,
             focusPhoto,
             ratePhotos,
+            setPhotoDate,
             toggleLike,
             applyPhotoRotation,
             savePhotoRotation,
@@ -3280,7 +3338,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             mediaFilter, setMediaFilter, galleryFilters, setGalleryRating, setGalleryLikedOnly, jumpToGalleryDate, captureRange, setCaptureRange, timeline,
             exploreLoading, reloadExplore, fetchExplore,
             photoById, photosByIds, albumById, personById, registerPhotos, navigate, toggleSelect, selectMany,
-            clearSelection, setSelectMode, openViewer, closeViewer, viewerStep, focusPhoto, ratePhotos, toggleLike, applyPhotoRotation, savePhotoRotation, deletePhotos,
+            clearSelection, setSelectMode, openViewer, closeViewer, viewerStep, focusPhoto, ratePhotos, setPhotoDate, toggleLike, applyPhotoRotation, savePhotoRotation, deletePhotos,
             restorePhotos, restoreAllTrash, purgePhoto, purgeAllTrash, reloadTrash,
             reloadAlbumTrash, restoreAlbum, purgeAlbum,
             albumsLoading, reloadAlbums, fetchAlbums, openAlbum, isAlbumMissing, isAlbumOpenFailed, isAlbumOpenTerminal, albumPhotosById, isAlbumPhotosLoading, loadMoreAlbumPhotos, albumPhotosTotal, albumPhotosHasMore,

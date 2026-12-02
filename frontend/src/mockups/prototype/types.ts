@@ -43,6 +43,8 @@ export interface Photo {
     /** Uploaded from this browser but not in any index yet; the tile shows what the browser knows. */
     pendingIndex?: boolean;
     captureDate?: string | null;
+    /** Where captureDate came from; 'none' (or no captureDate) marks an undated photo that needs a date. */
+    dateSource?: 'user' | 'exif' | 'filename' | 'none';
     /** A Live Photo: filename of its attached motion clip (played over the still in the viewer). */
     liveClip?: string;
     /** Per-step server processing status (mirrors the backend's raw status

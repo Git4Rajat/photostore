@@ -16,7 +16,7 @@ from typing import Dict, Optional
 TILE_FIELDS = (
     'anonymousImageId', 'processing_state', 'preDeleteStatuses',
     'size', 'lastModified', 'uploadDate', 'upload_started_at', 'last_processing_update', 'clientLastModified',
-    'rating', 'likes', 'likedBy', 'tags', 'rotation', 'exifCount', 'faceCount', 'peopleIds', 'livePhotoClip',
+    'userCaptureDate', 'rating', 'likes', 'likedBy', 'tags', 'rotation', 'exifCount', 'faceCount', 'peopleIds', 'livePhotoClip',
     'address', 'locationCity', 'locationRegion', 'locationCountry', 'latitude', 'longitude',
     'preview_status', 'thumbnail_status', 'exif_status', 'ocr_status', 'face_status', 'ai_vision_status',
     'map_detection_status', 'processing_lease_owner', 'processing_lease_expires_at',

@@ -54,6 +54,7 @@ from ipworker_metrics import Metrics as IpworkerMetrics, replica_identity, resou
 from ordering_utils import (
     order_photo_entries,
     metadata_capture_datetime,
+    metadata_capture_source,
     metadata_upload_datetime,
     epoch_millis_to_iso,
     capture_iso,
@@ -2859,12 +2860,12 @@ def _build_photo_summary(user_id: str, filename: str, metadata: Dict, include_pr
     if isinstance(client_thumbnail, dict):
         thumbnail_rotation = _normalize_rotation(client_thumbnail.get('rotationDegrees', 0))
 
-    # Dates the gallery sorts and groups by. captureDate follows the documented
-    # fallback rule (EXIF capture time, else the uploading device's own file-
-    # modified time, else upload time -- see metadata_capture_datetime) so
-    # every photo has a chronology anchor even without EXIF.
+    # Dates the gallery sorts and groups by. captureDate is a date a person set,
+    # else the EXIF capture time, else a date in the filename (see
+    # metadata_capture_source); a photo with none is undated (captureDate null,
+    # dateSource 'none') and the gallery lists it last, flagged.
     upload_dt = metadata_upload_datetime(metadata)
-    capture_dt = metadata_capture_datetime(metadata)
+    capture_dt, date_source = metadata_capture_source(metadata)
 
     # Token mode (see _direct_media_requested): no signing at all -- the client
     # builds thumbnail URLs from blob names + its container token, and resolves
@@ -2884,6 +2885,7 @@ def _build_photo_summary(user_id: str, filename: str, metadata: Dict, include_pr
         'lastModified': last_modified_iso,
         'uploadDate': upload_dt.isoformat() if upload_dt else None,
         'captureDate': capture_iso(capture_dt),
+        'dateSource': date_source,
         'rating': metadata.get('rating', 0),
         'likes': metadata.get('likes', 0),
         'liked': user_id in liked_by,
@@ -9992,7 +9994,7 @@ EXPLORE_MAX_GROUPS = 24
 # Columns the smart-album rules (and the date helpers they call) actually read.
 SMART_ALBUM_SELECT = [
     'RowKey', 'locationCity', 'locationCountry', 'address', 'latitude', 'longitude', 'tags', 'objects',
-    'peopleIds', 'uploadDate', 'upload_started_at', 'last_processing_update', 'clientLastModified', 'exifData',
+    'peopleIds', 'uploadDate', 'upload_started_at', 'last_processing_update', 'clientLastModified', 'userCaptureDate', 'exifData',
 ]
 CORRUPTED_UPLOAD_SELECT = sorted(set(PHOTO_LIST_SELECT_FIELDS) | {
     'verification_status', 'verification_error', 'last_error', 'upload_sha256_match', 'mimeType', 'corrupted',

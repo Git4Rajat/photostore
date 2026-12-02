@@ -58,7 +58,7 @@ from summary_incremental import DatabaseSummaryAdapter, SummarySchemaMissing, sm
 
 _LOGGER = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 'sqlite-v10'  # v10: rows_capture_order index; v9: compact tile rows (dictionary-compressed pointers); v8: rows.page_json (tile rows); v7: capture days on the capture's own clock; EXIF offsets and filename dates
+SCHEMA_VERSION = 'sqlite-v11'  # v11: no capture date from upload/file-modified time, userCaptureDate; v10: rows_capture_order index; v9: compact tile rows (dictionary-compressed pointers); v8: rows.page_json (tile rows); v7: capture days on the capture's own clock; EXIF offsets and filename dates
 SEARCH_DB_DIR = os.getenv('SEARCH_DB_DIR', '').strip() or os.path.join(tempfile.gettempdir(), 'photostore-search')
 # Cap on candidates pulled per query (bm25-ranked); the scorer then ranks them.
 CANDIDATE_LIMIT = int(os.getenv('SEARCH_DB_CANDIDATE_LIMIT', '1000'))

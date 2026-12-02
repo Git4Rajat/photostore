@@ -18,6 +18,7 @@ import { useStore, isVideoFilename } from '../store';
 import { useMainMedia, useVideoSource, downloadPhoto, fetchPhotoMetadata, preloadMediaAccessUrls, useLiveClipSource } from '../media';
 import type { PhotoMetadata } from '../media';
 import { captureWallClock } from '../../../utils/captureDate';
+import SetDateMenu from './SetDateMenu';
 
 const DAY_FORMAT = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const LONG_DAY_FORMAT = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -204,6 +205,16 @@ const PhotoViewer: React.FC = () => {
                                     <div className="pt-vi-block">
                                         <b>{captured ? LONG_DAY_FORMAT.format(captured) : (exif.capturedAt || 'Date unknown')}</b>
                                         <span>{[timeText, photo.filename, fileSize].filter(Boolean).join(' · ')}</span>
+                                        <SetDateMenu
+                                            ids={[photo.id]}
+                                            align="left"
+                                            initial={captured ? photo.captureDate?.slice(0, 10) : undefined}
+                                            renderTrigger={(toggle) => (
+                                                <button type="button" className="pt-vi-link" onClick={toggle}>
+                                                    {captured ? 'Change date' : 'Set date'}
+                                                </button>
+                                            )}
+                                        />
                                     </div>
                                     {locationLine && (
                                         <div className="pt-vi-place"><MapPinIcon aria-hidden="true" /><span>{locationLine}</span></div>
