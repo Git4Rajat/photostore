@@ -173,11 +173,11 @@
         "type": "Microsoft.Common.TextBox",
         "label": "Custom domain (optional)",
         "defaultValue": "",
-        "toolTip": "Domain you own, e.g. photostore.cloud. Apps are served at app., api., upload., indexer., recovery. and archive. under it. Leave empty to use the Azure-provided addresses.",
+        "toolTip": "Domain you own, e.g. example.com. Apps are served at app., api., upload., indexer., recovery. and archive. under it. Leave empty to use the Azure-provided addresses.",
         "constraints": {
           "required": false,
           "regex": "^$|^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$",
-          "validationMessage": "Enter a domain such as photostore.cloud, lowercase, without https:// or a path."
+          "validationMessage": "Enter a domain such as example.com, lowercase, without https:// or a path."
         },
         "visible": true
       },
