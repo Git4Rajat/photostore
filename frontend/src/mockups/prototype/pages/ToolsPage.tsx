@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Maximize2 as ArrowsPointingOutIcon } from 'lucide-react';
-import { InfoGlyph as InformationCircleIcon } from '../components/RedesignIcons';
+import { ChevronLeft, Maximize2 as ArrowsPointingOutIcon } from 'lucide-react';
+import { CheckGlyph, ChevGlyph, InfoGlyph } from '../components/RedesignIcons';
 import { useStore } from '../store';
 import WorkbenchGrid from '../components/WorkbenchGrid';
 import StuckWavesCard from '../components/StuckWavesCard';
+import BottomSheet from '../components/BottomSheet';
+import { StackWidget } from '../components/WidgetStack';
 import { Spinner } from '../components/bits';
 import { useAppServices } from '../../../components/AppServicesProvider';
 import type { BrowserProcessingAction } from '../../../components/AppServicesProvider';
@@ -14,43 +16,19 @@ import {
     describeQueueResult, describeStatusResult, failureReason, runBackfillBatches,
     type ActionResult, type BackfillBatch, type QueueResponse,
 } from '../toolsActions';
-
-
-const TABS = ['Overview', 'Workbench', 'Recovery', 'History', 'Diagnostics'];
-
-// Prototype step labels -> the browser-processing actions AppServicesProvider
-// runs. Order here is the pipeline order the buttons render in.
-const STEP_ACTIONS: Record<string, BrowserProcessingAction> = {
-    Preview: 'preview',
-    Thumbnails: 'thumbnails',
-    EXIF: 'exif',
-    OCR: 'ocr',
-    Vision: 'vision',
-    Geo: 'map',
-    Faces: 'faces',
-};
+import {
+    BACKFILL_PATH, INDEX_KINDS, REPAIRS, REPAIR_GROUPS, STEP_ACTIONS, TOOLS_SECTIONS,
+    confirmCopy, describeHistoryEntry, indexNeedsAttention, indexPill,
+    type HistoryEntry, type IndexDetail, type Pill, type RepairDef, type ToolsSection,
+} from '../toolsCatalog';
 
 // Steps that need the on-device AI model; selecting one triggers a model load so
 // the run isn't silently stuck at 'pending' waiting for a model that never loads.
 const AI_STEPS = new Set<BrowserProcessingAction>(['ocr', 'vision', 'faces']);
 
-interface HistoryEntry {
-    actionId?: string; action?: string; steps?: string[]; scope?: string; filenameCount?: number;
-    outcome?: 'success' | 'partial' | 'failed' | null; detail?: string | null; createdAt?: string;
-}
-
-const BACKFILL_PATH = '/api/admin/backfill/photos';
-
-const INDEX_KIND_LABELS: Record<string, string> = {
-    sort: 'Sort index',
-    lexical: 'Search index',
-    albums: 'Albums index',
-    people: 'People index',
-};
-
-interface IndexDetail { ready: boolean; dirty: boolean; updated_at?: string; }
 type IndexStatusMap = Record<string, IndexDetail>;
 const INDEX_STATUS_POLL_MS = 8000;
+const PHONE_QUERY = '(max-width: 620px)';
 
 interface VerifyFaceIndexResult {
     checked: number;
@@ -83,24 +61,50 @@ interface PeopleDiagnostic {
     recommendation?: string;
 }
 
-/** Tools — live pipeline health + a bulk re-run row + recovery/history. */
+const usePhone = (): boolean => {
+    const [phone, setPhone] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(PHONE_QUERY).matches);
+    useEffect(() => {
+        if (typeof window.matchMedia !== 'function') return undefined;
+        const list = window.matchMedia(PHONE_QUERY);
+        const update = () => setPhone(list.matches);
+        update();
+        list.addEventListener?.('change', update);
+        return () => list.removeEventListener?.('change', update);
+    }, []);
+    return phone;
+};
+
+const PillView: React.FC<{ pill: Pill }> = ({ pill }) => (
+    <span className={`tl-pill ${pill.tone}`}>
+        {pill.tone === 'ok' && <CheckGlyph aria-hidden="true" />}{pill.text}
+    </span>
+);
+
+const Group: React.FC<{ title: string; note?: string; danger?: boolean; children: React.ReactNode }> = ({ title, note, danger, children }) => (
+    <section>
+        <h2 className={`tl-head${danger ? ' dan' : ''}`}>{title}{note && <small>{note}</small>}</h2>
+        {children}
+    </section>
+);
+
+/** Tools: five jobs for looking after the library. Tabs on a desktop, a list of pages on a phone. */
 const ToolsPage: React.FC = () => {
-    const { toast, route, navigate } = useStore();
+    const { toast, route, navigate, totalPhotos, libraryName } = useStore();
     const {
         activeJobs, clusteringActive, clusteringStatusLabel, ipworkActive, ipworkStatusLabel,
         startBrowserProcessing, browserProcessingActive, browserAiModelState, loadBrowserAiModel,
     } = useAppServices();
     const backendMode = getRuntimeConfig().processingMode === 'backend';
+    const phone = usePhone();
     const workbenchFilenames = (route.params.filenames ?? '').split(',').map((f) => f.trim()).filter(Boolean);
-    const [tab, setTab] = useState(workbenchFilenames.length ? 'Workbench' : 'Overview');
-    const [steps, setSteps] = useState<string[]>(['OCR', 'Faces']);
-    const [wbSteps, setWbSteps] = useState<string[]>(['OCR', 'Faces']);
+    // null is the phone's list of jobs; a desktop always has one tab open.
+    const [section, setSection] = useState<ToolsSection | null>(workbenchFilenames.length ? 'Workbench' : null);
+    const current: ToolsSection | null = phone ? section : (section ?? 'Health');
+    const [steps, setSteps] = useState<string[]>(['Text in photos', 'Faces']);
+    const [wbSteps, setWbSteps] = useState<string[]>(['Text in photos', 'Faces']);
     const [wbSelection, setWbSelection] = useState<string[]>(workbenchFilenames);
     const [history, setHistory] = useState<HistoryEntry[]>([]);
     const [historyLoading, setHistoryLoading] = useState(false);
-    const [busy, setBusy] = useState(false);
-    // Live status line for the long-running Backfill, which walks the library in pages.
-    const [adminProgress, setAdminProgress] = useState<string | null>(null);
     const [reselectingId, setReselectingId] = useState<string | null>(null);
     const [diagnostic, setDiagnostic] = useState<PeopleDiagnostic | null>(null);
     const [diagnosticLoading, setDiagnosticLoading] = useState(false);
@@ -112,6 +116,11 @@ const ToolsPage: React.FC = () => {
     // "checking" instead of claiming every index is "not built".
     const [indexStatusLoaded, setIndexStatusLoaded] = useState(false);
     const [rebuildingIndex, setRebuildingIndex] = useState<string | null>(null);
+    // The one repair that is running, with the honest counts so far. Every other repair button dims meanwhile.
+    const [running, setRunning] = useState<{ id: string; progress: string } | null>(null);
+    const [sheetDef, setSheetDef] = useState<RepairDef | null>(null);
+    // "Do it now" actions and the re-run buttons: label of the one that is waiting for the server.
+    const [pendingNow, setPendingNow] = useState<string | null>(null);
 
     const loadIndexStatus = async () => {
         try {
@@ -127,12 +136,14 @@ const ToolsPage: React.FC = () => {
     // service: that one only fetches /api/tools/indexes/status when another
     // page has already reported a dirty index, so opening Tools on its own
     // would otherwise show nothing but the hardcoded "not built" default.
+    // The phone's list of jobs reads it too, for its one-line state of Health.
+    const watchIndexes = current === 'Health' || (phone && current === null);
     useEffect(() => {
-        if (tab !== 'Overview') return;
+        if (!watchIndexes) return undefined;
         void loadIndexStatus();
         const interval = setInterval(() => { void loadIndexStatus(); }, INDEX_STATUS_POLL_MS);
         return () => clearInterval(interval);
-    }, [tab]);
+    }, [watchIndexes]);
 
     // A deep link ("Open in Workbench" from the gallery) pre-selects those
     // photos, but any photo in the loaded library can be searched for and
@@ -140,7 +151,7 @@ const ToolsPage: React.FC = () => {
     useEffect(() => {
         if (workbenchFilenames.length) {
             setWbSelection(workbenchFilenames);
-            setTab('Workbench');
+            setSection('Workbench');
         }
     }, [route.params.filenames]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -175,12 +186,9 @@ const ToolsPage: React.FC = () => {
     };
 
     useEffect(() => {
-        if (tab !== 'Diagnostics') return;
+        if (current !== 'Diagnostics') return;
         void loadDiagnostic();
-    }, [tab]);
-
-    const toggleWbSelect = (id: string) =>
-        setWbSelection((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    }, [current]);
 
     const loadHistory = async () => {
         setHistoryLoading(true);
@@ -195,14 +203,16 @@ const ToolsPage: React.FC = () => {
     };
 
     useEffect(() => {
-        if (tab !== 'History') return;
+        if (current !== 'History') return;
         void loadHistory();
-    }, [tab]);
+    }, [current]);
 
-    const toggleStep = (name: string) =>
-        setSteps((prev) => (prev.includes(name) ? prev.filter((s) => s !== name) : [...prev, name]));
-    const toggleWbStep = (name: string) =>
-        setWbSteps((prev) => (prev.includes(name) ? prev.filter((s) => s !== name) : [...prev, name]));
+    const toggleWbSelect = (id: string) =>
+        setWbSelection((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    const toggleIn = (setter: React.Dispatch<React.SetStateAction<string[]>>) => (name: string) =>
+        setter((prev) => (prev.includes(name) ? prev.filter((s) => s !== name) : [...prev, name]));
+    const toggleStep = toggleIn(setSteps);
+    const toggleWbStep = toggleIn(setWbSteps);
 
     // Log a history row so History reflects the run even for purely in-browser
     // processing (which otherwise never touches the backend). Best-effort.
@@ -233,6 +243,7 @@ const ToolsPage: React.FC = () => {
         const actions = wbSteps.map((s) => STEP_ACTIONS[s]).filter(Boolean);
         if (!actions.length || !wbSelection.length) return;
         ensureModelForActions(actions);
+        setPendingNow('workbench');
         try {
             const queued = await startBrowserProcessing({ actions, filenames: wbSelection, force: true });
             recordAction(wbSteps, 'selected', wbSelection, 'reprocess', { outcome: 'success' });
@@ -243,6 +254,8 @@ const ToolsPage: React.FC = () => {
             const message = failureReason(error, 'Couldn’t start processing');
             recordAction(wbSteps, 'selected', wbSelection, 'reprocess', { outcome: 'failed', detail: message });
             toast(message, undefined, undefined, 'error');
+        } finally {
+            setPendingNow(null);
         }
     };
 
@@ -250,10 +263,11 @@ const ToolsPage: React.FC = () => {
         const actions = steps.map((s) => STEP_ACTIONS[s]).filter(Boolean);
         if (!actions.length) return;
         if (backendMode) {
-            toast('This deployment processes on the server, so there is nothing to run in the browser. Recovery → Backfill re-runs the library on the server, except for libraries that process through upload waves.');
+            toast('This deployment processes on the server, so there is nothing to run in the browser. Repair → Re-run everything re-runs the library on the server, except for libraries that process through upload waves.');
             return;
         }
         ensureModelForActions(actions);
+        setPendingNow('library');
         try {
             const queued = await startBrowserProcessing({ actions, force: true });
             recordAction(steps, 'library', undefined, 'reprocess', { outcome: 'success' });
@@ -264,11 +278,13 @@ const ToolsPage: React.FC = () => {
             const message = failureReason(error, 'Couldn’t start processing');
             recordAction(steps, 'library', undefined, 'reprocess', { outcome: 'failed', detail: message });
             toast(message, undefined, undefined, 'error');
+        } finally {
+            setPendingNow(null);
         }
     };
 
     const runProcessPending = async () => {
-        setBusy(true);
+        setPendingNow('process');
         try {
             const res = await postTools<{ status?: string }>('/api/tools/ipwork/release', {});
             const result = describeStatusResult(res?.status, {
@@ -279,12 +295,12 @@ const ToolsPage: React.FC = () => {
         } catch (error) {
             toast(failureReason(error, 'Couldn’t start server processing'), undefined, undefined, 'error');
         } finally {
-            setBusy(false);
+            setPendingNow(null);
         }
     };
 
     const runFlushCluster = async () => {
-        setBusy(true);
+        setPendingNow('cluster');
         try {
             const res = await postTools<{ status?: string }>('/api/tools/cluster/flush', {});
             const result = describeStatusResult(res?.status, { queued: 'Sent buffered faces to clustering' });
@@ -292,56 +308,26 @@ const ToolsPage: React.FC = () => {
         } catch (error) {
             toast(failureReason(error, 'Couldn’t start clustering'), undefined, undefined, 'error');
         } finally {
-            setBusy(false);
+            setPendingNow(null);
         }
-    };
-
-    const runAdmin = async (label: string, path: string, body: Record<string, unknown>) => {
-        const confirmed = await confirmDialog({
-            title: `${label}?`,
-            message: 'This is a protected admin repair action that runs across your whole library. It may take a while and can’t be cancelled once started.',
-            confirmLabel: 'Run',
-            danger: label.toLowerCase().includes('purge'),
-        });
-        if (!confirmed) return;
-        setBusy(true);
-        const errorReason = (error: unknown) => failureReason(error, `Couldn’t start ${label.toLowerCase()}`);
-        let result: ActionResult;
-        try {
-            if (path === BACKFILL_PATH) {
-                result = await runBackfillBatches(
-                    (batchBody) => postAdmin<BackfillBatch>(path, batchBody),
-                    (totals) => setAdminProgress(`Backfill running: ${totals.queued} queued, ${totals.skipped} skipped, ${totals.failed} failed so far…`),
-                    errorReason,
-                );
-            } else {
-                result = describeQueueResult(label, await postAdmin<QueueResponse>(path, body));
-            }
-        } catch (error) {
-            result = { outcome: 'failed', message: errorReason(error), detail: errorReason(error) };
-        }
-        // Recorded for failures too, so History shows what happened and not just that it was clicked.
-        recordAction([label], 'library', undefined, label, result);
-        toast(result.message, undefined, undefined, result.outcome === 'success' ? 'info' : 'error');
-        setAdminProgress(null);
-        setBusy(false);
     };
 
     const handleRebuildIndex = async (kind: string) => {
         setRebuildingIndex(kind);
         try {
             await postTools(`/api/tools/indexes/rebuild/${kind}`, {});
-            toast(kind === 'all' ? 'Rebuilding all indexes…' : `Rebuilding ${kind} index…`);
+            const title = INDEX_KINDS.find((k) => k.kind === kind)?.title.toLowerCase();
+            toast(kind === 'all' ? 'Rebuilding all lists…' : `Rebuilding ${title}…`);
             await loadIndexStatus();
         } catch {
-            toast(`Couldn’t rebuild ${kind === 'all' ? 'indexes' : `${kind} index`}`, undefined, undefined, 'error');
+            toast(`Couldn’t rebuild ${kind === 'all' ? 'the lists' : INDEX_KINDS.find((k) => k.kind === kind)?.title.toLowerCase() ?? 'that list'}`, undefined, undefined, 'error');
         } finally {
             setRebuildingIndex(null);
         }
     };
 
-    const repairPersonFaceCounts = async () => {
-        setBusy(true);
+    // Each runner walks the library in pages and reports honest counts so far through `progress`.
+    const repairPersonFaceCounts = async (progress: (text: string) => void): Promise<ActionResult> => {
         let fixed = 0;
         let moved = 0;
         try {
@@ -351,6 +337,7 @@ const ToolsPage: React.FC = () => {
                     '/api/tools/people/reconcile-faces', { apply: true, after });
                 fixed += slice.repaired.length;
                 moved += slice.overflow.reduce((sum, entry) => sum + entry.missing, 0);
+                progress(`${fixed} ${fixed === 1 ? 'person' : 'people'} repaired so far.`);
                 if (slice.complete) break;
                 after = slice.lastChecked;
             }
@@ -358,16 +345,15 @@ const ToolsPage: React.FC = () => {
                 fixed ? `repaired ${fixed} ${fixed === 1 ? 'person' : 'people'}` : '',
                 moved ? `moved ${moved} faces to overflow rows of people whose list was full` : '',
             ].filter(Boolean);
-            toast(parts.length ? parts.join(', ').replace(/^./, (c) => c.toUpperCase()) : 'Every person’s face list is already correct');
+            const message = parts.length ? parts.join(', ').replace(/^./, (c) => c.toUpperCase()) : 'Every person’s face list is already correct';
+            return { outcome: 'success', message, detail: message };
         } catch {
-            toast(fixed || moved ? 'Repaired part of it, then stopped — run it again' : 'Couldn’t repair person face counts', undefined, undefined, 'error');
-        } finally {
-            setBusy(false);
+            const message = fixed || moved ? `Repaired ${fixed} ${fixed === 1 ? 'person' : 'people'}, then stopped. Run it again.` : 'Couldn’t repair person face counts';
+            return { outcome: fixed || moved ? 'partial' : 'failed', message, detail: message };
         }
     };
 
-    const attachLiveClips = async () => {
-        setBusy(true);
+    const attachLiveClips = async (progress: (text: string) => void): Promise<ActionResult> => {
         let clips = 0;
         let attached = 0;
         let newlyAttached = 0;
@@ -379,17 +365,59 @@ const ToolsPage: React.FC = () => {
                 clips += slice.clips;
                 attached += slice.attached;
                 newlyAttached += slice.newlyAttached;
+                progress(`${newlyAttached} attached · ${clips} clips found so far.`);
                 if (slice.complete) break;
                 after = slice.lastChecked;
             }
-            toast(clips
+            const message = clips
                 ? `Attached ${newlyAttached} Live Photo clip${newlyAttached === 1 ? '' : 's'} (${attached} of ${clips} now play from their photo)`
-                : 'No Live Photo clips found');
+                : 'No Live Photo clips found';
+            return { outcome: 'success', message, detail: message };
         } catch {
-            toast(newlyAttached ? `Attached ${newlyAttached}, then stopped — run it again` : 'Couldn’t attach Live Photo clips', undefined, undefined, 'error');
-        } finally {
-            setBusy(false);
+            const message = newlyAttached ? `Attached ${newlyAttached}, then stopped. Run it again.` : 'Couldn’t attach Live Photo clips';
+            return { outcome: newlyAttached ? 'partial' : 'failed', message, detail: message };
         }
+    };
+
+    const executeRepair = async (def: RepairDef) => {
+        setRunning({ id: def.id, progress: 'Starting…' });
+        const progress = (text: string) => setRunning({ id: def.id, progress: text });
+        const errorReason = (error: unknown) => failureReason(error, `Couldn’t start ${def.title.toLowerCase()}`);
+        let result: ActionResult;
+        try {
+            if (def.id === 'face-counts') result = await repairPersonFaceCounts(progress);
+            else if (def.id === 'live-clips') result = await attachLiveClips(progress);
+            else if (def.admin?.path === BACKFILL_PATH) {
+                result = await runBackfillBatches(
+                    (batchBody) => postAdmin<BackfillBatch>(BACKFILL_PATH, batchBody),
+                    (totals) => progress(`${totals.queued} queued · ${totals.skipped} skipped · ${totals.failed} failed so far. This cannot be stopped once started.`),
+                    errorReason,
+                );
+            } else if (def.admin) {
+                result = describeQueueResult(def.queuedName, await postAdmin<QueueResponse>(def.admin.path, def.admin.body));
+            } else return;
+        } catch (error) {
+            result = { outcome: 'failed', message: errorReason(error), detail: errorReason(error) };
+        }
+        // Recorded for failures too, so History shows what happened and not just that it was clicked.
+        recordAction([def.title], 'library', undefined, def.title, result);
+        toast(result.message, undefined, undefined, result.outcome === 'success' ? 'info' : 'error');
+        setRunning(null);
+    };
+
+    // A desktop asks in a dialog, a phone in a bottom sheet; both say what, how many, how long and that it cannot be stopped.
+    const requestRepair = async (def: RepairDef) => {
+        if (running) return;
+        if (phone) { setSheetDef(def); return; }
+        const copy = confirmCopy(def, totalPhotos, libraryName);
+        const confirmed = await confirmDialog({ ...copy, danger: def.danger });
+        if (confirmed) await executeRepair(def);
+    };
+
+    const confirmSheet = () => {
+        const def = sheetDef;
+        setSheetDef(null);
+        if (def) void executeRepair(def);
     };
 
     const runVerifyFaceIndex = async () => {
@@ -404,302 +432,341 @@ const ToolsPage: React.FC = () => {
                 ? `Fixed ${result.mismatches} of ${result.checked} photo${result.checked === 1 ? '' : 's'}`
                 : `All ${result.checked} photo${result.checked === 1 ? '' : 's'} already correct`);
         } catch {
-            toast('Couldn’t verify face index', undefined, undefined, 'error');
+            toast('Couldn’t check those photos', undefined, undefined, 'error');
         } finally {
             setVerifyLoading(false);
         }
     };
 
-    return (
-        <div>
-            <div className="pt-toolbar">
-                <div>
-                    <h1 className="pt-page-title">Tools</h1>
-                    <p className="pt-page-sub">Processing pipeline health</p>
-                </div>
-            </div>
+    // ---- Health ----
+    const idlePill: Pill = { tone: 'mut', text: 'Idle' };
+    const runPill = (label: string | undefined): Pill => ({ tone: 'run', text: label || 'Running' });
+    const indexPills = INDEX_KINDS.map((k) => ({ ...k, pill: indexPill(indexStatus[k.kind], indexStatusLoaded, rebuildingIndex === k.kind || rebuildingIndex === 'all') }));
+    const outOfDate = indexPills.filter((k) => indexNeedsAttention(k.pill)).length;
 
-            <div className="pt-subnav">
-                {TABS.map((t) => (
-                    <button key={t} type="button" className={`pt-subnav-item${tab === t ? ' on' : ''}`} onClick={() => setTab(t)}>{t}</button>
-                ))}
-            </div>
+    const healthSummary = (): string => {
+        const parts = [
+            ipworkActive ? 'Server processing is running' : clusteringActive ? 'Grouping faces' : browserProcessingActive ? 'Processing in this browser' : '',
+            !indexStatusLoaded ? '' : outOfDate ? `${outOfDate} ${outOfDate === 1 ? 'list' : 'lists'} out of date` : '',
+        ].filter(Boolean);
+        return parts.length ? parts.join(' · ') : indexStatusLoaded ? 'Everything is ready' : 'Checking…';
+    };
 
-            {tab === 'Overview' && (
-                <>
-                    <div className="pt-queue-grid">
-                        <div className="card-glass pt-queue-card">
-                            <div className="pt-queue-title">Clustering</div>
-                            <div className="pt-queue-counts">
-                                <span className={`qchip${clusteringActive ? ' warn' : ''}`}>{clusteringActive ? (clusteringStatusLabel || 'Running') : 'Idle'}</span>
-                            </div>
-                        </div>
-                        <div className="card-glass pt-queue-card">
-                            <div className="pt-queue-title">Server processing</div>
-                            <div className="pt-queue-counts">
-                                <span className={`qchip${ipworkActive ? ' warn' : ''}`}>{ipworkActive ? (ipworkStatusLabel || 'Running') : 'Idle'}</span>
-                            </div>
-                        </div>
-                        <div className="card-glass pt-queue-card">
-                            <div className="pt-queue-title">Browser AI</div>
-                            <div className="pt-queue-counts">
-                                <span className={`qchip${browserProcessingActive ? ' warn' : ''}`}>{browserProcessingActive ? 'Running' : 'Idle'}</span>
-                            </div>
-                        </div>
-                        <div className="card-glass pt-queue-card">
-                            <div className="pt-queue-title">Active jobs</div>
-                            <div className="pt-queue-counts">
-                                <span className="qchip">{activeJobs.length}</span>
-                            </div>
-                        </div>
+    const rowStatic = (title: string, note: string | undefined, pill: Pill, action?: React.ReactNode) => (
+        <div className="tl-row" key={title}>
+            <div className="tl-text"><b>{title}</b>{note ? <span>{note}</span> : null}</div>
+            <PillView pill={pill} />{action}
+        </div>
+    );
+
+    const doNowRow = (key: string, title: string, note: string, label: string, pending: string, onClick: () => void, busy: boolean) => (
+        <div className="tl-row" key={key}>
+            <div className="tl-text"><b>{title}</b><span>{note}</span></div>
+            <button type="button" className="btn btn-sm" disabled={busy} aria-busy={busy || undefined} onClick={onClick}>{busy ? pending : label}</button>
+        </div>
+    );
+
+    const stepChips = (names: string[], toggle: (name: string) => void) => (
+        <div className="tl-chips">
+            {Object.keys(STEP_ACTIONS).map((name) => (
+                <button key={name} type="button" className={`tl-chip${names.includes(name) ? ' on' : ''}`} aria-pressed={names.includes(name)} onClick={() => toggle(name)}>{name}</button>
+            ))}
+        </div>
+    );
+
+    const health = (
+        <div className="tl-cols">
+            <div>
+                <Group title="What is running">
+                    <div className="tl">
+                        {rowStatic('Grouping faces into people', 'Starts by itself 5 minutes after faces are found', clusteringActive ? runPill(clusteringStatusLabel) : idlePill)}
+                        {rowStatic('Server processing', 'Makes thumbnails, tags and places after an upload', ipworkActive ? runPill(ipworkStatusLabel) : idlePill)}
+                        {rowStatic('Processing in this browser', 'Only used when the server is not doing it', browserProcessingActive ? runPill('Running') : idlePill)}
+                        {rowStatic('Background jobs', undefined, activeJobs.length ? runPill(`${activeJobs.length} active`) : idlePill)}
                     </div>
-
-                    <div className="pt-queue-grid">
-                        {Object.entries(INDEX_KIND_LABELS).map(([kind, label]) => {
-                            const status = indexStatus[kind];
-                            const checking = !indexStatusLoaded;
-                            const badgeLabel = checking ? 'checking' : !status || !status.ready ? 'not built' : status.dirty ? 'dirty' : 'ready';
-                            const badgeClass = checking ? '' : !status || !status.ready ? 'warn' : status.dirty ? 'warn' : '';
-                            return (
-                                <div key={kind} className="card-glass pt-queue-card">
-                                    <div className="pt-queue-title">{label}</div>
-                                    <div className="pt-queue-counts">
-                                        <span className={`qchip${badgeClass ? ` ${badgeClass}` : ''}`}>{badgeLabel}</span>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        className="btn"
-                                        disabled={rebuildingIndex === kind}
-                                        onClick={() => void handleRebuildIndex(kind)}
-                                    >
-                                        {rebuildingIndex === kind ? 'Rebuilding…' : 'Rebuild'}
-                                    </button>
-                                </div>
-                            );
-                        })}
-                    </div>
-
-                    <div className="card-glass pt-recover-card">
-                        <strong>Rebuild all indexes</strong>
-                        <span>Force a full rebuild of sort, search, albums, and people indexes.</span>
-                        <button type="button" className="btn" disabled={rebuildingIndex === 'all'} onClick={() => void handleRebuildIndex('all')}>
-                            {rebuildingIndex === 'all' ? 'Rebuilding…' : 'Rebuild all'}
-                        </button>
-                    </div>
-
-                    <div className="card-glass pt-recover-card">
-                        <strong>Process pending photos</strong>
-                        <span>Server processing starts automatically after an upload ends. If photos are still waiting, start it now.</span>
-                        <button type="button" className="btn" disabled={busy} onClick={() => void runProcessPending()}>Process now</button>
-                    </div>
-
-                    <div className="card-glass pt-recover-card">
-                        <strong>Cluster buffered faces</strong>
-                        <span>Faces are grouped and sent to clustering automatically once face detection goes quiet for 5 minutes. To send what's buffered right now, cluster it now.</span>
-                        <button type="button" className="btn" disabled={busy} onClick={() => void runFlushCluster()}>Cluster now</button>
-                    </div>
-
                     {activeJobs.length > 0 && (
-                        <div className="card-glass pt-history">
+                        <div className="tl tl-jobs">
                             {activeJobs.slice(0, 12).map((job) => (
-                                <div key={job.jobId} className="pt-history-row">{job.title || job.kind} · {job.status}{job.message ? ` · ${job.message}` : ''}</div>
+                                <div key={job.jobId} className="tl-row"><div className="tl-text"><b>{job.title || job.kind}</b><span>{[job.status, job.message].filter(Boolean).join(' · ')}</span></div></div>
                             ))}
                         </div>
                     )}
-
-                    <div className="pt-step-row">
-                        {Object.keys(STEP_ACTIONS).map((name) => (
-                            <button key={name} type="button" className={`pt-step${steps.includes(name) ? ' on' : ''}`} onClick={() => toggleStep(name)}>{name}</button>
+                </Group>
+                <Group title="Lists and search" note="Rebuild one if photos are missing from it">
+                    <div className="tl">
+                        {indexPills.map((k) => rowStatic(
+                            k.title, k.note, k.pill,
+                            indexNeedsAttention(k.pill) && !phone ? (
+                                <button type="button" className="btn btn-sm" disabled={rebuildingIndex !== null} onClick={() => void handleRebuildIndex(k.kind)}>Rebuild</button>
+                            ) : null,
                         ))}
-                        <button type="button" className="pt-step run" onClick={() => void runSelected()} disabled={!steps.length || browserProcessingActive}>
-                            Run selected ({steps.length})
+                    </div>
+                    {phone && outOfDate > 0 && <p className="tl-hint">Tap Rebuild all lists below to bring them up to date.</p>}
+                </Group>
+            </div>
+            <div>
+                <Group title="Do it now">
+                    <div className="tl">
+                        {doNowRow('process', 'Process waiting photos', 'Starts by itself after an upload. Use this if photos are still waiting.', 'Process now', 'Sending…', () => void runProcessPending(), pendingNow === 'process')}
+                        {doNowRow('cluster', 'Group faces now', 'Normally waits until faces go quiet for 5 minutes.', 'Group now', 'Sending…', () => void runFlushCluster(), pendingNow === 'cluster')}
+                        {doNowRow('all', 'Rebuild all lists', 'Photo order, search, albums and people.', 'Rebuild all', 'Rebuilding…', () => void handleRebuildIndex('all'), rebuildingIndex === 'all')}
+                    </div>
+                </Group>
+                <Group title="Re-run on the whole library">
+                    <div className="tl-card">
+                        <p className="tl-lbl">Pick the steps to run again.</p>
+                        {stepChips(steps, toggleStep)}
+                        <button type="button" className="btn btn-primary tl-wide" onClick={() => void runSelected()} disabled={!steps.length || browserProcessingActive || pendingNow === 'library'} aria-busy={pendingNow === 'library' || undefined}>
+                            {pendingNow === 'library' ? 'Starting…' : `Run ${steps.length} ${steps.length === 1 ? 'step' : 'steps'} on the whole library`}
                         </button>
                     </div>
-                </>
-            )}
+                </Group>
+            </div>
+        </div>
+    );
 
-            {tab === 'Workbench' && (
-                <>
-                    <div className="pt-menu-label">
-                        Search or sort your library, tick the photos you want, then force a re-run of any step —
-                        each tile shows how all 7 steps did and an <InformationCircleIcon className="pt-inline-icon" /> for its EXIF + tags.
-                    </div>
-                    <WorkbenchGrid
-                        pinned={workbenchFilenames}
-                        selection={wbSelection}
-                        onToggleSelect={toggleWbSelect}
-                        onSelectMany={setWbSelection}
-                    />
-                    <div className="pt-step-row wb-force">
-                        {Object.keys(STEP_ACTIONS).map((name) => (
-                            <button key={name} type="button" className={`pt-step${wbSteps.includes(name) ? ' on' : ''}`} onClick={() => toggleWbStep(name)}>{name}</button>
-                        ))}
-                        <button type="button" className="pt-step run" onClick={() => void runWorkbench()} disabled={!wbSteps.length || !wbSelection.length || browserProcessingActive}>
-                            Force re-run ({wbSelection.length} selected)
-                        </button>
-                    </div>
-                </>
-            )}
+    // ---- Workbench ----
+    const wbReady = wbSteps.length > 0 && wbSelection.length > 0;
+    const workbench = (
+        <>
+            <p className="tl-lbl">
+                Search or sort your library, tick the photos you want, then re-run any step on them. Each tile shows how the steps did and
+                an <InfoGlyph className="pt-inline-icon" /> for its date, camera and tags.
+            </p>
+            <WorkbenchGrid pinned={workbenchFilenames} selection={wbSelection} onToggleSelect={toggleWbSelect} onSelectMany={setWbSelection} />
+            <div className="tl-bar">
+                <b>{wbSelection.length} selected</b>
+                {stepChips(wbSteps, toggleWbStep)}
+                <span className="tl-grow" />
+                {wbSelection.length > 0 && <button type="button" className="tl-link" onClick={() => setWbSelection([])}>Clear</button>}
+                <button type="button" className="btn btn-primary" disabled={!wbReady || browserProcessingActive || pendingNow === 'workbench'} aria-busy={pendingNow === 'workbench' || undefined} onClick={() => void runWorkbench()}>
+                    {pendingNow === 'workbench' ? 'Starting…' : `Re-run ${wbSteps.length} ${wbSteps.length === 1 ? 'step' : 'steps'} on ${wbSelection.length} ${wbSelection.length === 1 ? 'photo' : 'photos'}`}
+                </button>
+            </div>
+        </>
+    );
 
-            {tab === 'Recovery' && (
-                <div className="pt-recovery">
-                    {adminProgress && <div className="pt-menu-label" role="status">{adminProgress}</div>}
-                    <div className="card-glass pt-recover-card">
-                        <strong>Backfill all photos</strong>
-                        <span>Re-run the full pipeline — thumbnails, EXIF, OCR, AI vision, faces.</span>
-                        <button type="button" className="btn" disabled={busy} onClick={() => void runAdmin('Backfill', BACKFILL_PATH, { repair: true, confirm: 'BACKFILL_ALL_PHOTOS' })}>Run backfill</button>
+    // ---- Repair ----
+    const repairRow = (def: RepairDef) => {
+        const isRunning = running?.id === def.id;
+        const dimmed = running !== null && !isRunning;
+        const stuck = def.id === 'stuck-uploads';
+        const body = (
+            <>
+                <div className="tl-text"><b>{def.title}</b><span>{def.desc}</span></div>
+                {isRunning
+                    ? <PillView pill={{ tone: 'run', text: 'Running' }} />
+                    : stuck ? null
+                        : phone ? <ChevGlyph className="tl-chev" aria-hidden="true" />
+                            : <button type="button" className={`btn btn-sm${def.danger ? ' btn-danger' : ''}`} disabled={running !== null} onClick={() => void requestRepair(def)}>{def.button}</button>}
+                {isRunning && (
+                    <div className="tl-progress" role="status">
+                        <div className="up-prog ind"><i /></div>
+                        <p className="tl-lbl">{running.progress}</p>
                     </div>
-                    <div className="card-glass pt-recover-card">
-                        <strong>Rebuild vector index</strong>
-                        <span>Recompute the semantic search embedding index from current photo data.</span>
-                        <button type="button" className="btn" disabled={busy} onClick={() => void runAdmin('Vector index rebuild', '/api/admin/vector-index/rebuild', { repair: true, confirm: 'REBUILD_VECTOR_INDEX' })}>Rebuild</button>
-                    </div>
-                    <div className="card-glass pt-recover-card">
-                        <strong>Deduplicate faces</strong>
-                        <span>Find and remove duplicate face rows across your library.</span>
-                        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void runAdmin('Face dedupe', '/api/admin/people/dedupe-faces', { repair: true, dryRun: false, confirm: 'DEDUPE_FACES' })}>Apply</button>
-                    </div>
-                    <div className="card-glass pt-recover-card">
-                        <strong>Rebuild people index</strong>
-                        <span>Recompute the photo→person mapping index. Use this if people are not appearing on their photos.</span>
-                        <button type="button" className="btn" disabled={busy} onClick={() => void runAdmin('People index rebuild', '/api/admin/people/rebuild-photo-people-index', { repair: true, dryRun: false, confirm: 'REBUILD_PEOPLE_INDEX' })}>Rebuild</button>
-                    </div>
-                    <div className="card-glass pt-recover-card">
-                        <strong>Repair stale memberships</strong>
-                        <span>Fix people-cluster membership rows left inconsistent by an interrupted merge or split.</span>
-                        <button type="button" className="btn" disabled={busy} onClick={() => void runAdmin('Repair stale memberships', '/api/admin/people/repair-stale-memberships', { repair: true, dryRun: false, confirm: 'REPAIR_STALE_MEMBERSHIPS' })}>Repair</button>
-                    </div>
-                    <div className="card-glass pt-recover-card">
-                        <strong>Unblock low-confidence faces</strong>
-                        <span>Re-admit faces previously held back by the suspicious-face confidence gate.</span>
-                        <button type="button" className="btn" disabled={busy} onClick={() => void runAdmin('Unblock low-confidence faces', '/api/admin/people/unblock-low-confidence-faces', { repair: true, dryRun: false, confirm: 'UNBLOCK_LOW_CONFIDENCE_FACES' })}>Unblock</button>
-                    </div>
-                    <div className="card-glass pt-recover-card">
-                        <strong>Suppress suspicious faces</strong>
-                        <span>Hide faces flagged as likely false detections from clustering and people counts.</span>
-                        <button type="button" className="btn" disabled={busy} onClick={() => void runAdmin('Suppress suspicious faces', '/api/admin/people/suppress-suspicious-faces', { repair: true, dryRun: false, confirm: 'SUPPRESS_SUSPICIOUS_FACES' })}>Suppress</button>
-                    </div>
-                    <div className="card-glass pt-recover-card">
-                        <strong>Attach Live Photo clips</strong>
-                        <span>Live Photos arrive as a photo plus a 2–3 second clip. Attach each clip to its photo so it plays from the photo instead of showing as a separate video.</span>
-                        <button type="button" className="btn" disabled={busy} onClick={() => void attachLiveClips()}>Attach</button>
-                    </div>
-                    <div className="card-glass pt-recover-card">
-                        <strong>Repair person face counts</strong>
-                        <span>Add back faces that belong to a person but are missing from its count, for example after a merge that timed out.</span>
-                        <button type="button" className="btn" disabled={busy} onClick={() => void repairPersonFaceCounts()}>Repair</button>
-                    </div>
-                    <StuckWavesCard onMessage={(message, error) => toast(message, undefined, undefined, error ? 'error' : undefined)} />
-                    <div className="card-glass pt-recover-card">
-                        <strong>Purge orphaned photo data</strong>
-                        <span>Remove leftover rows/blobs for photos that no longer exist in the library.</span>
-                        <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void runAdmin('Purge orphaned photo data', '/api/admin/photos/purge-orphaned-data', { repair: true, dryRun: false, confirm: 'PURGE_ORPHANED_PHOTO_DATA' })}>Purge</button>
-                    </div>
-                    <div className="card-glass pt-recover-card">
-                        <strong>Verify/repair face index</strong>
-                        <span>Enter specific filenames (one per line, or comma-separated) to force a real re-check of their face data — fixes the ones that were wrong, confirms the rest.</span>
-                        <textarea
-                            className="pt-verify-input"
-                            rows={3}
-                            placeholder={'IMG_1234.jpg\nIMG_1235.heic'}
-                            value={verifyInput}
-                            onChange={(e) => setVerifyInput(e.target.value)}
-                            disabled={verifyLoading}
-                        />
-                        <button type="button" className="btn" disabled={verifyLoading || !verifyInput.trim()} onClick={() => void runVerifyFaceIndex()}>
-                            {verifyLoading ? <Spinner /> : 'Verify & repair'}
-                        </button>
-                        {verifyResult && (
-                            <div className="pt-verify-results">
-                                <div>{verifyResult.checked} checked · {verifyResult.mismatches} fixed · {verifyResult.errors} error{verifyResult.errors === 1 ? '' : 's'}</div>
-                                {verifyResult.results.map((r) => (
-                                    <div key={r.filename} className={`pt-verify-row${r.mismatch ? ' fixed' : ''}${r.error ? ' error' : ''}`}>
-                                        {r.filename}
-                                        {r.error
-                                            ? ` — error: ${r.error}`
-                                            : r.mismatch
-                                                ? ` — was ${(r.beforeFaceIds ?? []).length}, now ${(r.afterFaceIds ?? []).length} face(s)`
-                                                : ` — OK (${(r.afterFaceIds ?? []).length} face(s))`}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-                </div>
-            )}
+                )}
+                {stuck && (
+                    // A disabled fieldset dims and disables every button inside while another repair runs.
+                    <fieldset className="tl-embed" disabled={running !== null}>
+                        <StuckWavesCard onMessage={(message, error) => toast(message, undefined, undefined, error ? 'error' : undefined)} />
+                    </fieldset>
+                )}
+            </>
+        );
+        const cls = `tl-row${isRunning ? ' busy' : ''}${dimmed ? ' dim' : ''}`;
+        return phone && !stuck
+            ? <button key={def.id} type="button" className={`${cls} tl-tap`} disabled={running !== null} onClick={() => void requestRepair(def)}>{body}</button>
+            : <div key={def.id} className={cls}>{body}</div>;
+    };
 
-            {tab === 'History' && (
-                <div className="card-glass pt-history">
-                    {historyLoading ? (
-                        <Spinner label="Loading history…" center={false} />
-                    ) : history.length === 0 ? (
-                        <div className="pt-history-row">No recent actions.</div>
-                    ) : (
-                        history.map((h, i) => (
-                            <div key={h.actionId ?? i} className="pt-history-row pt-history-row-with-action">
-                                <span title={h.detail ?? undefined}>
-                                    {h.outcome && <span className={`qchip${h.outcome === 'success' ? '' : ' warn'}`}>{h.outcome}</span>}{' '}
-                                    {(h.action ?? 'Action')} · {h.scope ?? 'library'}
-                                    {Array.isArray(h.steps) && h.steps.length && !(h.steps.length === 1 && h.steps[0] === h.action)
-                                        ? ` · ${h.steps.join(', ')}`
-                                        : ''}
-                                    {typeof h.filenameCount === 'number' && h.filenameCount > 0 ? ` · ${h.filenameCount} photos` : ''}
-                                    {h.createdAt ? ` · ${new Date(h.createdAt).toLocaleString()}` : ''}
-                                    {h.detail && h.outcome !== 'success' ? ` · ${h.detail}` : ''}
-                                </span>
-                                {h.actionId && (
-                                    <button
-                                        type="button"
-                                        className="pt-history-reselect"
-                                        title="Reselect these photos"
-                                        aria-label="Reselect these photos"
-                                        disabled={reselectingId === h.actionId}
-                                        onClick={() => void reselectHistoryAction(h.actionId)}
-                                    >
-                                        <ArrowsPointingOutIcon />
-                                    </button>
-                                )}
-                            </div>
-                        ))
-                    )}
-                </div>
-            )}
-
-            {tab === 'Diagnostics' && (
-                <div className="pt-recovery">
-                    <div className="card-glass pt-recover-card pt-diagnostic-card">
-                        <div className="pt-toolbar">
-                            <strong>Why aren't faces clustering into people?</strong>
-                            <button type="button" className="btn" disabled={diagnosticLoading} onClick={() => void loadDiagnostic()}>
-                                {diagnosticLoading ? 'Refreshing…' : 'Refresh'}
-                            </button>
+    const verifyCard = (
+        <div className="tl-card">
+            <p className="tl-lbl">Type file names, one per line or separated by commas, to re-check their faces. Wrong ones are fixed, the rest are confirmed.</p>
+            <textarea
+                className="pt-verify-input"
+                rows={3}
+                placeholder={'IMG_1234.jpg\nIMG_1235.heic'}
+                value={verifyInput}
+                onChange={(e) => setVerifyInput(e.target.value)}
+                disabled={verifyLoading}
+            />
+            <div className="tl-verify-actions">
+                <button type="button" className="btn btn-sm" disabled={verifyLoading || running !== null || !verifyInput.trim()} onClick={() => void runVerifyFaceIndex()}>
+                    {verifyLoading ? <Spinner label="Checking…" center={false} /> : 'Check and repair'}
+                </button>
+                {verifyResult && (
+                    <span className="tl-lbl">Last check: {verifyResult.checked} checked · <b>{verifyResult.mismatches} fixed</b> · {verifyResult.errors} error{verifyResult.errors === 1 ? '' : 's'}</span>
+                )}
+            </div>
+            {verifyResult && verifyResult.results.length > 0 && (
+                <div className="pt-verify-results">
+                    {verifyResult.results.map((r) => (
+                        <div key={r.filename} className={`pt-verify-row${r.mismatch ? ' fixed' : ''}${r.error ? ' error' : ''}`}>
+                            {r.filename}
+                            {r.error
+                                ? ` — error: ${r.error}`
+                                : r.mismatch
+                                    ? ` — was ${(r.beforeFaceIds ?? []).length}, now ${(r.afterFaceIds ?? []).length} face(s)`
+                                    : ` — OK (${(r.afterFaceIds ?? []).length} face(s))`}
                         </div>
-                        {diagnosticLoading && !diagnostic && <Spinner label="Running diagnostics…" center={false} />}
-                        {!diagnosticLoading && !diagnostic && <span>Couldn’t load diagnostics.</span>}
-                        {diagnostic && (
-                            <>
-                                {diagnostic.recommendation && <span className="pt-diagnostic-recommendation">{diagnostic.recommendation}</span>}
-                                <div className="pt-diagnostic-chips">
-                                    <span className="qchip">Total faces · {diagnostic.totalFaces}</span>
-                                    <span className="qchip">Accepted · {diagnostic.acceptedForClustering}</span>
-                                    <span className="qchip">Unassigned · {diagnostic.unassignedFaces}</span>
-                                    <span className="qchip">Confirmed · {diagnostic.confirmedFaces}</span>
-                                    <span className="qchip">Rejected · {diagnostic.rejectedFaces}</span>
-                                    <span className="qchip">Suspicious · {diagnostic.suspiciousFaces}</span>
-                                    <span className="qchip">Stale embedding · {diagnostic.staleEmbeddingVersionFaces}</span>
-                                    <span className="qchip">No embedding · {diagnostic.noEmbeddingFaces}</span>
-                                    <span className="qchip">Total people · {diagnostic.totalPeople}</span>
-                                </div>
-                                <div className="pt-diagnostic-chips">
-                                    <span className="qchip">Clustering queue · {diagnostic.clusteringConfiguration.clusteringQueueAvailable ? 'available' : 'unavailable'}</span>
-                                    <span className="qchip">Browser-only processing · {diagnostic.clusteringConfiguration.browserOnlyProcessing ? 'yes' : 'no'}</span>
-                                    <span className="qchip">Active clustering job · {diagnostic.clusteringConfiguration.activeClusteringJob ? 'yes' : 'no'}</span>
-                                </div>
-                            </>
-                        )}
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+
+    const repair = (
+        <>
+            <p className="tl-note">These fixes run across the whole library and can take a while. Only one runs at a time. Starting one shows its progress here and in the activity stack, and the result is saved in History.</p>
+            {REPAIR_GROUPS.map((group) => (
+                <Group key={group} title={group} danger={group === 'Clean-up'}>
+                    {group === 'Check specific photos' ? verifyCard : <div className="tl">{REPAIRS.filter((d) => d.group === group).map(repairRow)}</div>}
+                </Group>
+            ))}
+        </>
+    );
+
+    // ---- History ----
+    const historyView = historyLoading ? (
+        <Spinner label="Loading history…" center={false} />
+    ) : (
+        <>
+            <p className="tl-lbl">The last actions, newest first. Re-runs on chosen photos can select the same photos again.</p>
+            <div className="tl">
+                {history.length === 0 && <div className="tl-row"><div className="tl-text"><span>No recent actions.</span></div></div>}
+                {history.map((h, i) => {
+                    const row = describeHistoryEntry(h);
+                    // On a phone the state is written in the title so it does not depend on colour.
+                    const title = phone && row.pill && row.pill.text !== 'Done' ? `${row.title} · ${row.pill.text.toLowerCase()}` : row.title;
+                    return (
+                        <div key={h.actionId ?? i} className="tl-row">
+                            <div className="tl-text"><b>{title}</b><span>{row.sub}</span></div>
+                            {!phone && row.pill && <PillView pill={row.pill} />}
+                            {h.actionId && (h.filenameCount ?? 0) > 0 && (
+                                <button
+                                    type="button"
+                                    className="pt-history-reselect"
+                                    title="Reselect these photos"
+                                    aria-label="Reselect these photos"
+                                    disabled={reselectingId === h.actionId}
+                                    onClick={() => void reselectHistoryAction(h.actionId)}
+                                >
+                                    <ArrowsPointingOutIcon />
+                                </button>
+                            )}
+                        </div>
+                    );
+                })}
+            </div>
+        </>
+    );
+
+    // ---- Diagnostics ----
+    const stat = (value: number, label: string, bad = false) => (
+        <div className={`tl-stat${bad && value > 0 ? ' bad' : ''}`} key={label}><b>{value.toLocaleString('en')}</b><span>{label}</span></div>
+    );
+    const yesNoPill = (yes: boolean, yesText = 'Yes', noText = 'No'): Pill => (yes ? { tone: 'ok', text: yesText } : { tone: 'mut', text: noText });
+    const diagnostics = (
+        <>
+            {diagnosticLoading && !diagnostic && <Spinner label="Running diagnostics…" center={false} />}
+            {!diagnosticLoading && !diagnostic && <p className="tl-note">Couldn’t load diagnostics.</p>}
+            {diagnostic && (
+                <>
+                    {diagnostic.recommendation && <p className="tl-note"><InfoGlyph aria-hidden="true" /><span>{diagnostic.recommendation}</span></p>}
+                    <Group title="Faces">
+                        <div className="tl-stats">
+                            {stat(diagnostic.totalFaces, 'Faces found')}
+                            {stat(diagnostic.acceptedForClustering, 'Accepted for grouping')}
+                            {stat(diagnostic.unassignedFaces, 'Waiting to be grouped', true)}
+                            {stat(diagnostic.confirmedFaces, 'You confirmed')}
+                            {stat(diagnostic.totalPeople, 'People')}
+                            {stat(diagnostic.rejectedFaces, 'Rejected')}
+                            {stat(diagnostic.suspiciousFaces, 'Probably not faces')}
+                            {stat(diagnostic.staleEmbeddingVersionFaces, 'Out-of-date fingerprint')}
+                            {stat(diagnostic.noEmbeddingFaces, 'No fingerprint', true)}
+                        </div>
+                    </Group>
+                    <Group title="How grouping is set up">
+                        <div className="tl">
+                            {rowStatic('Grouping queue', undefined, diagnostic.clusteringConfiguration.clusteringQueueAvailable ? { tone: 'ok', text: 'Available' } : { tone: 'bad', text: 'Unavailable' })}
+                            {rowStatic('Processing in this browser only', diagnostic.clusteringConfiguration.browserOnlyProcessing ? undefined : 'No: the server does the work', yesNoPill(diagnostic.clusteringConfiguration.browserOnlyProcessing))}
+                            {rowStatic('Grouping job running', undefined, yesNoPill(!!diagnostic.clusteringConfiguration.activeClusteringJob))}
+                        </div>
+                    </Group>
+                </>
+            )}
+        </>
+    );
+
+    const sectionLine: Record<ToolsSection, string> = {
+        Health: healthSummary(),
+        Workbench: 'Re-run steps on photos you pick',
+        Repair: 'Library-wide fixes',
+        History: history.length ? `Last: ${describeHistoryEntry(history[0]).sub.split(' · ').find((p) => /^(Today|Yesterday|\d)/.test(p)) ?? 'see what was run'}` : 'What was run, and how it went',
+        Diagnostics: 'Why faces are not grouping',
+    };
+    const views: Record<ToolsSection, React.ReactNode> = {
+        Health: health, Workbench: workbench, Repair: repair, History: historyView, Diagnostics: diagnostics,
+    };
+    const runningDef = running ? REPAIRS.find((d) => d.id === running.id) : undefined;
+    const sheetCopy = sheetDef ? confirmCopy(sheetDef, totalPhotos, libraryName) : null;
+
+    return (
+        <div className={`tl-page${phone ? ' phone' : ''}`}>
+            {phone && current !== null ? (
+                <>
+                    <button type="button" className="pt-back" onClick={() => setSection(null)}><ChevronLeft aria-hidden="true" />Tools</button>
+                    <h1 className="pt-page-title">{current}</h1>
+                </>
+            ) : (
+                <div className="pt-toolbar">
+                    <div>
+                        <h1 className="pt-page-title">Tools</h1>
+                        <p className="pt-page-sub">Keep your library healthy</p>
                     </div>
                 </div>
             )}
+
+            {!phone && (
+                <div className="pt-subnav" role="tablist" aria-label="Tools">
+                    {TOOLS_SECTIONS.map((t) => (
+                        <button key={t} type="button" role="tab" aria-selected={current === t} className={`pt-subnav-item${current === t ? ' on' : ''}`} onClick={() => setSection(t)}>{t}</button>
+                    ))}
+                </div>
+            )}
+
+            {phone && current === null ? (
+                <>
+                    <div className="tl" role="list">
+                        {TOOLS_SECTIONS.map((t) => (
+                            <button key={t} type="button" role="listitem" className="tl-row tl-tap" onClick={() => setSection(t)}>
+                                <div className="tl-text"><b>{t}</b><span>{sectionLine[t]}</span></div>
+                                <ChevGlyph className="tl-chev" aria-hidden="true" />
+                            </button>
+                        ))}
+                    </div>
+                    <p className="tl-note"><InfoGlyph aria-hidden="true" /><span>Tools is for looking after the library. Everyday browsing never needs it.</span></p>
+                </>
+            ) : current && views[current]}
+
+            {running && runningDef && (
+                <StackWidget id="tools-repair">
+                    <div className="up-dock up-bar" role="region" aria-label={`${runningDef.title} running`}>
+                        <div className="up-t"><b>{runningDef.title}</b><span>{running.progress}</span></div>
+                        <div className="up-prog ind"><i /></div>
+                    </div>
+                </StackWidget>
+            )}
+
+            <BottomSheet open={!!sheetDef} onClose={() => setSheetDef(null)} title={sheetCopy?.title}>
+                {sheetCopy && (
+                    <div className="tl-sheet">
+                        <p>{sheetCopy.message}</p>
+                        <button type="button" className={`btn tl-wide ${sheetDef?.danger ? 'btn-danger' : 'btn-primary'}`} onClick={confirmSheet}>{sheetCopy.confirmLabel}</button>
+                        <button type="button" className="btn tl-wide" onClick={() => setSheetDef(null)}>Cancel</button>
+                    </div>
+                )}
+            </BottomSheet>
         </div>
     );
 };
