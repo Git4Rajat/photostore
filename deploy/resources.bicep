@@ -61,13 +61,13 @@ param processingMode string = 'backend'
 param browserUploadPreparation bool = true
 
 @description('Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest.')
-param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:7a1eeb1627fd79192ca8da94ee87b00776377c973dc16b1ee05646686967df66'
+param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:ed6364a2491e816d31edd9d0984a12e1da01cce0edef77e549719f80bcb93b36'
 
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
-param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:4c6c9b79b4dbf115653262f17caaf6c6260a3839e9278793de2b367f313ec3f0'
+param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:3a7e7addd8c04c36603bb40a1570e99102da0282f9aef7645707fd7ec8af76dd'
 
 @description('Public vision (server-side image processing) image. Only pulled/deployed when processingMode is "backend" or "both". Separate from coreImage (unlike the clustering `cluster` role, which reuses it) because vision needs torch/open_clip/onnxruntime/opencv/mediapipe/tesseract -- multiple GB of extra weight that would slow every core/cluster cold start if bundled into their shared image. Same digest-pinning guidance as coreImage applies.')
-param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:d91fef9f6b6026ccae90dfb93aed2afd8f54e2256f6bf36fd15b9a716b1a7549'
+param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:9f302de853b8e4b6d0d04e64f28e1389dd80f5905df4c9921b162379f12c6d52'
 
 @description('Quota in GiB for the dedicated clustering FAISS checkpoint SMB share. Local SQLite/work files remain on ephemeral storage.')
 @minValue(1)
@@ -106,12 +106,12 @@ param enableWaveExecution bool = true
 @description('Enroll newly created empty libraries only. Existing libraries never change ownership.')
 param enableNewWaveLibraries bool = true
 @description('Exact-image capability ID. Fresh wave activation requires the seeded release certificate; never leave empty.')
-param waveCapabilityId string = 'a85e66f2d8414938f981fe929a6ff12521eb9f9f70cee937a097f3e300da04ed'
+param waveCapabilityId string = 'c81efbac48fa60db316509e750033ac0fda0a5cac47040c990d879e316636f79'
 
 @description('Earlier release certificates this release may replace in place (set by the release pin job).')
-param waveCompatibleCapabilities string = '8e74d205a0077bb724a269cb3adbf5bf24134ba40a08fddc238010f91ce7fed7,4ae7540ca717859ce48dfd682d8810aecef9ce2bdaa2731ee83b7c5b26702867,068c935a6f1e896d0afab944a2fddfbb4a0d4a5bc948200a2c3995f3bc72b32b,b1116947eb60991a9c1015cadd850d97fff746aaddf9edfd782028313848891d,c91b9d9229ac155b5becf0f190da72c27bba5508681c02616614b08040a8377e,862e75c88a42c531ef347fb09da4d8e16bdf534255c356318d155e3538c7bf7d,f6d339928c8a4584e0ad03e0355d3112fccddb68ab984e6d21c1ec12cd4e655c,bf3325b88882d91396568dece3231e19db6331000d4878632867bf5e3830c135'
+param waveCompatibleCapabilities string = 'a85e66f2d8414938f981fe929a6ff12521eb9f9f70cee937a097f3e300da04ed,8e74d205a0077bb724a269cb3adbf5bf24134ba40a08fddc238010f91ce7fed7,4ae7540ca717859ce48dfd682d8810aecef9ce2bdaa2731ee83b7c5b26702867,068c935a6f1e896d0afab944a2fddfbb4a0d4a5bc948200a2c3995f3bc72b32b,b1116947eb60991a9c1015cadd850d97fff746aaddf9edfd782028313848891d,c91b9d9229ac155b5becf0f190da72c27bba5508681c02616614b08040a8377e,862e75c88a42c531ef347fb09da4d8e16bdf534255c356318d155e3538c7bf7d,f6d339928c8a4584e0ad03e0355d3112fccddb68ab984e6d21c1ec12cd4e655c'
 @description('Source commit of the pinned release (set by the release pin job).')
-param waveSourceCommit string = '4610541b8cdd89e053e538ccfc50df81722d717b'
+param waveSourceCommit string = '10213185b388547843586c1fc6fa9061bd8b4939'
 @description('Fresh-install preparation only: block upload intake and run certificate seeding as a manual recovery job. Activate only after that job succeeds.')
 param waveBootstrapPending bool = false
 @description('Have Vision encode a text vector of each photo description while processing (about 126 ms per photo). Off by default: search ranks on the image vector and the indexes rebuild any text vector they need.')
