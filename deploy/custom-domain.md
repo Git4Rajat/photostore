@@ -83,9 +83,10 @@ rate limits see the real client. The address list is from
 
 The web app scales to zero, so after idle the first visitor waits for it to
 start. Its `index.html`, `env.js` and `core-warmup.js` are the same for everyone
-and are sent with `s-maxage=60, stale-while-revalidate=3600`, so Cloudflare can
-serve them instantly while the web app wakes in the background, and
-`core-warmup.js` starts waking the API at once. Needs the image that carries
+and are sent with `s-maxage=60, stale-while-revalidate=31536000`, so Cloudflare can
+serve them instantly after any quiet period (the stale window is a year) while
+the web app wakes in the background and the cache refreshes, and `core-warmup.js`
+starts waking the API at once. Needs the image that carries
 this header change.
 
 In Cloudflare, add a **Cache Rule** for the `app.` hostname: *Eligible for
@@ -93,15 +94,17 @@ cache*, **Edge TTL: Use cache-control header if present**, no TTL override (the
 free plan's override minimum is 2 hours, which would leave a stale `index.html`
 after a deploy). Leave the API hosts on **Bypass cache**.
 
-**Purge Cloudflare's cache after each deploy** (Caching, Purge Everything):
-a cached `index.html` can still name old JS files that the new image no longer
-has, which breaks the page for one load. Verify with
+**Purge Cloudflare's cache after each deploy** (Caching, Purge Everything). This
+is essential with the long stale window: a cached `index.html` can name old JS
+files that the new image no longer has, and without a purge it keeps being served
+until a visit refreshes it, which breaks the page for one load. Verify with
 `curl -sI https://app.<domain>/ | grep -i cf-cache-status` (second request
 should be `HIT`).
 
 Limits: it hides only the web app's wake-up. The API still takes its own cold
-start, and Cloudflare may evict rarely requested files, so quiet periods can
-still reach the origin.
+start, and Cloudflare's free plan may evict rarely requested files regardless of the
+header, so some quiet periods can still reach the origin. Only Cache Reserve
+(paid) or serving the UI as a static site removes that.
 
 ## Origin lockdown (optional)
 
