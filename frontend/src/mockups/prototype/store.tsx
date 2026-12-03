@@ -6,6 +6,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { SUGGESTIONS } from './data';
 import { get, post } from '../../services/apiClient';
 import { setPhotoRotation } from './media';
+import { isReadOnly, READ_ONLY_MESSAGE } from './readOnlyState';
 import { failedDeleteIds } from '../../services/photoDeleteResult';
 import { clearLocalSortIndexRemovals, getCachedSortGrid, getCachedSortPreview, getLocalSortIndex, invalidateLocalSortIndex, isServerPagedLibrary, removeLocalSortIndexRows, type SortIndexRow } from '../../services/localSortIndex';
 import { getCachedMediaToken, getMediaToken, previewUrlForBlob, thumbnailUrlForBlob, type MediaToken } from '../../services/mediaToken';
@@ -1271,16 +1272,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return () => window.removeEventListener('popstate', onPopState);
     }, []);
 
+    // A stopped library can't be changed, so there is nothing to select photos for.
     const toggleSelect = useCallback((id: string) => {
+        if (isReadOnly()) return;
         setSelection((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
     }, []);
-    const selectMany = useCallback((ids: string[]) => setSelection(ids), []);
+    const selectMany = useCallback((ids: string[]) => { if (!isReadOnly()) setSelection(ids); }, []);
     // Turning select mode off also drops the current selection; turning it on
     // just reveals the checkboxes.
     const setSelectMode = useCallback((on: boolean) => {
+        if (on && isReadOnly()) { toast(READ_ONLY_MESSAGE); return; }
         setSelectModeState(on);
         if (!on) setSelection([]);
-    }, []);
+    }, [toast]);
     const clearSelection = useCallback(() => { setSelection([]); setSelectModeState(false); }, []);
 
     // The open viewer owns one history entry (same URL), so the browser's or

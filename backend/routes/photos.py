@@ -93,6 +93,11 @@ def photo_access_url(kind: str, filename: str):
         return app.jsonify({'error': 'Invalid media kind'}), 400
     if not app.blob_service_client or not app.account_name:
         return app.jsonify({'error': 'Media access is not configured'}), 503
+    if kind == 'image' and app._library_is_suspended(user_id):
+        # A stopped library is viewable at preview size only, and nothing downloads.
+        if app.request.args.get('download') in ('1', 'true'):
+            return app._library_suspended_response()
+        kind = 'preview'
     if kind == 'preview':
         fallback = app._preview_access_response(safe_name, metadata)
         if fallback is not None:
@@ -138,6 +143,9 @@ def photo_access_url_batch():
         return app.jsonify({'error': 'Too many filenames'}), 400
     if not app.blob_service_client or not app.account_name:
         return app.jsonify({'error': 'Media access is not configured'}), 503
+    requested_kind = kind
+    if kind == 'image' and app._library_is_suspended(user_id):
+        kind = 'preview'  # a stopped library is viewable at preview size only
 
     # Resolve filename -> {anonymousImageId, thumbnail_status, preview_status}
     # from the access index (see storage_utils.py's "Access index" section)
@@ -229,7 +237,7 @@ def photo_access_url_batch():
             continue
 
     return app.jsonify({
-        'kind': kind,
+        'kind': requested_kind,
         'expiresAt': expires_at,
         'urls': urls,
     })
@@ -661,12 +669,14 @@ def photos_media_token():
     # not BLOB_THUMBNAIL_CONTAINER) under the same physical blob name as the
     # thumbnail/preview -- one more token lets the browser build the full-res
     # URL itself too (full-res button, video playback) instead of a per-file
-    # /api/photos/access-batch round trip.
-    try:
-        image_base, image_sas, _ = app._stable_container_read_sas(app.BLOB_IMAGE_CONTAINER, ttl_seconds=ttl)
-        payload['image'] = {'baseUrl': image_base, 'sas': image_sas}
-    except Exception:
-        app.app.logger.warning('Failed to mint image-container token for %s', user_id, exc_info=True)
+    # /api/photos/access-batch round trip. A stopped library gets none, so
+    # originals stop loading once the browser's last token expires.
+    if not app._library_is_suspended(user_id):
+        try:
+            image_base, image_sas, _ = app._stable_container_read_sas(app.BLOB_IMAGE_CONTAINER, ttl_seconds=ttl)
+            payload['image'] = {'baseUrl': image_base, 'sas': image_sas}
+        except Exception:
+            app.app.logger.warning('Failed to mint image-container token for %s', user_id, exc_info=True)
     response = app.jsonify(payload)
     # Must stay well under the SAS's own ttl -- an HTTP-cached response past
     # that point would hand back an already-expired token without even making

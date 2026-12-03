@@ -53,6 +53,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from azure.core.exceptions import ResourceExistsError
+from azure.data.tables import UpdateMode
 
 # The cap on how many members a single library may have, counting the owner and
 # any outstanding (pending) invites. Settled with the product owner.
@@ -159,6 +160,18 @@ def cleanup_snapshot(meta: Dict) -> Dict:
         'lastCleanupPhotosDeleted': int(meta.get('lastCleanupPhotosDeleted', 0) or 0),
         'lastCleanupBlobsDeleted': int(meta.get('lastCleanupBlobsDeleted', 0) or 0),
         'lastCleanupError': str(meta.get('lastCleanupError') or ''),
+    }
+
+
+def suspension_snapshot(meta: Dict) -> Optional[Dict]:
+    """The library's Stop state, or None while it runs normally."""
+    suspended_at = int(meta.get('suspendedAt', 0) or 0)
+    if not suspended_at:
+        return None
+    return {
+        'suspendedAt': suspended_at,
+        'suspendedBy': str(meta.get('suspendedBy') or ''),
+        'reason': str(meta.get('suspendedReason') or ''),
     }
 
 
@@ -532,6 +545,33 @@ class LibraryStore:
         self.libraries.upsert_entity(entity)
         return True
 
+    def set_suspended(self, library_id: str, *, by_user_id: str, reason: str = '') -> bool:
+        """Stop a library: members keep read-only, preview-size access until resumed."""
+        entity = self.get_library(library_id)
+        if not entity:
+            return False
+        entity['PartitionKey'] = _LIBRARY_PK
+        entity['RowKey'] = str(library_id)
+        entity['suspendedAt'] = _now()
+        entity['suspendedBy'] = str(by_user_id)
+        entity['suspendedReason'] = str(reason or '')[:500]
+        self.libraries.upsert_entity(entity)
+        self.audit(library_id, actor=by_user_id, action='library_suspended', target=entity['suspendedReason'])
+        return True
+
+    def clear_suspended(self, library_id: str, *, by_user_id: str) -> bool:
+        entity = self.get_library(library_id)
+        if not entity:
+            return False
+        entity['PartitionKey'] = _LIBRARY_PK
+        entity['RowKey'] = str(library_id)
+        for key in ('suspendedAt', 'suspendedBy', 'suspendedReason'):
+            entity.pop(key, None)
+        # Replace, not merge: a merge would leave the removed fields behind.
+        self.libraries.upsert_entity(entity, mode=UpdateMode.REPLACE)
+        self.audit(library_id, actor=by_user_id, action='library_resumed')
+        return True
+
     def library_owner_id(self, library_id: str) -> str:
         entity = self.get_library(library_id)
         return str((entity or {}).get('ownerUserId') or '')
@@ -643,6 +683,45 @@ class LibraryStore:
                 'isOwner': _as_bool(row.get('isOwner')),
             })
         return libraries
+
+    def platform_overview(self) -> List[Dict]:
+        """Every library with its owner and members, for the platform admin.
+
+        Three scans (libraries, accounts, library-side memberships) instead of
+        per-library lookups. Unlike _query, a storage failure raises: an empty
+        list here would read as "there are no libraries"."""
+        libraries = list(self.libraries.query_entities(f"PartitionKey eq '{_LIBRARY_PK}'"))
+        emails = {
+            str(row.get('RowKey') or ''): str(row.get('email') or '')
+            for row in self.users.query_entities(f"PartitionKey eq '{_USER_PK}'", select=['RowKey', 'email'])
+        }
+        members: Dict[str, List[Dict]] = {}
+        # Library-side rows are 'lib:<id>'; ';' is the character after ':'.
+        member_filter = f"PartitionKey ge '{_MEMBER_LIB_PREFIX}' and PartitionKey lt 'lib;'"
+        for row in self.memberships.query_entities(member_filter):
+            library_id = str(row.get('PartitionKey') or '')[len(_MEMBER_LIB_PREFIX):]
+            user_id = str(row.get('RowKey') or '')
+            members.setdefault(library_id, []).append({
+                'userId': user_id,
+                'email': emails.get(user_id, ''),
+                'isOwner': _as_bool(row.get('isOwner')),
+                'joinedAt': int(row.get('joinedAt', 0) or 0),
+            })
+        overview = []
+        for meta in libraries:
+            library_id = str(meta.get('RowKey') or '')
+            owner_id = str(meta.get('ownerUserId') or '')
+            overview.append({
+                'libraryId': library_id,
+                'name': str(meta.get('name') or ''),
+                'ownerUserId': owner_id,
+                'ownerEmail': emails.get(owner_id, ''),
+                'createdAt': int(meta.get('createdAt', 0) or 0),
+                'members': sorted(members.get(library_id, []), key=lambda m: (not m['isOwner'], m['joinedAt'])),
+                'cleanupInfo': cleanup_snapshot(meta),
+                'suspension': suspension_snapshot(meta),
+            })
+        return overview
 
     def ensure_personal_library(self, user_id: str, *, name: str = '') -> str:
         """Idempotently create a user's own library + owner membership."""

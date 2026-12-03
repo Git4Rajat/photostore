@@ -18,7 +18,7 @@ vi.mock('../store', () => ({
 }));
 vi.mock('../../../services/backgroundRequestQueue', () => ({ enqueueBackgroundRequest: () => Promise.resolve() }));
 vi.mock('../../../components/shared/dialogs', () => ({ confirmDialog: mocks.confirm, promptDialog: mocks.prompt }));
-vi.mock('../../../services/libraryClient', () => ({ transferOwnership: mocks.transfer, verifyLibraryPassword: mocks.verify, acceptReceivedInvite: mocks.accept, declineReceivedInvite: mocks.decline }));
+vi.mock('../../../services/libraryClient', () => ({ getLibraryCost: () => new Promise(() => {}), transferOwnership: mocks.transfer, verifyLibraryPassword: mocks.verify, acceptReceivedInvite: mocks.accept, declineReceivedInvite: mocks.decline }));
 
 import SharingPage, { inviteEnds } from './SharingPage';
 

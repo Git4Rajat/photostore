@@ -299,10 +299,10 @@ export const AlbumsPage: React.FC = () => {
                         {albumsLoading ? <Spinner label="Loading albums…" /> : <p>No albums yet.</p>}
                         {!albumsLoading && (
                             <div className="pt-arrive-actions">
-                                <button type="button" className="btn btn-primary" onClick={() => void handleCreate(true)}>
+                                <button data-ro="" type="button" className="btn btn-primary" onClick={() => void handleCreate(true)}>
                                     <PlusIcon className="toolbar-icon" /> New album
                                 </button>
-                                <button type="button" className="btn" onClick={() => setSmartSheetOpen(true)} disabled={smartCreatingRule !== null}>
+                                <button data-ro="" type="button" className="btn" onClick={() => setSmartSheetOpen(true)} disabled={smartCreatingRule !== null}>
                                     <SparklesIcon className="toolbar-icon" /> {smartCreatingRule ? 'Creating…' : 'Smart album'}
                                 </button>
                             </div>
@@ -385,10 +385,10 @@ export const AlbumsPage: React.FC = () => {
 
     const albumListFooter = !selectMode && (
         <div className="pt-albums-new-row">
-            <button type="button" className="albm-newbtn" onClick={() => void handleCreate(true)}>
+            <button data-ro="" type="button" className="albm-newbtn" onClick={() => void handleCreate(true)}>
                 <PlusIcon /> New album
             </button>
-            <button type="button" className="albm-newbtn" onClick={() => setSmartSheetOpen(true)} disabled={smartCreatingRule !== null}>
+            <button data-ro="" type="button" className="albm-newbtn" onClick={() => setSmartSheetOpen(true)} disabled={smartCreatingRule !== null}>
                 <SparklesIcon /> {smartCreatingRule ? 'Creating…' : 'Smart album'}
             </button>
         </div>
@@ -408,7 +408,7 @@ export const AlbumsPage: React.FC = () => {
                             </button>
                         )}
                         {!selectMode && (
-                            <button type="button" className="btn btn-sm" onClick={() => void handleCreate(true)}>
+                            <button data-ro="" type="button" className="btn btn-sm" onClick={() => void handleCreate(true)}>
                                 <PlusIcon className="toolbar-icon" /> New album
                             </button>
                         )}
@@ -433,7 +433,7 @@ export const AlbumsPage: React.FC = () => {
                 {!selectMode && (
                     <>
                         <div className="pt-section-head"><h2>Suggested</h2><small>Made only if you tap Create</small></div>
-                        <button type="button" className="pt-suggest" aria-label="Create a smart album" onClick={() => setSmartSheetOpen(true)} disabled={smartCreatingRule !== null}>
+                        <button data-ro="" type="button" className="pt-suggest" aria-label="Create a smart album" onClick={() => setSmartSheetOpen(true)} disabled={smartCreatingRule !== null}>
                             <span className="pt-suggest-thumb" aria-hidden="true"><SparklesIcon /></span>
                             <span className="pt-suggest-text"><b>Smart album</b><small>Keepsake builds it from places, people, dates or tags</small></span>
                             <span className="btn btn-sm" aria-hidden="true">{smartCreatingRule ? 'Creating…' : 'Create'}</span>
@@ -480,10 +480,10 @@ export const AlbumsPage: React.FC = () => {
                             </div>
                         ) : (
                         <div className="pt-album-actions">
-                            <button type="button" className="btn btn-sm" onClick={() => setPickerOpen(true)}>
+                            <button data-ro="" type="button" className="btn btn-sm" onClick={() => setPickerOpen(true)}>
                                 <AddPhotosIcon className="toolbar-icon" /> Add photos
                             </button>
-                            <button type="button" className={`btn btn-sm${album.isPublic ? '' : ' btn-primary'}`} onClick={() => setShareOpen(true)}>
+                            <button data-ro="" type="button" className={`btn btn-sm${album.isPublic ? '' : ' btn-primary'}`} onClick={() => setShareOpen(true)}>
                                 <ShareIcon className="toolbar-icon" /> Share
                             </button>
                             {status && <span className="pt-album-status inline"><LinkIcon aria-hidden="true" />{status}</span>}
@@ -501,8 +501,8 @@ export const AlbumsPage: React.FC = () => {
                             >
                                 {(close) => (
                                     <div className="pt-more-menu">
-                                        <button type="button" onClick={() => { close(); void renameAlbumPrompt(); }}>Rename album</button>
-                                        <button type="button" className="danger" onClick={() => { close(); void confirmDeleteAlbum(); }}>Delete album</button>
+                                        <button data-ro="" type="button" onClick={() => { close(); void renameAlbumPrompt(); }}>Rename album</button>
+                                        <button data-ro="" type="button" className="danger" onClick={() => { close(); void confirmDeleteAlbum(); }}>Delete album</button>
                                     </div>
                                 )}
                             </Menu>

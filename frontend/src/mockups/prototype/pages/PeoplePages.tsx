@@ -335,13 +335,13 @@ export const PersonDetailPage: React.FC = () => {
                 >
                     {(close) => (
                         <div className="pt-more-menu">
-                            <button type="button" onClick={() => { close(); setMergeOpen(true); setMergeActive(true); }}>Merge with someone else…</button>
-                            <button type="button" disabled={findingFaces} onClick={() => {
+                            <button data-ro="" type="button" onClick={() => { close(); setMergeOpen(true); setMergeActive(true); }}>Merge with someone else…</button>
+                            <button data-ro="" type="button" disabled={findingFaces} onClick={() => {
                                 close();
                                 setFindingFaces(true);
                                 void findMoreFaces(person.id).finally(() => setFindingFaces(false));
                             }}>{findingFaces ? 'Looking for more faces…' : 'Find more faces'}</button>
-                            <button type="button" className="danger" onClick={() => { close(); void handleDeletePerson(); }}>Delete person</button>
+                            <button data-ro="" type="button" className="danger" onClick={() => { close(); void handleDeletePerson(); }}>Delete person</button>
                         </div>
                     )}
                 </Menu>
