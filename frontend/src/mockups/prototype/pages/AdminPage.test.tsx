@@ -41,6 +41,9 @@ describe('All libraries', () => {
         expect(await screen.findByText('2 libraries · 2 owners')).toBeTruthy();
         expect(screen.getByText('Verma family')).toBeTruthy();
         expect(screen.getByText('Untitled library')).toBeTruthy();
+        // Members show only once a row is opened.
+        expect(screen.queryByText('asha@example.test')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: /Verma family, show members/ }));
         expect(screen.getByText('asha@example.test')).toBeTruthy();
         fireEvent.change(screen.getByLabelText('Search libraries'), { target: { value: 'ASHA' } });
         expect(screen.queryByText('Untitled library')).toBeNull();
@@ -69,30 +72,44 @@ describe('All libraries', () => {
         expect(onOpen).toHaveBeenCalled();
     });
 
-    it('stops another library with a private note, shows progress, then offers Resume', async () => {
+    it('asks once, shows progress, then dims the row with Resume', async () => {
         mocks.getPlatformLibraries.mockResolvedValue(LIBRARIES);
-        dialogs.promptDialog.mockResolvedValue('  Unpaid invoice ');
+        dialogs.confirmDialog.mockResolvedValue(true);
         let finish: (value: unknown) => void = () => {};
         mocks.setLibraryStopped.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
         render(<AdminPage />);
         await screen.findByText('Untitled library');
         // The admin's own library has no Stop.
-        expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(1);
-        fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+        expect(screen.getAllByRole('button', { name: 'Stop…' })).toHaveLength(1);
+        fireEvent.click(screen.getByRole('button', { name: 'Stop…' }));
         expect(await screen.findByText('Stopping…')).toBeTruthy();
-        expect(mocks.setLibraryStopped).toHaveBeenCalledWith('u3', true, 'Unpaid invoice');
-        await act(async () => { finish({ suspendedAt: 1_700_000_000, suspendedBy: 'owner', reason: 'Unpaid invoice' }); });
+        expect(dialogs.confirmDialog.mock.calls[0][0].message).toContain('Nothing is removed');
+        expect(mocks.setLibraryStopped).toHaveBeenCalledWith('u3', true, '');
+        await act(async () => { finish({ suspendedAt: 1_700_000_000, suspendedBy: 'owner', reason: '' }); });
         expect(screen.getByText('Stopped')).toBeTruthy();
-        expect(screen.getByText(/Unpaid invoice/)).toBeTruthy();
         expect(screen.getByText('2 libraries · 2 owners · 1 stopped')).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Resume' })).toBeTruthy();
+        // No reason was given, so nothing but the date is shown (never a raw value).
+        expect(screen.queryByText(/Invalid/)).toBeNull();
+    });
+
+    it('shows a stored reason as a sentence, and ignores a non-text one', async () => {
+        const stopped = (reason: unknown) => [{ ...LIBRARIES[1], suspension: { suspendedAt: 1_700_000_000, suspendedBy: 'owner', reason } }];
+        mocks.getPlatformLibraries.mockResolvedValue(stopped('Unpaid invoice'));
+        render(<AdminPage />);
+        expect(await screen.findByText('Unpaid invoice.')).toBeTruthy();
+        cleanup();
+        mocks.getPlatformLibraries.mockResolvedValue(stopped({ code: 'Invalid' }));
+        render(<AdminPage />);
+        await screen.findByText('Stopped');
+        expect(screen.queryByText(/Invalid|object/)).toBeNull();
     });
 
     it('does nothing when the Stop dialog is cancelled', async () => {
         mocks.getPlatformLibraries.mockResolvedValue(LIBRARIES);
-        dialogs.promptDialog.mockResolvedValue(null);
+        dialogs.confirmDialog.mockResolvedValue(false);
         render(<AdminPage />);
-        fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Stop…' }));
         await act(async () => {});
         expect(mocks.setLibraryStopped).not.toHaveBeenCalled();
     });

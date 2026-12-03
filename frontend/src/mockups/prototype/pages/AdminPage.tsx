@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Avatar, Spinner } from '../components/bits';
+import { Menu, Spinner } from '../components/bits';
 import { initialsFor, plural } from '../../../utils/format';
 import * as library from '../../../services/libraryClient';
-import { confirmDialog, promptDialog } from '../../../components/shared/dialogs';
-import { PlatformLibraryCost } from '../components/LibraryCost';
+import { confirmDialog } from '../../../components/shared/dialogs';
+import { PlatformCostCell } from '../components/LibraryCost';
+import { LockGlyph, MoreGlyph } from '../components/RedesignIcons';
 
 const shortDate = (seconds: number): string => (
     seconds ? new Date(seconds * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : ''
@@ -32,6 +33,8 @@ const AdminPage: React.FC = () => {
     // libraryId -> 'Stopping…' / 'Resuming…' while a request is in flight; the outcome replaces it.
     const [pending, setPending] = useState<Record<string, string>>({});
     const [notice, setNotice] = useState('');
+    // Libraries whose member list is open.
+    const [openIds, setOpenIds] = useState<Set<string>>(new Set());
 
     useEffect(() => {
         let live = true;
@@ -46,30 +49,18 @@ const AdminPage: React.FC = () => {
 
     const setStopped = async (lib: library.PlatformLibrary, stop: boolean) => {
         const label = lib.name || 'Untitled library';
-        let reason = '';
         if (stop) {
-            const answer = await promptDialog({
-                title: `Stop “${label}”?`,
-                message: 'Its members can still sign in and look at photos at preview size. Uploads, downloads, deletes, clean, '
-                    + 'and changes to albums and people are refused, and its share links show as unavailable, until you resume it.',
-                label: 'Note for your records (members don’t see it)',
-                placeholder: 'Optional',
-                confirmLabel: 'Stop library',
-            });
-            if (answer === null) return;
-            reason = answer.trim();
-        } else {
             const ok = await confirmDialog({
-                title: `Resume “${label}”?`,
-                message: 'Its members get full access again, and its share links work again.',
-                confirmLabel: 'Resume library',
+                title: `Stop ${label}?`,
+                message: 'Members can still look at everything, but cannot add, change or delete. Nothing is removed, and you can resume it at any time.',
+                confirmLabel: 'Stop library',
             });
             if (!ok) return;
         }
         setNotice('');
         setPending((p) => ({ ...p, [lib.libraryId]: stop ? 'Stopping…' : 'Resuming…' }));
         try {
-            const suspension = await library.setLibraryStopped(lib.libraryId, stop, reason);
+            const suspension = await library.setLibraryStopped(lib.libraryId, stop, '');
             setLibraries((rows) => (rows ?? []).map((row) => (row.libraryId === lib.libraryId ? { ...row, suspension } : row)));
             setNotice(stop ? `Stopped “${label}”. It takes effect within about 15 seconds.` : `Resumed “${label}”.`);
         } catch (err) {
@@ -82,6 +73,12 @@ const AdminPage: React.FC = () => {
             });
         }
     };
+
+    const toggleOpen = (id: string) => setOpenIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+    });
 
     const visible = useMemo(() => {
         const q = query.trim().toLowerCase();
@@ -119,46 +116,67 @@ const AdminPage: React.FC = () => {
             )}
             {libraries && visible.length === 0 && <p className="pt-page-sub">{query ? 'No libraries match.' : 'No libraries yet.'}</p>}
 
-            {visible.map((lib) => (
-                <section key={lib.libraryId} aria-label={lib.name || lib.libraryId}>
-                    <div className="pt-admin-head">
-                        <h2 className="pt-section-label">
-                            {lib.name || 'Untitled library'}
-                            {lib.suspension && <span className="member-badge pt-admin-stopped">Stopped</span>}
-                            <small className="pt-admin-meta"> · {lib.ownerEmail || lib.ownerUserId}{lib.createdAt ? ` · created ${shortDate(lib.createdAt)}` : ''} · <PlatformLibraryCost libraryId={lib.libraryId} /></small>
-                        </h2>
-                        {pending[lib.libraryId] ? (
-                            <Spinner label={pending[lib.libraryId]} center={false} />
-                        ) : !ownIds.has(lib.libraryId) && (
-                            <button
-                                type="button"
-                                className={`btn btn-sm ${lib.suspension ? 'btn-primary' : 'btn-danger'}`}
-                                onClick={() => void setStopped(lib, !lib.suspension)}
-                            >
-                                {lib.suspension ? 'Resume' : 'Stop'}
-                            </button>
-                        )}
-                    </div>
-                    {lib.suspension && (
-                        <p className="pt-admin-meta pt-admin-stopped-note">
-                            Stopped {shortDate(lib.suspension.suspendedAt)}{lib.suspension.reason ? ` · ${lib.suspension.reason}` : ''}
-                        </p>
-                    )}
-                    <div className="pt-list">
-                        {lib.members.length === 0 && <div className="member-row"><span className="member-meta"><span>No members</span></span></div>}
-                        {lib.members.map((m) => (
-                            <div key={m.userId} className="member-row">
-                                <Avatar initials={initialsFor(m.email || m.userId)} />
-                                <span className="member-meta">
-                                    <b>{m.email || m.userId}</b>
-                                    <span>{m.joinedAt ? `Joined ${shortDate(m.joinedAt)}` : 'Member'}</span>
-                                </span>
-                                {m.isOwner && <span className="member-badge owner">Owner</span>}
+            {libraries && visible.length > 0 && (
+                <div className="pt-al" role="list">
+                    <div className="pt-al-head" aria-hidden="true"><span /><span>Library</span><span>Cost so far</span><span /></div>
+                    {visible.map((lib) => {
+                        const stopped = Boolean(lib.suspension);
+                        const open = openIds.has(lib.libraryId);
+                        const name = lib.name || 'Untitled library';
+                        const owner = lib.ownerEmail || lib.ownerUserId;
+                        const reason = typeof lib.suspension?.reason === 'string' ? lib.suspension.reason.trim() : '';
+                        const sub = stopped
+                            ? `${owner} · stopped${lib.suspension?.suspendedAt ? ` on ${shortDate(lib.suspension.suspendedAt)}` : ''}`
+                            : `${owner}${lib.createdAt ? ` · created ${shortDate(lib.createdAt)}` : ''}`;
+                        const own = ownIds.has(lib.libraryId);
+                        const busy = pending[lib.libraryId];
+                        const toggleStop = () => void setStopped(lib, !stopped);
+                        return (
+                            <div key={lib.libraryId} role="listitem" className={`pt-al-row${stopped ? ' stopped' : ''}`}>
+                                <span className="pt-al-av" aria-hidden="true">{initialsFor(name === 'Untitled library' ? owner : name)}</span>
+                                <button type="button" className="pt-al-name" aria-expanded={open} aria-label={`${name}, ${open ? 'hide' : 'show'} members`} onClick={() => toggleOpen(lib.libraryId)}>
+                                    <b>{name}{stopped && <span className="pt-al-pill"><LockGlyph aria-hidden="true" />Stopped</span>}</b>
+                                    <span>{sub}</span>
+                                    {stopped && reason && <span>{reason.replace(/[.!?]*$/, '')}.</span>}
+                                </button>
+                                <div className="pt-al-cost"><PlatformCostCell libraryId={lib.libraryId} /></div>
+                                <div className="pt-al-act">
+                                    {busy ? <Spinner label={busy} center={false} /> : !own && (
+                                        <>
+                                            <button type="button" className="btn btn-sm pt-al-btn" onClick={toggleStop}>{stopped ? 'Resume' : 'Stop…'}</button>
+                                            <Menu
+                                                align="right"
+                                                className="pt-al-more"
+                                                renderTrigger={(toggle) => (
+                                                    <button type="button" className="btn btn-icon btn-sm" aria-label={`Actions for ${name}`} onClick={toggle}><MoreGlyph aria-hidden="true" /></button>
+                                                )}
+                                            >
+                                                {(close) => (
+                                                    <div className="pt-more-menu">
+                                                        <button type="button" onClick={() => { close(); toggleStop(); }}>{stopped ? 'Resume library' : 'Stop library…'}</button>
+                                                        <button type="button" onClick={() => { close(); toggleOpen(lib.libraryId); }}>{open ? 'Hide members' : 'View members'}</button>
+                                                    </div>
+                                                )}
+                                            </Menu>
+                                        </>
+                                    )}
+                                </div>
+                                {open && (
+                                    <div className="pt-al-members">
+                                        {lib.members.length === 0 && <div><b>No members</b></div>}
+                                        {lib.members.map((m) => (
+                                            <div key={m.userId}>
+                                                <b>{m.email || m.userId}</b>
+                                                <span>{m.isOwner ? 'Owner · ' : ''}{m.joinedAt ? `joined ${shortDate(m.joinedAt)}` : 'member'}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
                             </div>
-                        ))}
-                    </div>
-                </section>
-            ))}
+                        );
+                    })}
+                </div>
+            )}
         </div>
     );
 };
