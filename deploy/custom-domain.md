@@ -82,29 +82,40 @@ rate limits see the real client. The address list is from
 ## Caching the UI at Cloudflare (hides the web app's wake-up)
 
 The web app scales to zero, so after idle the first visitor waits for it to
-start. Its `index.html`, `env.js` and `core-warmup.js` are the same for everyone
-and are sent with `s-maxage=60, stale-while-revalidate=31536000`, so Cloudflare can
-serve them instantly after any quiet period (the stale window is a year) while
-the web app wakes in the background and the cache refreshes, and `core-warmup.js`
-starts waking the API at once. Needs the image that carries
-this header change.
+start (about 25 s). Its `index.html`, `env.js` and `core-warmup.js` are the same
+for everyone, so Cloudflare can serve them without asking the app. Measured: with
+the app asleep, honouring the app's own `s-maxage=60, stale-while-revalidate`
+headers does **not** help, because Cloudflare revalidates synchronously after 60 s
+and waits for the app (status `REVALIDATED`, 24.5 s). The edge has to treat the
+copy as fresh for longer instead.
 
-In Cloudflare, add a **Cache Rule** for the `app.` hostname: *Eligible for
-cache*, **Edge TTL: Use cache-control header if present**, no TTL override (the
-free plan's override minimum is 2 hours, which would leave a stale `index.html`
-after a deploy). Leave the API hosts on **Bypass cache**.
+**Recommended: the edge-cache Worker** ([`deploy/cloudflare-worker/`](cloudflare-worker/README.md)).
+It serves the cached page at once and refreshes it in the background, so a visit
+after any quiet period never waits for the app. With it, set the `app.` Cache Rule
+to **Bypass cache** instead of the TTL rule below.
+
+**Simpler alternative without a Worker:** add a **Cache Rule** for the `app.` hostname:
+- **Cache eligibility:** Eligible for cache.
+- **Edge TTL:** *Ignore cache-control header and use this TTL*, **7 days**.
+- **Browser TTL:** *Respect origin TTL* (the app sends `max-age=0`, so browsers
+  recheck every load; without this Cloudflare tells browsers to keep the page for
+  hours and a new release is not picked up).
+
+Leave the API hosts on **Bypass cache**.
 
 **Purge Cloudflare's cache after each deploy** (Caching, Purge Everything). This
-is essential with the long stale window: a cached `index.html` can name old JS
-files that the new image no longer has, and without a purge it keeps being served
-until a visit refreshes it, which breaks the page for one load. Verify with
+is essential: a cached `index.html` can name old JS files that the new image no
+longer has, and with a 7-day edge TTL it keeps being served until purged or
+expired, which breaks the page. Verify with
 `curl -sI https://app.<domain>/ | grep -i cf-cache-status` (second request
 should be `HIT`).
 
-Limits: it hides only the web app's wake-up. The API still takes its own cold
-start, and Cloudflare's free plan may evict rarely requested files regardless of the
-header, so some quiet periods can still reach the origin. Only Cache Reserve
-(paid) or serving the UI as a static site removes that.
+Limits: a visit within the TTL is served from the edge and the web app stays
+asleep, but once a week, after a purge, or after Cloudflare evicts a rarely
+requested file, one visitor still waits for the app. The API keeps its own cold
+start (about 15 s), and `core-warmup.js` starts waking it as soon as the page
+loads. Only Cache Reserve (paid) or serving the UI as a static site removes the
+eviction case.
 
 ## Origin lockdown (optional)
 
