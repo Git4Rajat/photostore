@@ -118,6 +118,35 @@ start (about 15 s), and `core-warmup.js` starts waking it as soon as the page
 loads. Only Cache Reserve (paid) or serving the UI as a static site removes the
 eviction case.
 
+## Sending email from your own domain (optional)
+
+By default password-recovery and invitation email comes from an Azure-managed
+address. Set **Email sender domain** (`emailCustomDomain`, e.g. `example.com` or
+`mail.example.com`) to send from `DoNotReply@<that domain>` instead. Customer-managed
+domains must be verified before they can be used, so it takes two deployments:
+
+1. Deploy with `emailCustomDomain` set and `emailCustomDomainLink` **false**. The
+   `emailDnsRecords` output lists the records to add: a domain-verification TXT,
+   an SPF TXT, and two DKIM CNAMEs (`selector1-azurecomm-prod-net._domainkey`,
+   `selector2-azurecomm-prod-net._domainkey`).
+2. Add them at your DNS host, **DNS-only**. A name may hold only one SPF record:
+   if the domain already has one (for example a "send no mail" `v=spf1 -all`),
+   replace it with the value Azure gives. Do not add a second.
+3. Ask Azure to check each record (once per type: `Domain`, `SPF`, `DKIM`, `DKIM2`)
+   and wait until the domain shows verified:
+
+   ```bash
+   az rest --method post --url "https://management.azure.com/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Communication/emailServices/<emailServiceName>/domains/<domain>/initiateVerification?api-version=2023-04-01" --body '{"verificationType":"Domain"}'
+   ```
+
+   Repeat with `SPF`, `DKIM` and `DKIM2`; read the result with a GET on the same
+   domain resource (`properties.verificationStates`).
+4. Deploy again with `emailCustomDomainLink` **true**: the domain is linked and the
+   apps send from it. The managed domain stays linked as a fallback.
+
+Keep a DMARC record for the domain (for example `p=quarantine` while testing,
+then `p=reject`). A DKIM-signed message from this domain passes it.
+
 ## Origin lockdown (optional)
 
 Without it, anyone who learns an app's `*.azurecontainerapps.io` address can skip

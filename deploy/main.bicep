@@ -114,6 +114,11 @@ param customDomain string = ''
 @description('Custom-domain deployment phase. false: add the hostnames unbound and create the free managed certificates (the DNS records must already exist). true: bind the certificates. Deploy once with false, then again with true.')
 param customDomainBind bool = false
 
+@description('Send email (password recovery, invitations) from your own domain, e.g. example.com or mail.example.com. Empty keeps the Azure-managed sender. Phase 1 creates the domain in Azure Communication Services and outputs the DNS records to add; once they are verified, deploy again with emailCustomDomainLink true.')
+param emailCustomDomain string = ''
+@description('Email domain phase. false: create the domain and output its DNS records. true: link the verified domain and send from DoNotReply@<emailCustomDomain>.')
+param emailCustomDomainLink bool = false
+
 @description('Only accept traffic that comes through Cloudflare: the apps allow only Cloudflare IPv4 ranges at the ingress. Turn on after the custom domain works behind the proxy. Direct hits on the Azure addresses are then refused.')
 param restrictToCloudflare bool = false
 @description('Shared secret that a Cloudflare Transform Rule adds as the X-Origin-Auth request header; the apps refuse requests without it. Empty disables the check. Letters, digits, dash and underscore only.')
@@ -180,6 +185,8 @@ module app 'resources.bicep' = {
     enableShareSnapshot: enableShareSnapshot
     customDomain: customDomain
     customDomainBind: customDomainBind
+    emailCustomDomain: emailCustomDomain
+    emailCustomDomainLink: emailCustomDomainLink
     restrictToCloudflare: restrictToCloudflare
     originAuthSecret: originAuthSecret
   }
@@ -208,3 +215,9 @@ output archiveUrl string = app.outputs.archiveUrl
 
 @description('TXT value for the asuid.<host> DNS records that prove domain ownership when adding custom domains.')
 output customDomainVerificationId string = app.outputs.customDomainVerificationId
+
+@description('DNS records (domain, SPF, DKIM, DKIM2) to add for the custom email domain. Empty without emailCustomDomain.')
+output emailDnsRecords object = app.outputs.emailDnsRecords
+
+@description('Name of the Azure Communication Services email service, for the domain verification calls.')
+output emailServiceName string = app.outputs.emailServiceName
