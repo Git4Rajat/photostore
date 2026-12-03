@@ -44,6 +44,9 @@ import AskPage from './pages/AskPage';
 import SharingPage from './pages/SharingPage';
 import ToolsPage from './pages/ToolsPage';
 import TrashPage from './pages/TrashPage';
+import AdminPage, { PlatformAdminMenuItem } from './pages/AdminPage';
+import SuspendedBanner from './components/SuspendedBanner';
+import { ReadOnlyGuard } from './readOnly';
 import AdditionalInfoPage from '../../components/AdditionalInfoPage';
 import type { PageId } from './types';
 import { applyTheme, loadTheme, saveTheme, type Theme } from './theme';
@@ -86,7 +89,7 @@ const MOBILE_NAV_ICONS: Record<string, [React.ElementType, React.ElementType]> =
     albums: [RectangleStackIcon, RectangleStackIconSolid],
 };
 
-const ACCOUNT_PAGES: PageId[] = ['trash', 'additional', 'tools', 'sharing'];
+const ACCOUNT_PAGES: PageId[] = ['trash', 'additional', 'tools', 'sharing', 'admin'];
 const activeNavFor = (page: PageId): PageId | '' => (
     page === 'person' ? 'people' : ACCOUNT_PAGES.includes(page) ? '' : page
 );
@@ -98,7 +101,7 @@ const activeMobileNavFor = (page: PageId): PageId | '' => {
 
 const PAGE_TITLES: Record<PageId, string> = {
     gallery: 'Photos', ask: 'Search', albums: 'Albums', people: 'People', person: 'People',
-    explore: 'Places and things', sharing: 'Library', tools: 'Tools', trash: 'Recently deleted', additional: 'About',
+    explore: 'Places and things', sharing: 'Library', tools: 'Tools', trash: 'Recently deleted', additional: 'About', admin: 'All libraries',
 };
 /** What the phone header calls the page. An open album still says Albums: its cover banner carries the name. */
 const pageTitle = (route: AppRoute): string => PAGE_TITLES[route.page] ?? 'Keepsake';
@@ -123,6 +126,7 @@ const Page: React.FC = () => {
         case 'sharing': return <SharingPage />;
         case 'tools': return <ToolsPage />;
         case 'trash': return <TrashPage />;
+        case 'admin': return <AdminPage />;
         case 'additional': return <AdditionalInfoPage />;
         default: return <GalleryPage />;
     }
@@ -165,7 +169,7 @@ const Topbar: React.FC<{ theme: Theme; onTheme: (t: Theme) => void; onSignOut: (
                 ))}
             </nav>
             <div className="app-header-actions">
-                <button type="button" className="btn btn-primary btn-sm pt-upload-btn" onClick={requestUpload}>
+                <button data-ro="" type="button" className="btn btn-primary btn-sm pt-upload-btn" onClick={requestUpload}>
                     <UploadIcon className="toolbar-icon" /> <span className="pt-upload-label">Upload</span>
                 </button>
 
@@ -183,6 +187,7 @@ const Topbar: React.FC<{ theme: Theme; onTheme: (t: Theme) => void; onSignOut: (
                             <button type="button" onClick={() => { navigate('sharing'); close(); }}>Library and sharing</button>
                             <button type="button" onClick={() => { navigate('trash'); close(); }}>Recently deleted</button>
                             <button type="button" onClick={() => { navigate('tools'); close(); }}>Tools</button>
+                            <PlatformAdminMenuItem onOpen={() => { navigate('admin'); close(); }} />
                             <button type="button" onClick={() => { navigate('additional'); close(); }}>About Keepsake</button>
                             <LibrarySwitcher onSwitched={close} />
                             <div className="pt-account-sep" />
@@ -316,6 +321,8 @@ const Shell: React.FC<{ onSignOut: () => void }> = ({ onSignOut }) => {
                         <div className="mock-body pt-body">
                             <IndexBuildBar />
                             <DataRefreshBridge />
+                            <SuspendedBanner />
+                            <ReadOnlyGuard />
                             <Page />
                         </div>
                         <MobileTabbar />

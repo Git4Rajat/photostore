@@ -1,5 +1,6 @@
 // The Photos page's one Filter button and the panel behind it, as the redesign draws it: a sheet on
 // phones, a popover under the button on wide screens. See docs/design-mockups (One Filter button).
+import { useReadOnly } from '../readOnlyState';
 import React, { useEffect, useRef, useState } from 'react';
 import { HeartGlyph as HeartIcon, SlidersGlyph as FilterIcon, StarGlyph as StarIcon } from './RedesignIcons';
 import { BottomSheet } from './BottomSheet';
@@ -194,6 +195,7 @@ export const PhotosFilterBar: React.FC<{
     matchCount: number | null;
     onSelect: () => void;
 }> = ({ state, actions, matchCount, onSelect }) => {
+    const readOnly = useReadOnly();
     const [open, setOpen] = useState(false);
     const wide = useWide();
     const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -223,7 +225,7 @@ export const PhotosFilterBar: React.FC<{
                 {count > 0 && <span className="pt-fcnt" aria-hidden="true">{count}</span>}
             </button>
             {matchCount !== null && <span className="pt-fmeta">{matchCount.toLocaleString()} item{matchCount === 1 ? '' : 's'}</span>}
-            <button type="button" className="pt-linkish pt-chip-select" onClick={onSelect}>Select</button>
+            {!readOnly && <button type="button" className="pt-linkish pt-chip-select" onClick={onSelect}>Select</button>}
             {open && wide && <div className="pt-filter-pop" role="dialog" aria-label="Filter photos">{panel}</div>}
             {!wide && <BottomSheet open={open} onClose={() => setOpen(false)} title="Filter photos">{panel}</BottomSheet>}
         </div>

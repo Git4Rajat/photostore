@@ -9,6 +9,7 @@ import * as library from '../../../services/libraryClient';
 import { getRuntimeConfig } from '../../../config/appConfig';
 import { confirmDialog, promptDialog } from '../../../components/shared/dialogs';
 import DownloadLibrary from '../components/DownloadLibrary';
+import { LibraryCostCard } from '../components/LibraryCost';
 import DeleteLibraryDialog from '../components/DeleteLibraryDialog';
 import { cleanSendNotice } from '../components/cleanSendNotice';
 import { publishNotification } from '../../../services/notificationSink';
@@ -208,7 +209,7 @@ const SharingPage: React.FC = () => {
                             <small>{itemsText}{memberCount} of {plural(maxMembers, 'member')}</small>
                         </span>
                         {isOwner && (
-                            <button type="button" className="btn btn-sm" onClick={() => void renameLibraryPrompt()}>
+                            <button data-ro="" type="button" className="btn btn-sm" onClick={() => void renameLibraryPrompt()}>
                                 <PencilIcon className="toolbar-icon" /> Rename
                             </button>
                         )}
@@ -243,8 +244,8 @@ const SharingPage: React.FC = () => {
                                 {m.isOwner && <span className="member-badge owner">Owner</span>}
                                 {isOwner && !m.isOwner && !m.isSelf && (
                                     <>
-                                        <button type="button" className="btn-link muted" onClick={() => void makeOwner(m.userId, m.email || m.userId)}>Make owner</button>
-                                        <button type="button" className="btn-link muted" onClick={() => void confirmRemove(m.userId, m.email || m.userId)}>Remove</button>
+                                        <button data-ro="" type="button" className="btn-link muted" onClick={() => void makeOwner(m.userId, m.email || m.userId)}>Make owner</button>
+                                        <button data-ro="" type="button" className="btn-link muted" onClick={() => void confirmRemove(m.userId, m.email || m.userId)}>Remove</button>
                                     </>
                                 )}
                             </div>
@@ -262,7 +263,7 @@ const SharingPage: React.FC = () => {
                                             <b>{p.email}</b>
                                             <span>{p.targetType === 'fresh' ? 'Their own library' : `Joining ${name}`} · {inviteEnds(p.expiresAt)}</span>
                                         </span>
-                                        {isOwner && <button type="button" className="btn-link muted" onClick={() => revokeInvite(p.inviteId)}>Cancel invite</button>}
+                                        {isOwner && <button data-ro="" type="button" className="btn-link muted" onClick={() => revokeInvite(p.inviteId)}>Cancel invite</button>}
                                     </div>
                                 ))}
                             </div>
@@ -270,7 +271,7 @@ const SharingPage: React.FC = () => {
                     )}
 
                     {isOwner ? (
-                        <button type="button" className="btn btn-primary pt-invite-open" disabled={atCapacity} onClick={() => setInviteOpen(true)}>
+                        <button data-ro="" type="button" className="btn btn-primary pt-invite-open" disabled={atCapacity} onClick={() => setInviteOpen(true)}>
                             <UserPlusIcon className="toolbar-icon" /> Invite someone
                         </button>
                     ) : (
@@ -278,19 +279,21 @@ const SharingPage: React.FC = () => {
                     )}
                     {atCapacity && isOwner && <p className="pt-page-sub">This library is at its member limit.</p>}
 
+                    {isOwner && <LibraryCostCard />}
+
                     {isOwner && <DownloadLibrary />}
 
                     {/* The destructive option sits apart, at the bottom. */}
                     {isOwner && (
                         <div className="pt-library-danger">
-                            <button type="button" className="pt-linkish danger" onClick={() => { setCleanStart('warn'); setCleanOpen(true); }}>Delete everything in this library…</button>
+                            <button data-ro="" type="button" className="pt-linkish danger" onClick={() => { setCleanStart('warn'); setCleanOpen(true); }}>Delete everything in this library…</button>
                             <small>Removes every photo for every member. Asks for {passwordMode ? 'your password and ' : ''}an email confirmation first.</small>
                         </div>
                     )}
                 </div>
 
                 {/* Desktops keep the invite form beside the list; phones open it as a sheet. */}
-                {isOwner && <aside className="pt-library-invite card-glass" aria-label="Invite someone">{inviteForm}</aside>}
+                {isOwner && <aside data-ro="" className="pt-library-invite card-glass" aria-label="Invite someone">{inviteForm}</aside>}
             </div>
 
             <DeleteLibraryDialog

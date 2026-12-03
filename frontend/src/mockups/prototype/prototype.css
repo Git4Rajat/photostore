@@ -148,7 +148,7 @@
 .pt-account-libs-confirm { display: flex; flex-direction: column; gap: 4px; }
 .pt-account-libs-confirm > span { padding: 4px 10px; font-size: 0.8rem; }
 .pt-account-libs-leave { color: var(--muted); }
-.pt-account-libs-error { padding: 4px 10px; font-size: 0.76rem; color: var(--danger, #c0392b); }
+.pt-account-libs-error { padding: 4px 10px; font-size: 0.76rem; color: var(--danger); }
 .pt-account-sep { height: 1px; background: var(--lg-edge); margin: 6px 0; }
 .pt-account-theme { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; font-size: 0.85rem; }
 .pt-linkish { background: none; border: 0; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; padding: 4px 2px; min-height: var(--tap-min); display: inline-flex; align-items: center; gap: 4px; }
@@ -613,6 +613,34 @@
     padding: 8px 10px; border-radius: 8px; border: 1px solid var(--lg-edge);
     background: var(--bg-1); color: inherit;
 }
+.pt-admin-search { margin: 0 0 18px; font-size: 0.9rem; }
+.pt-admin-meta { font: 400 0.8rem/1.2 var(--font-ui); color: var(--muted); }
+.pt-cost-section { margin-top: 18px; }
+.pt-cost { padding: 4px 16px; margin-bottom: 6px; }
+.pt-cost-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--lg-edge); }
+.pt-cost-row:last-child { border-bottom: 0; }
+.pt-cost-row > span:first-child { display: flex; flex-direction: column; min-width: 0; }
+.pt-cost-row small { font-size: 0.78rem; color: var(--muted); }
+.pt-cost-row > span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pt-cost-row.total { font-weight: 600; }
+.pt-admin-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 8px; }
+.pt-admin-head .pt-section-label { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.pt-admin-stopped { color: var(--danger); border-color: currentColor; }
+.pt-admin-stopped-note { margin: -2px 0 8px; }
+.pt-suspended-banner { flex: none; display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 9px 14px; border-radius: 12px; background: var(--lg-surface); border: 1px solid var(--line, rgba(128,128,128,.25)); font-size: 0.86rem; line-height: 1.4; color: var(--muted, var(--text)); }
+.pt-suspended-banner .toolbar-icon { width: 18px; height: 18px; flex: none; color: var(--text); }
+.pt-suspended-banner b { color: var(--text); font-weight: 600; }
+
+/* Stopped library: controls that change things dim, say why, and do nothing (see readOnly.tsx). */
+[data-ro][aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.btn[data-ro][aria-disabled="true"] > svg { display: none; }
+.btn[data-ro][aria-disabled="true"]::before { content: ''; width: 16px; height: 16px; flex: none; background: currentColor; -webkit-mask: var(--ro-lock) center / contain no-repeat; mask: var(--ro-lock) center / contain no-repeat; }
+:root { --ro-lock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='10.5' width='14' height='10' rx='2.5'/%3E%3Cpath d='M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5'/%3E%3C/svg%3E"); }
+.pt-ro-tip { position: fixed; z-index: 5000; width: 230px; padding: 8px 10px; border-radius: 8px; background: var(--text); color: var(--lg-surface); font-size: 12px; font-weight: 500; line-height: 1.35; pointer-events: none; box-shadow: 0 6px 18px rgba(0,0,0,.25); }
+.pt-ro-tip b { display: block; font-weight: 700; }
+.pt-more-menu button[data-ro][aria-disabled="true"] { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pt-more-menu button[data-ro][aria-disabled="true"]::after { content: ''; width: 14px; height: 14px; flex: none; background: currentColor; -webkit-mask: var(--ro-lock) center / contain no-repeat; mask: var(--ro-lock) center / contain no-repeat; }
+.pt-ro-reason { margin: 6px 12px 2px; font-size: 12px; color: var(--muted, var(--text)); }
 .pt-verify-results { width: 100%; font-size: 0.8rem; display: flex; flex-direction: column; gap: 2px; }
 .pt-verify-row { color: var(--muted); }
 .pt-verify-row.fixed { color: var(--warn, #c77); }

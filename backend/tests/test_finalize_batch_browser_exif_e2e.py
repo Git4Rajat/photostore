@@ -111,12 +111,14 @@ def _finalize_one(monkeypatch, *, folded):
 
 
 def test_wave_finalize_stores_the_upload_stamp_in_the_creating_write(finalize, monkeypatch):
+    monkeypatch.setattr(app.cost_estimate, 'now_iso', lambda: '2026-12-03T00:00:00Z')
     seen = _finalize_one(monkeypatch, folded=True)
-    assert seen['finalize']['extra_fields'] == {'size': 100, 'uploadedBy': 'account'}
+    assert seen['finalize']['extra_fields'] == {'size': 100, 'uploadedAt': '2026-12-03T00:00:00Z', 'uploadedBy': 'account'}
     assert seen['stamps'] == []
 
 
 def test_other_finalizes_stamp_the_row_in_an_update_after_it(finalize, monkeypatch):
+    monkeypatch.setattr(app.cost_estimate, 'now_iso', lambda: '2026-12-03T00:00:00Z')
     seen = _finalize_one(monkeypatch, folded=False)
     assert 'extra_fields' not in seen['finalize']
-    assert seen['stamps'] == [{'size': 100, 'uploadedBy': 'account'}]
+    assert seen['stamps'] == [{'size': 100, 'uploadedAt': '2026-12-03T00:00:00Z', 'uploadedBy': 'account'}]

@@ -754,8 +754,8 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                             <span className="pt-viewer-tools-sep" />
                         </>
                     )}
-                    <button type="button" onClick={() => rotate(-90)} aria-label="Rotate left"><ArrowUturnLeftIcon /></button>
-                    <button type="button" onClick={() => rotate(90)} aria-label="Rotate right"><ArrowUturnRightIcon /></button>
+                    <button type="button" data-ro="" onClick={() => rotate(-90)} aria-label="Rotate left"><ArrowUturnLeftIcon /></button>
+                    <button type="button" data-ro="" onClick={() => rotate(90)} aria-label="Rotate right"><ArrowUturnRightIcon /></button>
                     {showFullResControl && (
                         <>
                             <span className="pt-viewer-tools-sep" />

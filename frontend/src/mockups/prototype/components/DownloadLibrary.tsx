@@ -53,12 +53,12 @@ const DownloadLibrary: React.FC = () => {
                 {busy ? (
                     <button type="button" className="btn" onClick={() => download.stop()}>Pause download</button>
                 ) : (
-                    <button type="button" className="btn" onClick={() => void download.start()}>
+                    <button data-ro="" type="button" className="btn" onClick={() => void download.start()}>
                         {folder && status !== 'done' ? `Resume download to “${folder}”` : 'Download library'}
                     </button>
                 )}
                 {!busy && folder && (
-                    <button type="button" className="btn-link muted" onClick={() => void download.start(true)}>
+                    <button data-ro="" type="button" className="btn-link muted" onClick={() => void download.start(true)}>
                         Choose another folder
                     </button>
                 )}

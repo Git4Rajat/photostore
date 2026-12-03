@@ -110,6 +110,12 @@ class FakeTable:
             pk = pk.replace("''", "'")
             return self._project([dict(row) for (p, key), row in sorted(self.rows.items())
                                   if p == pk and lower <= key < upper], select)
+        # Partition-range scan (the platform overview reads every 'lib:' partition).
+        match = re.fullmatch(r"PartitionKey ge '([^']*)' and PartitionKey lt '([^']*)'", filter_str.strip())
+        if match:
+            lower, upper = match.groups()
+            return self._project([dict(row) for (p, _), row in sorted(self.rows.items())
+                                  if lower <= p < upper], select)
         # Cleanup scans filename ownership by library RowKey across partitions.
         match = re.fullmatch(r"RowKey eq '((?:[^']|'')*)'", filter_str.strip())
         if match:
