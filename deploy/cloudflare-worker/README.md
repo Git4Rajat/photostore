@@ -24,8 +24,12 @@ cache after each deploy** (Caching, Purge Everything).
 3. **Settings, Domains & Routes, Add, Route:** `app.<domain>/*` on your zone.
    Set the **failure mode to "Fail open (proceed)"** so requests still reach the
    app if the Worker cannot run.
-4. **Caching, Cache Rules:** change the `app.` rule to **Bypass cache**, so the
-   Worker's requests reach the app. Hashed JS/CSS are still cached by default.
+4. **Caching, Cache Rules:** **delete (or disable) any Cache Rule for the web
+   hostname**, including a TTL rule or a "Bypass cache" rule. A rule matching the
+   whole hostname also catches the hashed JS/CSS files, which Cloudflare otherwise
+   caches by default for a year; bypassing them sends every asset to the app and
+   wakes it (measured: about 4 s per asset on a fresh browser). The Worker's own
+   requests to the app do not need a bypass: HTML is never cached by default.
    Leave the API hosts on **Bypass cache**.
 5. **Purge Everything.**
 

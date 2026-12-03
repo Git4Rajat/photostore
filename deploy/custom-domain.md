@@ -91,8 +91,9 @@ copy as fresh for longer instead.
 
 **Recommended: the edge-cache Worker** ([`deploy/cloudflare-worker/`](cloudflare-worker/README.md)).
 It serves the cached page at once and refreshes it in the background, so a visit
-after any quiet period never waits for the app. With it, set the `app.` Cache Rule
-to **Bypass cache** instead of the TTL rule below.
+after any quiet period never waits for the app. With it, **delete the `app.` Cache
+Rule** (do not bypass the hostname: that also stops Cloudflare caching the JS/CSS
+assets and every asset request then wakes the app).
 
 **Simpler alternative without a Worker:** add a **Cache Rule** for the `app.` hostname:
 - **Cache eligibility:** Eligible for cache.
