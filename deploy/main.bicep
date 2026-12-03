@@ -49,13 +49,13 @@ param emailDataLocation string = 'Europe'
 param processingMode string = 'backend'
 
 @description('Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest.')
-param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:ed6364a2491e816d31edd9d0984a12e1da01cce0edef77e549719f80bcb93b36'
+param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:846dc0775302895b8daf7638cd5f30a99bb7b3261c412f0ed68c9d7695c3666d'
 
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
-param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:3a7e7addd8c04c36603bb40a1570e99102da0282f9aef7645707fd7ec8af76dd'
+param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:d3227c91155e9d894f2c24499d80dc432583271e5a1c342e68ff899ca1202c72'
 
 @description('Public vision (server-side image processing) image. Only pulled/deployed when processingMode is "backend" or "both". Same digest-pinning guidance as coreImage applies.')
-param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:9f302de853b8e4b6d0d04e64f28e1389dd80f5905df4c9921b162379f12c6d52'
+param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:4132ab3b0f91ead5d5a8ffaab7899ebd7998934430d54727d06d30836e5b4c70'
 
 @description('Quota in GiB for the dedicated clustering FAISS checkpoint SMB share. Local SQLite/work files remain on ephemeral storage.')
 @minValue(1)
@@ -96,11 +96,11 @@ param enableWaveExecution bool = true
 @description('Enroll newly created empty libraries only. Existing libraries never change ownership.')
 param enableNewWaveLibraries bool = true
 @description('Exact-image capability ID. Fresh wave activation requires the seeded release certificate; never leave empty.')
-param waveCapabilityId string = 'c81efbac48fa60db316509e750033ac0fda0a5cac47040c990d879e316636f79'
+param waveCapabilityId string = 'bcb43b6095b69678fd753feb0b635ba177200a11a7404f387df2e208887a443e'
 @description('Earlier release certificates this release may replace in place (set by the release pin job).')
-param waveCompatibleCapabilities string = 'a85e66f2d8414938f981fe929a6ff12521eb9f9f70cee937a097f3e300da04ed,8e74d205a0077bb724a269cb3adbf5bf24134ba40a08fddc238010f91ce7fed7,4ae7540ca717859ce48dfd682d8810aecef9ce2bdaa2731ee83b7c5b26702867,068c935a6f1e896d0afab944a2fddfbb4a0d4a5bc948200a2c3995f3bc72b32b,b1116947eb60991a9c1015cadd850d97fff746aaddf9edfd782028313848891d,c91b9d9229ac155b5becf0f190da72c27bba5508681c02616614b08040a8377e,862e75c88a42c531ef347fb09da4d8e16bdf534255c356318d155e3538c7bf7d,f6d339928c8a4584e0ad03e0355d3112fccddb68ab984e6d21c1ec12cd4e655c'
+param waveCompatibleCapabilities string = 'c81efbac48fa60db316509e750033ac0fda0a5cac47040c990d879e316636f79,a85e66f2d8414938f981fe929a6ff12521eb9f9f70cee937a097f3e300da04ed,8e74d205a0077bb724a269cb3adbf5bf24134ba40a08fddc238010f91ce7fed7,4ae7540ca717859ce48dfd682d8810aecef9ce2bdaa2731ee83b7c5b26702867,068c935a6f1e896d0afab944a2fddfbb4a0d4a5bc948200a2c3995f3bc72b32b,b1116947eb60991a9c1015cadd850d97fff746aaddf9edfd782028313848891d,c91b9d9229ac155b5becf0f190da72c27bba5508681c02616614b08040a8377e,862e75c88a42c531ef347fb09da4d8e16bdf534255c356318d155e3538c7bf7d'
 @description('Source commit of the pinned release (set by the release pin job).')
-param waveSourceCommit string = '10213185b388547843586c1fc6fa9061bd8b4939'
+param waveSourceCommit string = 'a3a36aca7381b1058f25ef97740bb8abd1272eff'
 param waveBootstrapPending bool = false
 param semanticTextEmbeddingEnabled bool = false
 @description('Serve gallery pages from each library database (tile rows) instead of one table read per photo. Off by default; settled photos only, and a photo changed on the serving replica in the last 10 minutes is read live. Libraries built before this release must rebuild their database first.')
