@@ -226,8 +226,8 @@ const SharingPage: React.FC = () => {
                                             <b>{r.libraryName || 'A shared library'}</b>
                                             <span>{r.invitedBy ? `From ${r.invitedBy} · ` : ''}{inviteEnds(r.expiresAt)}</span>
                                         </span>
-                                        <button type="button" className="mock-link" onClick={() => void answerInvite(r, true)}>Join</button>
-                                        <button type="button" className="mock-link muted" onClick={() => void answerInvite(r, false)}>Decline</button>
+                                        <button type="button" className="btn-link" onClick={() => void answerInvite(r, true)}>Join</button>
+                                        <button type="button" className="btn-link muted" onClick={() => void answerInvite(r, false)}>Decline</button>
                                     </div>
                                 ))}
                             </div>
@@ -244,8 +244,8 @@ const SharingPage: React.FC = () => {
                                 {m.isOwner && <span className="member-badge owner">Owner</span>}
                                 {isOwner && !m.isOwner && !m.isSelf && (
                                     <>
-                                        <button data-ro="" type="button" className="mock-link muted" onClick={() => void makeOwner(m.userId, m.email || m.userId)}>Make owner</button>
-                                        <button data-ro="" type="button" className="mock-link muted" onClick={() => void confirmRemove(m.userId, m.email || m.userId)}>Remove</button>
+                                        <button data-ro="" type="button" className="btn-link muted" onClick={() => void makeOwner(m.userId, m.email || m.userId)}>Make owner</button>
+                                        <button data-ro="" type="button" className="btn-link muted" onClick={() => void confirmRemove(m.userId, m.email || m.userId)}>Remove</button>
                                     </>
                                 )}
                             </div>
@@ -263,7 +263,7 @@ const SharingPage: React.FC = () => {
                                             <b>{p.email}</b>
                                             <span>{p.targetType === 'fresh' ? 'Their own library' : `Joining ${name}`} · {inviteEnds(p.expiresAt)}</span>
                                         </span>
-                                        {isOwner && <button data-ro="" type="button" className="mock-link muted" onClick={() => revokeInvite(p.inviteId)}>Cancel invite</button>}
+                                        {isOwner && <button data-ro="" type="button" className="btn-link muted" onClick={() => revokeInvite(p.inviteId)}>Cancel invite</button>}
                                     </div>
                                 ))}
                             </div>

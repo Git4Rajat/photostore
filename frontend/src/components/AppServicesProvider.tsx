@@ -366,6 +366,8 @@ interface AppServicesContextValue {
     ipworkActive: boolean;
     ipworkStatusLabel: string;
     libraryIndexReady: boolean | null;
+    /** The phone's picker is still handing over a large selection; the upload dock shows it as a live card. */
+    pickerWaitNotice: boolean;
 }
 
 export type BrowserProcessingAction = 'preview' | 'thumbnails' | 'exif' | 'ocr' | 'vision' | 'map' | 'faces';
@@ -6508,6 +6510,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         ipworkActive,
         ipworkStatusLabel,
         libraryIndexReady,
+        pickerWaitNotice,
     }), [
         notifications,
         unreadCount,
@@ -6552,21 +6555,12 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         ipworkActive,
         ipworkStatusLabel,
         libraryIndexReady,
+        pickerWaitNotice,
     ]);
 
     return (
         <AppServicesContext.Provider value={value}>
             {children}
-            {pickerWaitNotice && (
-                <div className="app-toast-stack" role="status" aria-live="polite">
-                    <div className="app-toast is-visible">
-                        <span className="app-toast__text">
-                            Your device is still preparing the photos you selected. Large selections can take a few
-                            minutes before the upload starts. Please wait and don&apos;t tap Add again.
-                        </span>
-                    </div>
-                </div>
-            )}
             <input
                 ref={uploadInputRef}
                 type="file"

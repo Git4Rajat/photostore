@@ -1,5 +1,5 @@
 import IndexBuildBar from './components/IndexBuildBar';
-import UploadDock from './components/UploadDock';
+import UploadDock, { PickerWaitCard } from './components/UploadDock';
 import ProcessingDock from './components/ProcessingDock';
 import { WidgetStackProvider } from './components/WidgetStack';
 import { clearLocalSortIndexRemovals, invalidateLocalSortIndex, removeLocalSortIndexRows } from '../../services/localSortIndex';
@@ -327,6 +327,7 @@ const Shell: React.FC<{ onSignOut: () => void }> = ({ onSignOut }) => {
                         </div>
                         <MobileTabbar />
                         <WidgetStackProvider>
+                            <PickerWaitCard />
                             <UploadDock />
                             <ProcessingDock />
                         </WidgetStackProvider>
