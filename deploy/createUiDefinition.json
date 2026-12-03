@@ -212,6 +212,26 @@
           "hideConfirmation": true
         },
         "visible": "[not(empty(basics('customDomain')))]"
+      },
+      {
+        "name": "emailCustomDomain",
+        "type": "Microsoft.Common.TextBox",
+        "label": "Email sender domain (optional)",
+        "defaultValue": "",
+        "toolTip": "Send password-recovery and invitation email from your own domain, e.g. example.com or mail.example.com. Leave empty to keep the Azure-managed sender. First deployment creates the domain and outputs the DNS records (emailDnsRecords); add them, verify, then deploy again with the box below ticked.",
+        "constraints": {
+          "required": false,
+          "regex": "^$|^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$",
+          "validationMessage": "Enter a domain such as mail.example.com, lowercase, without https://."
+        },
+        "visible": true
+      },
+      {
+        "name": "emailCustomDomainLink",
+        "type": "Microsoft.Common.CheckBox",
+        "label": "Second deployment: send from the email domain",
+        "toolTip": "Leave unticked on the first deployment. Tick on the second, once the DNS records are added and the domain shows as verified.",
+        "visible": "[not(empty(basics('emailCustomDomain')))]"
       }
     ],
     "steps": [],
@@ -226,7 +246,9 @@
       "customDomain": "[basics('customDomain')]",
       "customDomainBind": "[and(not(empty(basics('customDomain'))), basics('customDomainBind'))]",
       "restrictToCloudflare": "[and(not(empty(basics('customDomain'))), basics('restrictToCloudflare'))]",
-      "originAuthSecret": "[if(empty(basics('customDomain')), '', basics('originAuthSecret'))]"
+      "originAuthSecret": "[if(empty(basics('customDomain')), '', basics('originAuthSecret'))]",
+      "emailCustomDomain": "[basics('emailCustomDomain')]",
+      "emailCustomDomainLink": "[and(not(empty(basics('emailCustomDomain'))), basics('emailCustomDomainLink'))]"
     }
   }
 }

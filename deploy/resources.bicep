@@ -128,6 +128,11 @@ param customDomain string = ''
 @description('Custom-domain deployment phase. false: add the hostnames unbound and create the free managed certificates (the DNS records must already exist). true: bind the certificates. Deploy once with false, then again with true.')
 param customDomainBind bool = false
 
+@description('Send email (password recovery, invitations) from your own domain, e.g. example.com or mail.example.com. Empty keeps the Azure-managed sender. Phase 1 creates the domain in Azure Communication Services and outputs the DNS records to add; once they are verified, deploy again with emailCustomDomainLink true.')
+param emailCustomDomain string = ''
+@description('Email domain phase. false: create the domain and output its DNS records. true: link the verified domain and send from DoNotReply@<emailCustomDomain>.')
+param emailCustomDomainLink bool = false
+
 @description('Only accept traffic that comes through Cloudflare: the apps allow only Cloudflare IPv4 ranges at the ingress. Turn on after the custom domain works behind the proxy. Direct hits on the Azure addresses are then refused.')
 param restrictToCloudflare bool = false
 @description('Shared secret that a Cloudflare Transform Rule adds as the X-Origin-Auth request header; the apps refuse requests without it. Empty disables the check. Letters, digits, dash and underscore only.')
@@ -308,17 +313,41 @@ resource emailSenderUsername 'Microsoft.Communication/emailServices/domains/send
   }
 }
 
+// Optional own-domain sender. Customer-managed domains must be verified (DNS
+// records, then an initiateVerification call per record type) before they can
+// be linked, hence the two phases; the managed domain stays linked as a fallback.
+var emailCustomDomainEnabled = !empty(emailCustomDomain)
+
+resource emailCustomDomainResource 'Microsoft.Communication/emailServices/domains@2023-04-01' = if (emailCustomDomainEnabled) {
+  parent: emailService
+  name: emailCustomDomain
+  location: 'global'
+  properties: {
+    domainManagement: 'CustomerManaged'
+    userEngagementTracking: 'Disabled'
+  }
+}
+
+resource emailCustomSenderUsername 'Microsoft.Communication/emailServices/domains/senderUsernames@2023-04-01' = if (emailCustomDomainEnabled) {
+  parent: emailCustomDomainResource
+  name: 'DoNotReply'
+  properties: {
+    username: 'DoNotReply'
+    displayName: 'Keepsake'
+  }
+}
+
 resource communicationService 'Microsoft.Communication/communicationServices@2023-04-01' = {
   name: communicationServiceName
   location: 'global'
   properties: {
     dataLocation: emailDataLocation
-    linkedDomains: [ emailDomain.id ]
+    linkedDomains: emailCustomDomainEnabled && emailCustomDomainLink ? [ emailDomain.id, emailCustomDomainResource.id ] : [ emailDomain.id ]
   }
 }
 
-// Sender address on the auto-provisioned managed domain.
-var acsSenderAddress = 'DoNotReply@${emailDomain.properties.fromSenderDomain}'
+// Sender address: the custom domain once linked, else the auto-provisioned managed domain.
+var acsSenderAddress = emailCustomDomainEnabled && emailCustomDomainLink ? 'DoNotReply@${emailCustomDomain}' : 'DoNotReply@${emailDomain.properties.fromSenderDomain}'
 var acsConnectionString = communicationService.listKeys().primaryConnectionString
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
@@ -2350,3 +2379,9 @@ output archiveUrl string = archivePublicUrl
 
 @description('TXT value for the asuid.<host> DNS records that prove domain ownership when adding custom domains.')
 output customDomainVerificationId string = managedEnvironment.properties.customDomainConfiguration.customDomainVerificationId
+
+@description('DNS records (domain, SPF, DKIM, DKIM2) to add for the custom email domain. Empty without emailCustomDomain.')
+output emailDnsRecords object = emailCustomDomainEnabled ? any(emailCustomDomainResource.properties.verificationRecords) : {}
+
+@description('Name of the Azure Communication Services email service, for the domain verification calls.')
+output emailServiceName string = emailService.name
