@@ -11,7 +11,7 @@ import type { PageId, Route, RouteParams } from './types';
  * siblings, so this never collides with those.
  */
 const PAGE_IDS: readonly PageId[] = [
-    'ask', 'gallery', 'albums', 'people', 'person', 'explore', 'sharing', 'tools', 'trash', 'additional',
+    'ask', 'gallery', 'albums', 'people', 'person', 'explore', 'sharing', 'tools', 'trash', 'additional', 'admin',
 ];
 
 const isPageId = (value: string): value is PageId => (PAGE_IDS as readonly string[]).includes(value);

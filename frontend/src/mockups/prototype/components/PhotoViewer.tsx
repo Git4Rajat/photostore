@@ -15,6 +15,7 @@ import { AddToAlbumMenu, AddToAlbumSheet } from './AddToAlbumMenu';
 import { confirmDeleteItems } from './confirmDelete';
 import ViewerShell from './ViewerShell';
 import { useStore, isVideoFilename } from '../store';
+import { useReadOnly } from '../readOnlyState';
 import { useMainMedia, useVideoSource, downloadPhoto, fetchPhotoMetadata, preloadMediaAccessUrls, useLiveClipSource } from '../media';
 import type { PhotoMetadata } from '../media';
 import { captureWallClock } from '../../../utils/captureDate';
@@ -58,6 +59,7 @@ const formatShutterSpeed = (exposureTime?: string): string | null => {
 /** Full-screen photo viewer with a persistent action bar, prev/next, keyboard,
  *  rotate + zoom controls, an EXIF/location info panel, and on-demand full-res. */
 const PhotoViewer: React.FC = () => {
+    const readOnly = useReadOnly();
     const { viewer, photoById, openViewer, closeViewer, viewerStep, ratePhotos, toggleLike, applyPhotoRotation, savePhotoRotation, deletePhotos, navigate, toast, route, registerPhotos } = useStore();
 
     const live = useMemo(
@@ -246,13 +248,13 @@ const PhotoViewer: React.FC = () => {
             bar={(
                 <>
                 <div className="pt-vb-group center">
-                    <button type="button" className={`pt-vb-btn like${photo.liked ? ' on' : ''}`} aria-pressed={photo.liked} title="Like" onClick={() => toggleLike(photo.id)}>
+                    <button data-ro="" type="button" className={`pt-vb-btn like${photo.liked ? ' on' : ''}`} aria-pressed={photo.liked} title="Like" onClick={() => toggleLike(photo.id)}>
                         <Heart fill={photo.liked ? 'currentColor' : 'none'} /> <span>Like</span>
                     </button>
                     <Menu
                         align="right"
                         renderTrigger={(toggle) => (
-                            <button type="button" className={`pt-vb-btn rate${photo.rating ? ' on' : ''}`} title="Rate" onClick={toggle}>
+                            <button data-ro="" type="button" className={`pt-vb-btn rate${photo.rating ? ' on' : ''}`} title="Rate" onClick={toggle}>
                                 <StarIcon fill={photo.rating ? 'currentColor' : 'none'} /> <span>Rate</span>
                             </button>
                         )}
@@ -272,12 +274,12 @@ const PhotoViewer: React.FC = () => {
                         photoIds={[photo.id]}
                         align="right"
                         renderTrigger={(toggle) => (
-                            <button type="button" className="pt-vb-btn desk" title="Add to album" onClick={toggle}>
+                            <button data-ro="" type="button" className="pt-vb-btn desk" title="Add to album" onClick={toggle}>
                                 <AddToAlbumIcon /> <span>Album</span>
                             </button>
                         )}
                     />
-                    <button type="button" className="pt-vb-btn desk" title="Open in Workbench" onClick={() => navigate('tools', { filenames: photo.filename })}>
+                    <button data-ro="" type="button" className="pt-vb-btn desk" title="Open in Workbench" onClick={() => navigate('tools', { filenames: photo.filename })}>
                         <WorkbenchIcon /> <span>Workbench</span>
                     </button>
                     <Menu
@@ -291,10 +293,11 @@ const PhotoViewer: React.FC = () => {
                     >
                         {(close) => (
                             <div className="pt-more-menu">
+                                {readOnly && <p className="pt-ro-reason">Read-only for now. The administrator stopped this library.</p>}
                                 {/* Phones keep the bar to Like, Rate, Info and More; the rest live here. */}
-                                <button type="button" className="phone-only" onClick={() => { close(); setAlbumSheetOpen(true); }}>Add to album</button>
-                                <button type="button" className="phone-only" onClick={() => { close(); navigate('tools', { filenames: photo.filename }); }}>Open in Workbench</button>
-                                <button type="button" className="phone-only" onClick={() => { close(); startDownload(); }}>Download</button>
+                                <button data-ro="" type="button" className="phone-only" onClick={() => { close(); setAlbumSheetOpen(true); }}>Add to album</button>
+                                <button data-ro="" type="button" className="phone-only" onClick={() => { close(); navigate('tools', { filenames: photo.filename }); }}>Open in Workbench</button>
+                                <button data-ro="" type="button" className="phone-only" onClick={() => { close(); startDownload(); }}>Download</button>
                                 {route.page !== 'gallery' && (
                                     <button
                                         type="button"
@@ -313,7 +316,7 @@ const PhotoViewer: React.FC = () => {
                                         Show in Gallery
                                     </button>
                                 )}
-                                <button type="button" className="phone-only danger" onClick={() => { close(); void confirmDeleteItems(1).then((ok) => { if (ok) deletePhotos([photo.id]); }); }}>Delete</button>
+                                <button data-ro="" type="button" className="phone-only danger" onClick={() => { close(); void confirmDeleteItems(1).then((ok) => { if (ok) deletePhotos([photo.id]); }); }}>Delete</button>
                             </div>
                         )}
                     </Menu>
@@ -321,10 +324,10 @@ const PhotoViewer: React.FC = () => {
                 </div>
                 <div className="pt-vb-group right">
                     {/* Desktops show Download in the toolbar; phones keep it under More. */}
-                    <button type="button" className="pt-vb-btn wide-only" title="Download original" onClick={startDownload}>
+                    <button data-ro="" type="button" className="pt-vb-btn wide-only" title="Download original" onClick={startDownload}>
                         <DownloadIcon /> <span>Download</span>
                     </button>
-                    <button type="button" className="pt-vb-btn desk" title="Delete" onClick={() => void confirmDeleteItems(1).then((ok) => { if (ok) deletePhotos([photo.id]); })}>
+                    <button data-ro="" type="button" className="pt-vb-btn desk" title="Delete" onClick={() => void confirmDeleteItems(1).then((ok) => { if (ok) deletePhotos([photo.id]); })}>
                         <TrashIcon /> <span>Delete</span>
                     </button>
                 </div>

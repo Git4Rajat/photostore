@@ -261,6 +261,7 @@ worker_logger = logging.getLogger(__name__)
 import album_store
 import grid_images
 import share_snapshot
+import cost_estimate
 import perf_instrumentation
 import table_scan
 import storage_utils as storage_utils_module
@@ -3064,7 +3065,179 @@ def _require_library_context(require_auth: bool = False):
             return None, None, (jsonify({'error': 'You no longer have access to this library.'}), 403)
 
     g.upload_session_library = library_id
+    blocked = _library_suspension_block(library_id)
+    if blocked is not None:
+        return None, None, blocked
     return user_id, library_id, None
+
+
+# -- Stopped (suspended) libraries ---------------------------------------------
+# A platform admin can stop a library: its members keep read-only access at
+# preview size, and every change, upload and download is refused until it is
+# resumed. Enforced here, in the one access check every library route passes
+# through, so a new write route is covered without remembering to opt in.
+_SUSPENSION_CACHE_SECONDS = 15
+_suspension_cache: Dict[str, Tuple[float, Optional[Dict]]] = {}
+_suspension_cache_lock = threading.Lock()
+
+# Non-GET routes that only read, or that tidy up work already under way.
+_SUSPENDED_ALLOWED_WRITES = frozenset({
+    'auth.auth_change_password',
+    'auth.auth_logout',
+    'auth.auth_logout_all',
+    'library.library_switch',
+    # Members may always walk away from a stopped library.
+    'library.library_leave',
+    'library.library_invite_accept',
+    # Joining or declining another library's invitation; the target is checked on its own.
+    'library.library_invitation_accept',
+    'library.library_invitation_decline',
+    'library.platform_library_suspend',
+    'library.platform_library_resume',
+    'photos.lookup_photos_batch',
+    'photos.photo_access_url_batch',
+    'index_events.negotiate_index_events',
+    'system.client_perf_report',
+    'upload_sessions.acknowledge_upload_notice',
+    'upload_sessions.dismiss_processing',
+    'upload_sessions.reconcile_upload_sessions',
+    # Processing of photos that were already uploaded is left to finish.
+    'upload.upload_processing_claim',
+    'upload.upload_processing_claim_batch',
+    'upload.upload_processing_heartbeat',
+    'upload.upload_processing_release',
+    'upload.upload_client_processing_results',
+    'upload.upload_telemetry',
+    'upload.cancel_uploads',
+    'upload.cleanup_abandoned_uploads',
+})
+# GET routes that hand out whole files.
+_SUSPENDED_BLOCKED_READS = frozenset({
+    'photos.proxy_image',
+    'photos.proxy_raw_full_preview',
+    'library_operations.library_download_status',
+    'library_operations.library_export_manifest_page',
+    'library_operations.library_download_manifest',
+    'library_operations.library_download_token',
+    'library_operations.library_download_info',
+})
+
+
+def _library_suspension(library_id: str, *, fresh: bool = False) -> Optional[Dict]:
+    """The library's Stop state, cached briefly per process: a Stop or Resume
+    takes effect everywhere within _SUSPENSION_CACHE_SECONDS. ``fresh`` reads
+    storage, for background jobs that must not act on a stale answer."""
+    if library_store is None or not library_id:
+        return None
+    now = time.monotonic()
+    with _suspension_cache_lock:
+        cached = _suspension_cache.get(library_id)
+    if cached and not fresh and now - cached[0] < _SUSPENSION_CACHE_SECONDS:
+        return cached[1]
+    try:
+        meta = library_store._get_checked(library_store.libraries, 'library', str(library_id)) or {}
+    except Exception:
+        app.logger.warning('Suspension lookup failed for %s', library_id, exc_info=True)
+        # Keep the last known state through a storage blip rather than guessing.
+        return cached[1] if cached else None
+    state = library_utils.suspension_snapshot(meta)
+    with _suspension_cache_lock:
+        _suspension_cache[library_id] = (now, state)
+    return state
+
+
+def _forget_library_suspension(library_id: str) -> None:
+    with _suspension_cache_lock:
+        _suspension_cache.pop(library_id, None)
+
+
+def _library_suspended_response():
+    return jsonify({
+        'error': 'This library has been stopped by the administrator. You can view photos, but not change or download anything.',
+        'code': 'library_suspended',
+    }), 423
+
+
+def _library_suspension_block(library_id: str):
+    """423 for a change or a file download in a stopped library, else None."""
+    if not has_request_context():
+        return None
+    endpoint = request.endpoint or ''
+    if request.method in ('GET', 'HEAD', 'OPTIONS'):
+        if endpoint not in _SUSPENDED_BLOCKED_READS:
+            return None
+    elif endpoint in _SUSPENDED_ALLOWED_WRITES:
+        return None
+    if _library_suspension(library_id) is None:
+        return None
+    return _library_suspended_response()
+
+
+def _library_is_suspended(library_id: str) -> bool:
+    return _library_suspension(library_id) is not None
+
+
+# -- Per-library cost estimate ----------------------------------------------------
+_COST_ESTIMATE_CACHE_SECONDS = 600
+_cost_estimate_cache: Dict[str, Tuple[float, Dict]] = {}
+_cost_estimate_lock = threading.Lock()
+
+
+def _library_cost_rows(library_id: str) -> List[Dict]:
+    """Size, upload date and state of every photo row. The cached listing index
+    when it is current; otherwise one narrow scan of the library's partition."""
+    try:
+        listing = get_user_listing_index(library_id, allow_sync_build=False)
+    except Exception:
+        listing = None
+    if listing is not None:
+        return list(listing.get('rows') or [])
+    if metadata_table_client is None:
+        return []
+    return list(metadata_table_client.query_entities(
+        f"PartitionKey eq '{_escape_odata(library_id)}'",
+        select=['RowKey', 'size', 'uploadedAt', 'processing_state']))
+
+
+def _library_cost_estimate(library_id: str) -> Dict:
+    """This month's upper-end cost estimate for a library, cached for ten minutes."""
+    now = time.monotonic()
+    with _cost_estimate_lock:
+        cached = _cost_estimate_cache.get(library_id)
+    if cached and now - cached[0] < _COST_ESTIMATE_CACHE_SECONDS:
+        return cached[1]
+    result = cost_estimate.estimate(_library_cost_rows(library_id))
+    with _cost_estimate_lock:
+        _cost_estimate_cache[library_id] = (now, result)
+    return result
+
+
+def _sync_share_snapshots_for_suspension(library_id: str, *, suspended: bool) -> int:
+    """Static share pages are served straight from storage, so Stop takes them
+    down and Resume queues them to be built again. Returns albums affected."""
+    if not share_snapshot.enabled() or albums_table_client is None or not library_id:
+        return 0
+    affected = 0
+    try:
+        rows = list(albums_table_client.query_entities(f"PartitionKey eq '{_escape_odata(library_id)}'"))
+    except Exception:
+        worker_logger.warning('Share snapshot suspension sync failed for %s', library_id, exc_info=True)
+        return 0
+    for row in rows:
+        entity = dict(row)
+        try:
+            if suspended:
+                token = str(entity.get('shareSnapshotToken') or '')
+                if token:
+                    _revoke_share_snapshot(token, library_id, str(entity.get('RowKey') or ''))
+                    _set_share_snapshot_marker(entity, '', '')
+                    affected += 1
+            elif share_snapshot.eligible(entity) and not _coerce_bool(entity.get('deleted')):
+                _sync_share_snapshot(entity)
+                affected += 1
+        except Exception:
+            worker_logger.warning('Share snapshot suspension sync failed for album %s', entity.get('RowKey'), exc_info=True)
+    return affected
 
 
 def _is_safe_path_segment(name: str) -> bool:
@@ -3117,9 +3290,20 @@ def _require_user_id(require_auth: bool = False):
 
 
 def _resolve_user_role(user_id: str) -> str:
-    """Role lookup for the authenticated identity (admin allow-list only)."""
+    """Role lookup for the authenticated identity: the OWNER_EMAIL account is
+    the platform admin, plus anyone on the ADMIN_USER_IDS allow-list."""
     if user_id and str(user_id).strip().lower() in ADMIN_USER_IDS:
         return 'admin'
+    if not user_id:
+        return ''
+    if AUTH_MODE == 'password':
+        # The seeded owner always has this fixed id; other accounts get random ones.
+        return 'admin' if str(user_id) == password_auth.OWNER_USER_ID else ''
+    owner_email = library_utils.normalize_email(OWNER_EMAIL)
+    if owner_email and library_store is not None:
+        account = library_store.get_user(str(user_id)) or {}
+        if library_utils.normalize_email(account.get('email')) == owner_email:
+            return 'admin'
     return ''
 
 
@@ -9619,7 +9803,8 @@ def _run_share_snapshot_job(payload: Dict) -> None:
         worker_logger.info('share snapshot deleted: album=%s files=%d', album_id, removed)
         return
     entity = _load_album_entity(user_id, album_id)
-    if not entity or not share_snapshot.eligible(entity) or _coerce_bool(entity.get('deleted')):
+    if (not entity or not share_snapshot.eligible(entity) or _coerce_bool(entity.get('deleted'))
+            or _library_suspension(user_id, fresh=True) is not None):
         stale = str((entity or {}).get('shareSnapshotToken') or '')
         if stale:
             share_snapshot.delete(container, stale)
@@ -10380,6 +10565,15 @@ a {{
 
 
 def _find_public_album_by_token(token: str) -> Optional[Dict]:
+    """The public album a share token opens, or None. A stopped library's links
+    show as unavailable until it is resumed; the tokens themselves are kept."""
+    entity = _find_album_by_share_token(token)
+    if entity is not None and _library_is_suspended(str(entity.get('PartitionKey') or '')):
+        return None
+    return entity
+
+
+def _find_album_by_share_token(token: str) -> Optional[Dict]:
     if not albums_table_client or not token:
         return None
     index_row = None

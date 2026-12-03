@@ -57,6 +57,27 @@ export interface MineResponse {
     libraries: LibrarySummary[];
     maxMembers: number;
     cleanupInfo?: CleanupInfo;
+    // The deployment's owner account: may list every library (getPlatformLibraries).
+    isPlatformAdmin?: boolean;
+    // Non-zero while the administrator has stopped the active library (read-only, no downloads).
+    suspendedAt?: number;
+}
+
+export interface LibrarySuspension {
+    suspendedAt: number;
+    suspendedBy: string;
+    reason: string;
+}
+
+export interface PlatformLibrary {
+    libraryId: string;
+    name: string;
+    ownerUserId: string;
+    ownerEmail: string;
+    createdAt: number;
+    members: { userId: string; email: string; isOwner: boolean; joinedAt: number }[];
+    cleanupInfo?: CleanupInfo;
+    suspension?: LibrarySuspension | null;
 }
 
 export interface InviteInfo {
@@ -113,6 +134,58 @@ export const getMine = async (): Promise<MineResponse> => {
     }
     return response.json();
 };
+
+// Platform admin only: every library on this deployment with its owner and members.
+export const getPlatformLibraries = async (): Promise<PlatformLibrary[]> => {
+    const response = await authedFetch('/api/library/all');
+    if (!response.ok) {
+        throw new Error(await parseError(response, 'Could not load libraries.'));
+    }
+    return (await response.json()).libraries ?? [];
+};
+
+// Platform admin only: stop a library (read-only for its members, no downloads) or resume it.
+export const setLibraryStopped = async (
+    libraryId: string,
+    stopped: boolean,
+    reason = '',
+): Promise<LibrarySuspension | null> => {
+    const action = stopped ? 'suspend' : 'resume';
+    const response = await authedFetch(`/api/library/all/${encodeURIComponent(libraryId)}/${action}`, {
+        method: 'POST',
+        body: JSON.stringify(stopped ? { reason } : {}),
+    });
+    if (!response.ok) {
+        throw new Error(await parseError(response, stopped ? 'Could not stop the library.' : 'Could not resume the library.'));
+    }
+    return (await response.json()).suspension ?? null;
+};
+
+// Upper-end estimate of what a library costs to run this calendar month (transparency, not a bill).
+export interface LibraryCost {
+    month: string;
+    currency: string;
+    storage: { photos: number; originalBytes: number; billedBytes: number; cost: number };
+    upload: { photos: number; bytes: number; cost: number };
+    processing: { photos: number; cost: number };
+    total: number;
+}
+
+const fetchCost = async (path: string): Promise<LibraryCost> => {
+    const response = await authedFetch(path);
+    if (!response.ok) {
+        throw new Error(await parseError(response, 'Could not estimate costs.'));
+    }
+    return response.json();
+};
+
+// The owner's active library.
+export const getLibraryCost = (): Promise<LibraryCost> => fetchCost('/api/library/cost');
+
+// Platform admin only: any library.
+export const getPlatformLibraryCost = (libraryId: string): Promise<LibraryCost> => (
+    fetchCost(`/api/library/all/${encodeURIComponent(libraryId)}/cost`)
+);
 
 export const getMembers = async (): Promise<MembersResponse> => {
     const response = await authedFetch('/api/library/members');

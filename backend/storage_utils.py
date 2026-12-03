@@ -90,7 +90,7 @@ PHOTO_EMBEDDING_DIMENSION = 512
 # the live-measured cost this was added to fix.
 PHOTO_LIST_SELECT_FIELDS = [
     'PartitionKey', 'RowKey',
-    'size', 'lastModified', 'exifData', 'likedBy', 'processing_metadata',
+    'size', 'uploadedAt', 'lastModified', 'exifData', 'likedBy', 'processing_metadata',
     'rating', 'likes', 'tags', 'rotation',
     'latitude', 'longitude', 'address', 'locationCity', 'locationCountry',
     'exifCount', 'faceCount', 'peopleIds',

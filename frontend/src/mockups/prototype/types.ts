@@ -14,7 +14,8 @@ export type PageId =
     | 'sharing'
     | 'tools'
     | 'trash'
-    | 'additional';
+    | 'additional'
+    | 'admin';
 
 export interface Photo {
     id: string; // equals `filename` for real photos — the backend's stable key

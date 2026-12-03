@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Grid2x2 as LargePhotosIcon, Grid3x3 as SmallPhotosIcon } from 'lucide-react';
 import { useStore, isVideoFilename } from '../store';
+import { useReadOnly } from '../readOnlyState';
 import type { CaptureRange } from '../store';
 import { useAppServices } from '../../../components/AppServicesProvider';
 import { invalidateLocalSortIndex } from '../../../services/localSortIndex';
@@ -44,6 +45,7 @@ const GalleryPage: React.FC = () => {
         loadMorePhotos, reloadPhotos, totalPhotos, mediaFilter, setMediaFilter, galleryFilters, setGalleryRating, setGalleryLikedOnly, captureRange, setCaptureRange, timeline,
         route, focusPhoto, selectMode, setSelectMode, selection, clearSelection,
     } = useStore();
+    const readOnly = useReadOnly();
     const { requestUpload, startUpload, uploadActive, registerUploadCompletionHandler } = useAppServices();
     const [dragging, setDragging] = useState(false);
     // Four across on a phone, about eight on a desktop. A new storage key so
@@ -373,7 +375,7 @@ const GalleryPage: React.FC = () => {
                         Upload your first photos and Keepsake starts sorting faces, places and moments as they come in.
                     </p>
                     <div className="empty-state-action pt-arrive-actions">
-                        <button type="button" className="btn btn-primary" onClick={requestUpload}>
+                        <button data-ro="" type="button" className="btn btn-primary" onClick={requestUpload}>
                             <ArrowUpTrayIcon className="toolbar-icon" /> Upload photos
                         </button>
                         <button type="button" className="btn" onClick={() => navigate('sharing')}>
@@ -407,7 +409,7 @@ const GalleryPage: React.FC = () => {
                     {level === 'days' && filterBar}
                     <div className="pt-toolbar-actions">
                         {zoomControl}
-                        {level === 'days' && (
+                        {level === 'days' && !readOnly && (
                             <button type="button" className="pt-linkish" onClick={() => setSelectMode(true)}>
                                 Select
                             </button>

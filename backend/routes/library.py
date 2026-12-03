@@ -31,7 +31,100 @@ def library_mine():
         'libraries': app.library_store.list_user_libraries(account_id),
         'maxMembers': app.library_utils.MAX_LIBRARY_MEMBERS,
         'cleanupInfo': app.library_utils.cleanup_snapshot(app.library_store.get_library(active_library_id) or {}),
+        'isPlatformAdmin': app._resolve_user_role(account_id) == 'admin',
+        # Members only learn that the library is stopped; the admin's note stays private.
+        'suspendedAt': (app._library_suspension(active_library_id) or {}).get('suspendedAt', 0),
     })
+
+
+@library_bp.route('/api/library/all', methods=['GET'])
+def platform_libraries():
+    """Platform admin only: every library on this deployment, its owner and
+    members. Names and emails only; no access to anyone's photos."""
+    _library, error = app._require_admin(require_auth=True)
+    if error:
+        return error
+    if app.library_store is None:
+        return app.jsonify({'libraries': []})
+    try:
+        libraries = app.library_store.platform_overview()
+    except Exception:
+        app.app.logger.warning('Platform library overview failed', exc_info=True)
+        return app.jsonify({'error': 'Could not load libraries. Please retry shortly.'}), 503
+    return app.jsonify({'libraries': libraries})
+
+
+@library_bp.route('/api/library/cost', methods=['GET'])
+def library_cost():
+    """The owner's view: this month's upper-end cost estimate for the active library."""
+    _account_id, library_id, error = app._require_owner_context()
+    if error:
+        return error
+    try:
+        return app.jsonify(app._library_cost_estimate(library_id))
+    except Exception:
+        app.app.logger.warning('Cost estimate failed for %s', library_id, exc_info=True)
+        return app.jsonify({'error': 'Could not estimate costs right now. Please retry shortly.'}), 503
+
+
+@library_bp.route('/api/library/all/<library_id>/cost', methods=['GET'])
+def platform_library_cost(library_id: str):
+    """Platform admin: the same estimate for any library."""
+    _library, error = app._require_admin(require_auth=True)
+    if error:
+        return error
+    if app.library_store is None or not app.library_store.get_library(library_id):
+        return app.jsonify({'error': 'Library not found.'}), 404
+    try:
+        return app.jsonify(app._library_cost_estimate(library_id))
+    except Exception:
+        app.app.logger.warning('Cost estimate failed for %s', library_id, exc_info=True)
+        return app.jsonify({'error': 'Could not estimate costs right now. Please retry shortly.'}), 503
+
+
+def _platform_target_library(library_id: str):
+    """(admin_account_id, library_meta, None) for a platform admin acting on
+    another account's library, else (None, None, error_response)."""
+    account_id, _active, error = app._require_library_context(require_auth=True)
+    if error:
+        return None, None, error
+    if app._resolve_user_role(account_id) != 'admin':
+        return None, None, (app.jsonify({'error': 'Administrator privileges are required.'}), 403)
+    meta = app.library_store.get_library(library_id) if app.library_store is not None else None
+    if not meta:
+        return None, None, (app.jsonify({'error': 'Library not found.'}), 404)
+    if app.library_store.is_member(account_id, library_id):
+        # Stopping a library you belong to would also lock you out of it.
+        return None, None, (app.jsonify({'error': "You can't stop a library you are a member of."}), 409)
+    return account_id, meta, None
+
+
+@library_bp.route('/api/library/all/<library_id>/suspend', methods=['POST'])
+def platform_library_suspend(library_id: str):
+    """Platform admin: stop a library. Its members keep read-only, preview-size
+    access; uploads, downloads, deletes, clean and every edit are refused, and
+    its share links show as unavailable, until it is resumed."""
+    account_id, meta, error = _platform_target_library(library_id)
+    if error:
+        return error
+    data = app.request.get_json(silent=True) or {}
+    if not app.library_utils.suspension_snapshot(meta):
+        app.library_store.set_suspended(library_id, by_user_id=account_id, reason=str(data.get('reason') or '').strip())
+    app._forget_library_suspension(library_id)
+    app._sync_share_snapshots_for_suspension(library_id, suspended=True)
+    return app.jsonify({'libraryId': library_id, 'suspension': app._library_suspension(library_id, fresh=True)})
+
+
+@library_bp.route('/api/library/all/<library_id>/resume', methods=['POST'])
+def platform_library_resume(library_id: str):
+    account_id, meta, error = _platform_target_library(library_id)
+    if error:
+        return error
+    if app.library_utils.suspension_snapshot(meta):
+        app.library_store.clear_suspended(library_id, by_user_id=account_id)
+    app._forget_library_suspension(library_id)
+    app._sync_share_snapshots_for_suspension(library_id, suspended=False)
+    return app.jsonify({'libraryId': library_id, 'suspension': None})
 
 @library_bp.route('/api/library/members', methods=['GET'])
 def library_members():
@@ -217,6 +310,8 @@ def library_invitation_accept():
     invite = app.library_store.get_invite_for_email(library_id, invite_id, email)
     if not invite:
         return app.jsonify({'error': 'This invitation is no longer available.'}), 404
+    if app._library_is_suspended(library_id):
+        return app._library_suspended_response()
     if not app.library_store.is_member(account_id, library_id):
         if app.library_store.member_count(library_id) >= app.library_utils.MAX_LIBRARY_MEMBERS:
             return app.jsonify({'error': f'This library is now full (max {app.library_utils.MAX_LIBRARY_MEMBERS}).'}), 409
@@ -303,6 +398,8 @@ def library_invite_accept():
     email = app.library_utils.normalize_email(invite.get('emailNorm'))
     target_type = str(invite.get('targetType') or 'join')
     library_id = str(invite.get('PartitionKey') or '')
+    if target_type == 'join' and app._library_is_suspended(library_id):
+        return app._library_suspended_response()
 
     existing = app.library_store.get_user_by_email(email)
     if existing is not None:
