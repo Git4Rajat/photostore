@@ -148,6 +148,48 @@ figcaption b { display: block; color: var(--b-fg); font-size: 15px; margin-botto
 .btn.pri { background: var(--accent); color: var(--on-accent); }
 .btn.dan { background: var(--danger); color: var(--on-danger); }
 .btn.off { opacity: .45; }
+
+/* Tools */
+.ttabs { display: flex; gap: 2px; padding: 0 20px; border-bottom: 1px solid var(--line); margin-top: 6px; }
+.ttabs span { padding: 10px 14px; font-size: 14px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.ttabs .on { color: var(--fg); border-bottom-color: var(--accent); }
+.tl { margin: 0; background: var(--surface); border-radius: 16px; overflow: hidden; }
+.tl + .tl, .tl + .tsh, .tsh + .tl { margin-top: 0; }
+.tsh { font: 600 17px var(--font-display); padding: 18px 2px 8px; display: flex; align-items: baseline; justify-content: space-between; }
+.tsh small { font: 500 12.5px var(--font-ui); color: var(--muted); }
+.tsh.dan { color: var(--danger); }
+.tr { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.tr + .tr { border-top: 1px solid var(--line); }
+.tr .tt { flex: 1; min-width: 0; }
+.tr .tt b { display: block; font-size: 14px; font-weight: 600; }
+.tr .tt span { display: block; font-size: 12.5px; color: var(--muted); margin-top: 1px; line-height: 1.35; }
+.phone .tsh { padding-top: 12px; }
+.phone .tr { padding: 9px 14px; }
+.tr .ui { width: 36px; height: 36px; border-radius: 10px; background: var(--surface-2); display: grid; place-items: center; flex: none; color: var(--fg); }
+.tr .ui .i { width: 18px; height: 18px; }
+.tr.busy { background: var(--accent-soft); flex-wrap: wrap; }
+.tr.busy .prog { flex-basis: 100%; }
+.tr.dis { opacity: .5; }
+.pill.ok { background: var(--surface-2); color: var(--fg); display: inline-flex; align-items: center; gap: 4px; }
+.pill.ok .i { width: 12px; height: 12px; }
+.pill.run { background: var(--accent-soft); color: var(--accent); }
+.tstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tstats.d { grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.tstat { background: var(--surface); border-radius: 14px; padding: 12px 14px; }
+.tstat b { display: block; font: 600 24px/1.1 var(--font-display); }
+.tstat span { display: block; font-size: 12px; color: var(--muted); margin-top: 3px; }
+.tstat.bad b { color: var(--danger); }
+.tnote { background: var(--accent-soft); border-radius: 14px; padding: 12px 14px; font-size: 13.5px; line-height: 1.45; display: flex; gap: 10px; }
+.tnote .i { width: 18px; height: 18px; color: var(--accent); flex: none; margin-top: 1px; }
+.tbar { display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-top: 1px solid var(--line); background: var(--bg); flex: none; flex-wrap: wrap; }
+.tbar .chips { padding: 0; flex-wrap: wrap; }
+.tbar .grow { flex: 1; }
+.pbar { padding: 8px 14px 12px; border-top: 1px solid var(--line); background: var(--bg); flex: none; display: flex; flex-direction: column; gap: 8px; }
+.pbar .chips { padding: 0; overflow-x: auto; }
+.tarea { width: 100%; box-sizing: border-box; min-height: 64px; border-radius: 12px; background: var(--surface-2); border: 0; padding: 10px 12px; font: 13px var(--font-ui); color: var(--muted); }
+.tvr { font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+.tvr b { color: var(--fg); }
+.tvr .fx { color: var(--accent); font-weight: 600; }
 .btn.wide { width: 100%; }
 .ibtn { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); color: var(--fg); position: relative; flex: none; }
 .ibtn .i { width: 18px; height: 18px; }
@@ -818,7 +860,7 @@ figure.shot.md { width: 540px; }
   <div class="wrap">
     <div class="brand"><span class="mark"><svg class="i"><use href="#i-keep"/></svg></span>Keepsake <small>redesign</small></div>
     <nav class="nav" aria-label="Sections">
-      <a href="#system">System</a><a href="#gallery">Gallery</a><a href="#filter">Filter</a><a href="#albums">Albums</a><a href="#people">People</a><a href="#notifications">Notifications</a><a href="#invites">Invites</a><a href="#delete-library">Delete library</a><a href="#login">Sign in</a><a href="#upload">Upload</a><a href="#processing">After upload</a><a href="#upload-actions">Cancel &amp; retry</a><a href="#upload-resume">Pause &amp; resume</a><a href="#upload-story">Upload in the bell</a><a href="#stacked-widgets">Stacked widgets</a><a href="#floating-buttons">Floating buttons</a><a href="#emails">Emails</a><a href="#shared-static">Shared · instant</a><a href="#shared-full">Shared · full</a><a href="#desktop">Desktop</a>
+      <a href="#system">System</a><a href="#gallery">Gallery</a><a href="#filter">Filter</a><a href="#albums">Albums</a><a href="#people">People</a><a href="#notifications">Notifications</a><a href="#invites">Invites</a><a href="#delete-library">Delete library</a><a href="#login">Sign in</a><a href="#upload">Upload</a><a href="#processing">After upload</a><a href="#upload-actions">Cancel &amp; retry</a><a href="#upload-resume">Pause &amp; resume</a><a href="#upload-story">Upload in the bell</a><a href="#stacked-widgets">Stacked widgets</a><a href="#floating-buttons">Floating buttons</a><a href="#tools">Tools</a><a href="#emails">Emails</a><a href="#shared-static">Shared · instant</a><a href="#shared-full">Shared · full</a><a href="#desktop">Desktop</a>
     </nav>
     <button class="tbtn" id="theme" type="button"><svg class="i"><use href="#i-sun"/></svg><span>Light mode</span></button>
   </div>
@@ -3331,7 +3373,161 @@ figure.shot.md { width: 540px; }
     </div>
   </section>
 
-  <!-- ========== EMAILS ========== -->
+  <!-- ========== TOOLS ========== -->
+  <section class="sec" id="tools">
+    <div class="sec-head">
+      <h2>Tools</h2>
+      <p class="lede">The maintenance area for looking after a library. Today it is one page with five tabs, eight cards of status and thirteen repair cards with technical names. This groups it into five clear jobs, uses plain words, shows one state vocabulary and puts every risky action behind a confirmation that says what will happen.</p>
+    </div>
+    <div class="frames">
+      <figure class="shot" style="width:100%;max-width:900px">
+        <div style="background:var(--surface);border-radius:18px;box-shadow:var(--shadow),0 0 0 1px var(--line);padding:22px 24px;font-size:13.5px;line-height:1.5;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px 28px">
+          <div><b>What Tools is for</b><br>A maintenance area for the person who looks after the library: see whether everything has been processed, re-run what was missed, and repair what went wrong. It is not part of everyday browsing, so it stays out of the tabs and the sidebar and lives in the account menu, as today.</div>
+          <div><b>Five jobs, five places</b><br>Health (what is running and what is out of date), Workbench (re-run steps on photos you pick), Repair (library-wide fixes), History (what was run, with its result) and Diagnostics (why faces are not grouping). On desktop they are tabs. On a phone Tools opens to a list and each job is its own page, with a back button, so no screen needs a row of five tabs.</div>
+          <div><b>Plain words first</b><br>Every action says what it does in a sentence a family member could follow: “Re-run everything” instead of Backfill, “Search index” instead of vector index. The same names are used in History and in notifications.</div>
+          <div><b>One state vocabulary</b><br>Only three states, using the colours the app already has: Ready (quiet grey with a tick), Working (blue, with progress where it is known) and Needs attention (red: out of date, not built, failed). Idle is plain grey text. No new colours.</div>
+          <div><b>Actions that take time are live</b><br>The moment a button is pressed its row shows “Starting…”, then progress, then the result, and the same activity appears in the widget stack so it survives leaving the page. Other repair buttons are disabled while one runs. Single results (for example “Search index rebuilt”) are a short message. Everything lands in History.</div>
+          <div><b>Risk is visible</b><br>Library-wide repairs ask first and say how long they may take and whether they can be stopped. Purging is the only destructive action: it sits alone at the bottom under a red heading and its confirm button is red. Nothing else on the page is red unless something needs attention.</div>
+        </div>
+        <figcaption><b>Tools: the rules</b>The screens below follow these rules on desktop and phone. Who may see Tools (owners only, or also administrators) is a product decision and is not drawn here.</figcaption>
+      </figure>
+    </div>
+    <div class="sec-head" style="margin-top:44px"><h3 style="font:600 24px var(--font-display);margin:0">On a desktop browser</h3></div>
+    <div class="frames">
+      <figure class="shot xl">
+        <div class="scrollx"><div class="browser app"><div class="bbar"><i></i><i></i><i></i><div class="url"><svg class="i"><use href="#i-lock"/></svg>…/tools/health</div></div><div class="dapp" style="height:900px"><aside class="side" data-side="tools"></aside><div class="dmain" style="position:relative">
+              <div class="dtop" data-dtop></div>
+              <div class="dbody"><div class="dph"><h3>Tools<small>Keep your library healthy</small></h3></div>
+              <div class="ttabs"><span class="on">Health</span><span>Workbench</span><span>Repair</span><span>History</span><span>Diagnostics</span></div>
+              <div style="padding:16px 20px 20px;display:flex;flex-direction:column;gap:14px"><div class="cols" style="padding:0"><div><div class="tsh" style="padding-top:0">What is running</div>
+<div class="tl"><div class="tr"><span class="ui"><svg class="i"><use href="#i-users"/></svg></span><div class="tt"><b>Grouping faces into people</b><span>Starts by itself 5 minutes after faces are found</span></div><span class="pill mut">Idle</span></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-upload"/></svg></span><div class="tt"><b>Server processing</b><span>Makes thumbnails, tags and places after an upload</span></div><span class="pill run">Running · 214 left</span></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-sliders"/></svg></span><div class="tt"><b>Processing in this browser</b><span>Only used when the server is not doing it</span></div><span class="pill mut">Idle</span></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-clock"/></svg></span><div class="tt"><b>Background jobs</b><span></span></div><span class="pill run">2 active</span></div></div>
+<div class="tsh">Lists and search<small>Rebuild one if photos are missing from it</small></div>
+<div class="tl"><div class="tr"><span class="ui"><svg class="i"><use href="#i-photos"/></svg></span><div class="tt"><b>Photo order</b><span>Sorting by date</span></div><span class="pill ok"><svg class="i"><use href="#i-check"/></svg> Ready</span></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-search"/></svg></span><div class="tt"><b>Search</b><span>Words and tags</span></div><span class="pill ok"><svg class="i"><use href="#i-check"/></svg> Ready</span></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-albums"/></svg></span><div class="tt"><b>Albums</b><span>Which photo is in which album</span></div><span class="pill bad">Out of date</span> <span class="btn sm">Rebuild</span></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-users"/></svg></span><div class="tt"><b>People</b><span>Which person is in which photo</span></div><span class="pill bad">Not built</span> <span class="btn sm">Rebuild</span></div></div></div><div><div class="pcard"><h4>Do it now</h4>
+<div class="tr" style="padding:0"><div class="tt"><b>Process waiting photos</b><span>Starts by itself after an upload. Use this if photos are still waiting.</span></div><span class="btn sm">Process now</span></div>
+<div class="tr" style="padding:0;border-top:1px solid var(--line);padding-top:12px"><div class="tt"><b>Group faces now</b><span>Normally waits until faces go quiet for 5 minutes.</span></div><span class="btn sm">Group now</span></div>
+<div class="tr" style="padding:0;border-top:1px solid var(--line);padding-top:12px"><div class="tt"><b>Rebuild all lists</b><span>Photo order, search, albums and people.</span></div><span class="btn sm">Rebuild all</span></div></div>
+<div class="pcard"><h4>Re-run on the whole library</h4><span class="lbl" style="font-weight:500">Pick the steps to run again.</span>
+<div class="chips" style="padding:0;flex-wrap:wrap"><span class="chip">Preview</span><span class="chip">Thumbnails</span><span class="chip">Date &amp; camera</span><span class="chip on">Text in photos</span><span class="chip">Tags</span><span class="chip">Places</span><span class="chip on">Faces</span></div>
+<span class="btn pri wide">Run 2 steps on the whole library</span></div></div></div></div></div></div></div></div></div>
+        <figcaption><b>Desktop · Health</b>The first thing to see is whether anything needs attention: three short lists instead of eight cards. What is running is on the left, with the lists that can go out of date below it and a Rebuild button only where one is needed (Ready rows have none). The right column holds the actions people take most, then the re-run steps with plain names.</figcaption>
+      </figure><figure class="shot xl">
+        <div class="scrollx"><div class="browser app"><div class="bbar"><i></i><i></i><i></i><div class="url"><svg class="i"><use href="#i-lock"/></svg>…/tools/workbench</div></div><div class="dapp" style="height:600px"><aside class="side" data-side="tools"></aside><div class="dmain" style="position:relative">
+              <div class="dtop" data-dtop></div>
+              <div class="dbody"><div class="dph"><h3>Tools<small>Keep your library healthy</small></h3></div>
+              <div class="ttabs"><span>Health</span><span class="on">Workbench</span><span>Repair</span><span>History</span><span>Diagnostics</span></div>
+              <div style="padding:16px 20px 20px;display:flex;flex-direction:column;gap:14px"><p class="lbl" style="font-weight:500;margin:0">Search or sort your library, tick the photos you want, then re-run any step on them. </p>
+<div style="display:flex;gap:10px;align-items:center"><div class="field" style="flex:1;height:38px"><svg class="i"><use href="#i-search"/></svg><span style="color:var(--muted)">Find photos by name, place or tag</span></div><span class="btn sm"><svg class="i"><use href="#i-sliders"/></svg>Sort: Needs attention first</span><span class="btn sm"><svg class="i"><use href="#i-select"/></svg>Select all with a problem</span></div>
+<div class="g c8 dgrid" style="padding:0" data-tiles="aurora*S forest*s field*s tunnel shot*s notif portrait*S garden food snow fire wedding city memoji indoor notes"></div></div></div><div class="tbar"><b style="font-size:14px">3 selected</b><span class="chips"><span class="chip">Preview</span><span class="chip">Thumbnails</span><span class="chip">Date &amp; camera</span><span class="chip on">Text in photos</span><span class="chip">Tags</span><span class="chip">Places</span><span class="chip on">Faces</span></span><span class="grow"></span><span class="link" style="color:var(--muted)">Clear</span><span class="btn pri">Re-run 2 steps on 3 photos</span></div></div></div></div></div>
+        <figcaption><b>Desktop · Workbench</b>Selecting works as it does in the gallery: ticks, a dimmed photo and a blue outline. The action bar stays at the bottom, with the steps as chips and one blue button that says exactly what will happen, and it is disabled until something is selected. “Select all with a problem” saves ticking one by one.</figcaption>
+      </figure><figure class="shot xl">
+        <div class="scrollx"><div class="browser app"><div class="bbar"><i></i><i></i><i></i><div class="url"><svg class="i"><use href="#i-lock"/></svg>…/tools/repair</div></div><div class="dapp" style="height:1640px"><aside class="side" data-side="tools"></aside><div class="dmain" style="position:relative">
+              <div class="dtop" data-dtop></div>
+              <div class="dbody"><div class="dph"><h3>Tools<small>Keep your library healthy</small></h3></div>
+              <div class="ttabs"><span>Health</span><span>Workbench</span><span class="on">Repair</span><span>History</span><span>Diagnostics</span></div>
+              <div style="padding:16px 20px 20px;display:flex;flex-direction:column;gap:14px"><div class="tnote"><svg class="i"><use href="#i-info"/></svg><span>These fixes run across the whole library and can take a while. Only one runs at a time. Starting one shows its progress here and in the activity stack, and the result is saved in History.</span></div>
+<div class="tsh" style="padding-top:2px">Photos and videos</div><div class="tl"><div class="tr busy"><div class="tt"><b>Re-run everything</b><span>Thumbnails, date and camera, text, tags, places and faces for every photo.</span></div><span class="pill run">Running</span> <div class="prog lg"><i style="width:38%"></i></div><div class="lbl" style="flex-basis:100%;font-weight:500">4,210 queued · 12 skipped · 0 failed so far. This cannot be stopped once started.</div></div><div class="tr dis"><div class="tt"><b>Attach Live Photo clips</b><span>A Live Photo arrives as a photo plus a 2–3 second clip. Join each clip to its photo.</span></div><span class="btn sm dis">Attach</span></div><div class="tr dis"><div class="tt"><b>Fix stuck uploads</b><span>Finish uploads that stopped part-way and left photos out of the library.</span></div><span class="btn sm">Check</span></div></div>
+<div class="tsh">Search</div><div class="tl"><div class="tr dis"><div class="tt"><b>Rebuild the search index</b><span>Recalculate the “find by meaning” search from current photo data.</span></div><span class="btn sm">Rebuild</span></div></div>
+<div class="tsh">People and faces</div><div class="tl"><div class="tr dis"><div class="tt"><b>Remove duplicate faces</b><span>Find faces stored twice and keep one.</span></div><span class="btn sm">Run</span></div><div class="tr dis"><div class="tt"><b>Rebuild the people index</b><span>Use this if people are not appearing on their photos.</span></div><span class="btn sm">Rebuild</span></div><div class="tr dis"><div class="tt"><b>Fix half-finished merges</b><span>Repair people left inconsistent by an interrupted merge or split.</span></div><span class="btn sm">Repair</span></div><div class="tr dis"><div class="tt"><b>Bring back held-back faces</b><span>Let faces held back as low confidence be grouped again.</span></div><span class="btn sm">Run</span></div><div class="tr dis"><div class="tt"><b>Hide false faces</b><span>Hide shapes flagged as probably not faces from groups and counts.</span></div><span class="btn sm">Run</span></div><div class="tr dis"><div class="tt"><b>Fix face counts</b><span>Add back faces missing from a person’s count, for example after a merge that timed out.</span></div><span class="btn sm">Repair</span></div></div>
+<div class="tsh">Check specific photos</div><div class="pcard"><span class="lbl" style="font-weight:500">Type file names, one per line or separated by commas, to re-check their faces. Wrong ones are fixed, the rest are confirmed.</span><div class="tarea">IMG_1234.jpg&#10;IMG_1235.heic</div><div style="display:flex;gap:10px;align-items:center"><span class="btn sm">Check and repair</span><span class="tvr">Last check: 2 checked · <span class="fx">1 fixed</span> · 0 errors</span></div></div>
+<div class="tsh dan">Clean-up</div><div class="tl"><div class="tr dis"><div class="tt"><b>Delete leftover data</b><span>Remove rows and files left behind by photos that no longer exist. Photos you can see are never touched.</span></div><span class="btn sm dan">Delete…</span></div></div></div></div></div></div></div></div>
+        <figcaption><b>Desktop · Repair</b>Thirteen cards become one grouped list: Photos and videos, Search, People and faces, Check specific photos, and Clean-up. Each row is a title, one sentence and one button. Here “Re-run everything” is running: its row turns blue with progress and honest numbers, and the other buttons are dimmed while it runs. Only the last group is red.</figcaption>
+      </figure><figure class="shot md">
+        <div class="browser"><div class="bbar"><i></i><i></i><i></i><div class="url"><svg class="i"><use href="#i-lock"/></svg>…/tools/repair</div></div>
+          <div class="dsm"><div class="pg"><h3>Tools</h3><div class="tl"><div class="tr"><div class="tt"><b>Re-run everything</b><span>Thumbnails, date and camera, text, tags, places and faces.</span></div><span class="btn sm">Run</span></div></div></div><div class="scrim" style="position:absolute;inset:0;z-index:4"></div><div class="dlg" style="z-index:5"><span class="bigicon"><svg class="i"><use href="#i-refresh"/></svg></span><h4>Re-run everything?</h4><p>This checks every photo in <b style="color:var(--fg)">Verma family</b> again. About 9,000 photos will take roughly 2 hours, the page can be closed, and it cannot be stopped once it has started. Photos stay visible the whole time.</p><div class="dacts"><span class="btn">Cancel</span><span class="btn pri">Re-run everything</span></div></div></div></div>
+        <figcaption><b>Desktop · Confirming a repair</b>A centred dialog in the same family as the other dialogs. The title is the action, the body says what, how many, how long, whether the page can be closed and that it cannot be stopped, and the primary button repeats the action instead of saying “Run” or “OK”. Cancel is on the left, as everywhere. Delete leftover data uses the same dialog with a red button.</figcaption>
+      </figure><figure class="shot xl">
+        <div class="scrollx"><div class="browser app"><div class="bbar"><i></i><i></i><i></i><div class="url"><svg class="i"><use href="#i-lock"/></svg>…/tools/history</div></div><div class="dapp" style="height:600px"><aside class="side" data-side="tools"></aside><div class="dmain" style="position:relative">
+              <div class="dtop" data-dtop></div>
+              <div class="dbody"><div class="dph"><h3>Tools<small>Keep your library healthy</small></h3></div>
+              <div class="ttabs"><span>Health</span><span>Workbench</span><span>Repair</span><span class="on">History</span><span>Diagnostics</span></div>
+              <div style="padding:16px 20px 20px;display:flex;flex-direction:column;gap:14px"><p class="lbl" style="font-weight:500;margin:0">The last actions, newest first. Re-run actions on photos can select the same photos again.</p><div class="tl"><div class="tr"><div class="tt"><b>Re-run · 3 photos</b><span>Text in photos, Faces · Today 14:08</span></div><span class="pill ok"><svg class="i"><use href="#i-check"/></svg> Done</span> <span class="ibtn ghost" title="Select these photos again"><svg class="i"><use href="#i-select"/></svg></span></div><div class="tr"><div class="tt"><b>Re-run everything</b><span>Today 09:41 · The server did not answer. Nothing was changed.</span></div><span class="pill bad">Failed</span> </div><div class="tr"><div class="tt"><b>Rebuilt the people index</b><span>Yesterday 22:15</span></div><span class="pill ok"><svg class="i"><use href="#i-check"/></svg> Done</span> </div><div class="tr"><div class="tt"><b>Fix face counts</b><span>Yesterday 20:02 · Repaired 6 people, then stopped. Run it again.</span></div><span class="pill run">Partly done</span> </div><div class="tr"><div class="tt"><b>Re-run · 12 photos</b><span>Thumbnails · 29 Nov 18:30</span></div><span class="pill ok"><svg class="i"><use href="#i-check"/></svg> Done</span> <span class="ibtn ghost" title="Select these photos again"><svg class="i"><use href="#i-select"/></svg></span></div></div></div></div></div></div></div></div>
+        <figcaption><b>Desktop · History</b>One row per action: what happened as a pill (Done, Partly done, Failed), the action in plain words, when, and a reason in a normal sentence when it did not work. Re-runs on chosen photos have a Select button that opens Workbench with the same photos ticked.</figcaption>
+      </figure><figure class="shot xl">
+        <div class="scrollx"><div class="browser app"><div class="bbar"><i></i><i></i><i></i><div class="url"><svg class="i"><use href="#i-lock"/></svg>…/tools/diagnostics</div></div><div class="dapp" style="height:600px"><aside class="side" data-side="tools"></aside><div class="dmain" style="position:relative">
+              <div class="dtop" data-dtop></div>
+              <div class="dbody"><div class="dph"><h3>Tools<small>Keep your library healthy</small></h3></div>
+              <div class="ttabs"><span>Health</span><span>Workbench</span><span>Repair</span><span>History</span><span class="on">Diagnostics</span></div>
+              <div style="padding:16px 20px 20px;display:flex;flex-direction:column;gap:14px"><div class="tnote"><svg class="i"><use href="#i-info"/></svg><span><b>Most faces are grouped.</b> 190 faces are waiting because they have no fingerprint yet. Run “Rebuild the people index” in Repair, then group faces from Health.</span></div>
+<div class="tsh" style="padding-top:2px">Faces<small>Updated just now · <span class="link" style="font-size:12.5px">Refresh</span></small></div>
+<div class="tstats d"><div class="tstat"><b>4,120</b><span>Faces found</span></div><div class="tstat"><b>3,870</b><span>Accepted for grouping</span></div><div class="tstat bad"><b>190</b><span>Waiting to be grouped</span></div><div class="tstat"><b>1,240</b><span>You confirmed</span></div><div class="tstat"><b>9</b><span>People</span></div></div>
+<div class="tstats d" style="margin-top:0"><div class="tstat"><b>60</b><span>Rejected</span></div><div class="tstat"><b>4</b><span>Probably not faces</span></div><div class="tstat"><b>12</b><span>Out-of-date fingerprint</span></div><div class="tstat bad"><b>190</b><span>No fingerprint</span></div><div class="tstat"><b>0</b><span>Grouping job running</span></div></div>
+<div class="tsh">How grouping is set up</div><div class="tl"><div class="tr"><div class="tt"><b>Grouping queue</b><span></span></div><span class="pill ok"><svg class="i"><use href="#i-check"/></svg> Available</span></div><div class="tr"><div class="tt"><b>Processing in this browser only</b><span>No: the server does the work</span></div><span class="pill mut">No</span></div><div class="tr"><div class="tt"><b>Grouping job running</b><span></span></div><span class="pill mut">No</span></div></div></div></div></div></div></div></div>
+        <figcaption><b>Desktop · Diagnostics</b>It answers “why aren’t faces grouping?” in a sentence first, with the recommended next step, and shows the numbers underneath. Counts are big figures with plain labels. A count is red only when it explains the problem. How grouping is configured is the last, quiet list.</figcaption>
+      </figure>
+    </div>
+    <div class="sec-head" style="margin-top:44px"><h3 style="font:600 24px var(--font-display);margin:0">On a phone</h3></div>
+    <div class="frames">
+      <figure class="shot">
+        <div class="phone"><div class="scr">
+          <div class="sb" data-sb></div>
+          <div class="navrow"><span class="link"><svg class="i"><use href="#i-back"/></svg>Settings</span><span></span></div><div class="hdr" style="padding-top:0"><h3 class="ttl">Tools</h3></div>
+          <div class="content"><div class="tl" style="margin:0 16px"><div class="tr"><span class="ui"><svg class="i"><use href="#i-refresh"/></svg></span><div class="tt"><b>Health</b><span>Server processing is running · 1 list out of date</span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-bench"/></svg></span><div class="tt"><b>Workbench</b><span>Re-run steps on photos you pick</span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-sliders"/></svg></span><div class="tt"><b>Repair</b><span>Library-wide fixes</span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-clock"/></svg></span><div class="tt"><b>History</b><span>Last: today 14:08</span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-info"/></svg></span><div class="tt"><b>Diagnostics</b><span>Why faces are not grouping</span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div></div>
+<p class="note" style="margin:14px 20px 0"><svg class="i"><use href="#i-info"/></svg><span>Tools is for looking after the library. Everyday browsing never needs it.</span></p></div>
+          
+        </div></div>
+        <figcaption><b>Phone · Tools</b>Opened from the account menu. Instead of five tabs, a list of five jobs, each with one line that shows its current state so the list answers “is anything wrong?” before anything is opened.</figcaption>
+      </figure><figure class="shot">
+        <div class="phone"><div class="scr">
+          <div class="sb" data-sb></div>
+          <div class="navrow"><span class="link"><svg class="i"><use href="#i-back"/></svg>Tools</span><span></span></div><div class="hdr" style="padding-top:0"><h3 class="ttl">Health</h3></div>
+          <div class="content"><div style="padding:0 16px"><div class="tsh" style="padding-top:2px">What is running</div><div class="tl"><div class="tr"><span class="ui"><svg class="i"><use href="#i-upload"/></svg></span><div class="tt"><b>Server processing</b><span>214 photos left</span></div><span class="pill run">Running</span></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-users"/></svg></span><div class="tt"><b>Grouping faces</b><span></span></div><span class="pill mut">Idle</span></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-sliders"/></svg></span><div class="tt"><b>This browser</b><span></span></div><span class="pill mut">Idle</span></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-clock"/></svg></span><div class="tt"><b>Background jobs</b><span></span></div><span class="pill run">2</span></div></div>
+<div class="tsh">Lists and search</div><div class="tl"><div class="tr"><span class="ui"><svg class="i"><use href="#i-photos"/></svg></span><div class="tt"><b>Photo order</b><span></span></div><span class="pill ok"><svg class="i"><use href="#i-check"/></svg> Ready</span></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-search"/></svg></span><div class="tt"><b>Search</b><span></span></div><span class="pill ok"><svg class="i"><use href="#i-check"/></svg> Ready</span></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-albums"/></svg></span><div class="tt"><b>Albums</b><span></span></div><span class="pill bad">Out of date</span></div><div class="tr"><span class="ui"><svg class="i"><use href="#i-users"/></svg></span><div class="tt"><b>People</b><span></span></div><span class="pill bad">Not built</span></div></div>
+<div class="tsh">Do it now</div><div class="tl"><div class="tr"><div class="tt"><b>Process waiting photos</b><span></span></div><span class="btn sm">Now</span></div><div class="tr"><div class="tt"><b>Group faces now</b><span></span></div><span class="btn sm">Now</span></div><div class="tr"><div class="tt"><b>Rebuild all lists</b><span></span></div><span class="btn sm">Rebuild</span></div></div></div></div>
+          
+        </div></div>
+        <figcaption><b>Phone · Health</b>The same lists, one column. The only red is on the lists that need attention, and tapping one asks to rebuild it. Do it now sits below, then the whole-library re-run steps (not shown).</figcaption>
+      </figure><figure class="shot">
+        <div class="phone"><div class="scr">
+          <div class="sb" data-sb></div>
+          <div class="selhdr"><span class="link">Done</span><b>3 selected</b><span class="link">All with a problem</span></div>
+          <div class="content"><div class="g c4" data-tiles="aurora*S forest*s field*s tunnel shot*s notif portrait*S garden food snow fire wedding"></div></div><div class="pbar"><div class="chips"><span class="chip">Thumbnails</span><span class="chip on">Text</span><span class="chip">Tags</span><span class="chip on">Faces</span><span class="chip">Places</span></div><span class="btn pri wide">Re-run 2 steps on 3 photos</span></div><i class="home" style="display:none"></i>
+        </div></div>
+        <figcaption><b>Phone · Workbench</b>Press and hold a photo to start, as in the gallery, and the header becomes the selection header. The steps are chips in a row that scrolls sideways, with one wide blue button under them that states what will happen.</figcaption>
+      </figure><figure class="shot">
+        <div class="phone"><div class="scr">
+          <div class="sb" data-sb></div>
+          <div class="navrow"><span class="link"><svg class="i"><use href="#i-back"/></svg>Tools</span><span></span></div><div class="hdr" style="padding-top:0"><h3 class="ttl">Repair</h3></div>
+          <div class="content"><div style="padding:0 16px"><div class="tsh" style="padding-top:2px">Photos and videos</div><div class="tl"><div class="tr"><div class="tt"><b>Re-run everything</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Attach Live Photo clips</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Fix stuck uploads</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div></div>
+<div class="tsh">Search</div><div class="tl"><div class="tr"><div class="tt"><b>Rebuild the search index</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div></div>
+<div class="tsh">People and faces</div><div class="tl"><div class="tr"><div class="tt"><b>Remove duplicate faces</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Rebuild the people index</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Fix half-finished merges</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Bring back held-back faces</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Hide false faces</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Fix face counts</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Check specific photos</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div></div>
+<div class="tsh dan">Clean-up</div><div class="tl"><div class="tr"><div class="tt"><b>Delete leftover data</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div></div></div></div>
+          
+        </div></div>
+        <figcaption><b>Phone · Repair</b>A plain grouped list of the same actions. Each row opens a short sheet that explains it and has the one button, so a phone never shows thirteen buttons at once. Clean-up is last and red, further down the list.</figcaption>
+      </figure><figure class="shot">
+        <div class="phone"><div class="scr">
+          <div class="sb" data-sb></div>
+          <div class="navrow"><span class="link"><svg class="i"><use href="#i-back"/></svg>Tools</span><span></span></div><div class="hdr" style="padding-top:0"><h3 class="ttl">Repair</h3></div>
+          <div class="content"><div style="padding:0 16px"><div class="tsh" style="padding-top:2px">Photos and videos</div><div class="tl"><div class="tr"><div class="tt"><b>Re-run everything</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Attach Live Photo clips</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Fix stuck uploads</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div></div>
+<div class="tsh">Search</div><div class="tl"><div class="tr"><div class="tt"><b>Rebuild the search index</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div></div>
+<div class="tsh">People and faces</div><div class="tl"><div class="tr"><div class="tt"><b>Remove duplicate faces</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Rebuild the people index</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Fix half-finished merges</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Bring back held-back faces</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Hide false faces</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Fix face counts</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div><div class="tr"><div class="tt"><b>Check specific photos</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div></div>
+<div class="tsh dan">Clean-up</div><div class="tl"><div class="tr"><div class="tt"><b>Delete leftover data</b><span></span></div><svg class="i" style="color:var(--muted)"><use href="#i-chev"/></svg></div></div></div></div>
+          <div class="scrim"></div><div class="sheet" style="gap:12px"><span class="bigicon"><svg class="i"><use href="#i-refresh"/></svg></span><h4>Re-run everything?</h4><p>This checks every photo again. About 9,000 photos take roughly 2 hours. You can close the app. It cannot be stopped once started.</p><span class="btn pri wide">Re-run everything</span><span class="btn wide">Cancel</span></div>
+        </div></div>
+        <figcaption><b>Phone · Confirming a repair</b>The same words as the desktop dialog, in a bottom sheet with a wide primary button and Cancel under it. After pressing it the sheet closes, the row shows “Starting…” and then its progress, and the activity appears in the widget stack.</figcaption>
+      </figure><figure class="shot">
+        <div class="phone"><div class="scr">
+          <div class="sb" data-sb></div>
+          <div class="navrow"><span class="link"><svg class="i"><use href="#i-back"/></svg>Tools</span><span></span></div><div class="hdr" style="padding-top:0"><h3 class="ttl">History</h3></div>
+          <div class="content"><div style="padding:0 16px"><p class="lbl" style="font-weight:500;margin:0 0 8px">Newest first</p><div class="tl"><div class="tr"><div class="tt"><b>Re-run · 3 photos</b><span>Text, Faces · Today 14:08</span></div><span class="ibtn ghost" title="Select these photos again"><svg class="i"><use href="#i-select"/></svg></span></div><div class="tr"><div class="tt"><b>Re-run everything · failed</b><span>Today 09:41 · The server did not answer. Nothing was changed.</span></div></div><div class="tr"><div class="tt"><b>Rebuilt the people index</b><span>Yesterday 22:15</span></div></div><div class="tr"><div class="tt"><b>Fix face counts · partly done</b><span>Yesterday 20:02 · Repaired 6 people, then stopped. Run it again.</span></div></div></div></div></div>
+          
+        </div></div>
+        <figcaption><b>Phone · History</b>Each row is one sentence for what it was and one for when and what happened. The state is written in the title (“failed”, “partly done”) so it does not depend on colour. Re-runs on photos end with a Select button.</figcaption>
+      </figure><figure class="shot">
+        <div class="phone"><div class="scr">
+          <div class="sb" data-sb></div>
+          <div class="navrow"><span class="link"><svg class="i"><use href="#i-back"/></svg>Tools</span><span></span></div><div class="hdr" style="padding-top:0"><h3 class="ttl">Diagnostics</h3></div>
+          <div class="content"><div style="padding:0 16px;display:flex;flex-direction:column;gap:10px"><div class="tnote"><svg class="i"><use href="#i-info"/></svg><span><b>Most faces are grouped.</b> 190 are waiting because they have no fingerprint yet. Rebuild the people index in Repair, then group faces from Health.</span></div>
+<div class="tstats"><div class="tstat"><b>4,120</b><span>Faces found</span></div><div class="tstat"><b>3,870</b><span>Accepted</span></div><div class="tstat bad"><b>190</b><span>Waiting</span></div><div class="tstat"><b>1,240</b><span>Confirmed</span></div><div class="tstat"><b>60</b><span>Rejected</span></div><div class="tstat"><b>9</b><span>People</span></div></div>
+<div class="tl"><div class="tr"><div class="tt"><b>Probably not faces</b><span></span></div> 4</div><div class="tr"><div class="tt"><b>Out-of-date fingerprint</b><span></span></div>12</div><div class="tr"><div class="tt"><b>No fingerprint</b><span></span></div><b style="color:var(--danger)">190</b></div><div class="tr"><div class="tt"><b>Grouping queue</b><span></span></div><span class="pill ok"><svg class="i"><use href="#i-check"/></svg> Available</span></div></div></div></div>
+          
+        </div></div>
+        <figcaption><b>Phone · Diagnostics</b>The answer comes first, then six big numbers, then the smaller counts as a list. Refresh is a pull-down.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+    <!-- ========== EMAILS ========== -->
   <section class="sec" id="emails">
     <div class="sec-head">
       <h2>Emails</h2>
