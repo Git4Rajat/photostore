@@ -6,6 +6,7 @@ shares one login throttle and one anonymous rate limit. Cloudflare reports the
 visitor in CF-Connecting-IP; the header is honoured only when the peer really
 is a Cloudflare address, so a client reaching the app directly cannot forge it.
 """
+import hmac
 import ipaddress
 
 # https://www.cloudflare.com/ips/ (change rarely; refresh from that page).
@@ -45,4 +46,38 @@ class CloudflareClientIP:
         visitor = client_ip_from_cloudflare(environ.get('REMOTE_ADDR'), environ.get('HTTP_CF_CONNECTING_IP'))
         if visitor:
             environ['REMOTE_ADDR'] = visitor
+        return self.wsgi_app(environ, start_response)
+
+
+ORIGIN_AUTH_HEADER = 'X-Origin-Auth'
+_ORIGIN_AUTH_ENVIRON_KEY = 'HTTP_X_ORIGIN_AUTH'
+_ORIGIN_AUTH_EXEMPT_PATHS = ('/health',)
+
+
+def origin_auth_headers(secret):
+    """Header to add on service-to-service requests when the gate is on."""
+    return {ORIGIN_AUTH_HEADER: secret} if secret else {}
+
+
+class OriginSecretGate:
+    """WSGI middleware: refuse requests lacking the shared origin secret.
+
+    A Cloudflare Transform Rule adds the secret to every proxied request, so
+    clients that reach the app directly (or through another Cloudflare account)
+    are turned away. Disabled when no secret is configured. /health stays open
+    because the platform's own probes do not pass through Cloudflare.
+    """
+
+    def __init__(self, wsgi_app, secret):
+        self.wsgi_app = wsgi_app
+        self.secret = (secret or '').strip().encode('utf-8')
+
+    def __call__(self, environ, start_response):
+        if self.secret and environ.get('PATH_INFO', '').rstrip('/') not in _ORIGIN_AUTH_EXEMPT_PATHS:
+            supplied = (environ.get(_ORIGIN_AUTH_ENVIRON_KEY) or '').encode('utf-8')
+            if not hmac.compare_digest(supplied, self.secret):
+                body = b'{"error": "Forbidden"}'
+                start_response('403 Forbidden', [('Content-Type', 'application/json'),
+                                                 ('Content-Length', str(len(body)))])
+                return [body]
         return self.wsgi_app(environ, start_response)

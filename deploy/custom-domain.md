@@ -79,12 +79,33 @@ from `CF-Connecting-IP` (`backend/cloudflare_proxy.py`), so login throttling and
 rate limits see the real client. The address list is from
 <https://www.cloudflare.com/ips/>; refresh it there if Cloudflare changes it.
 
+## Origin lockdown (optional)
+
+Without it, anyone who learns an app's `*.azurecontainerapps.io` address can skip
+Cloudflare. Two layers close that, both optional and off by default:
+
+1. **`restrictToCloudflare`** (form checkbox): each app's ingress allows only
+   Cloudflare's IPv4 ranges. Turn it on after the domain works behind the proxy.
+   Internal HTTP fallback calls between apps use the public address and are
+   blocked; the queue path (the normal one) is unaffected.
+2. **`originAuthSecret`** (form password box): the apps and the web container
+   refuse any request without header `X-Origin-Auth: <secret>`; `/health` stays
+   open. Other Cloudflare customers share Cloudflare's address ranges, so the
+   secret is what stops them. Use letters, digits, `-` and `_`.
+
+   In Cloudflare, add a **Transform Rule, Modify Request Header**: for hostnames
+   `app.`, `api.`, `upload.`, `indexer.`, `recovery.` and `archive.`, **Set static**
+   header `X-Origin-Auth` to the same secret. Create the rule **before** deploying
+   with the secret, or the site returns 403 until you do.
+
+Order: add the rule, deploy with the secret, check the site, then enable
+`restrictToCloudflare`. The secret is also sent on the apps' own internal
+requests. To rotate it, update the rule and redeploy with the new value; expect
+a short window of 403s.
+
 ## Not covered
 
 - **Certificate renewal behind the proxy** is unverified: Azure's renewal check
   can need to see the DNS records. If it fails, switch the affected host to
   DNS-only or use a Cloudflare Origin certificate.
-- **Origin lockdown** (refusing traffic that skips Cloudflare) is separate work:
-  some app-to-app calls use the public addresses today and would be blocked by
-  an IP allowlist.
 - The share-snapshot origin and the email sender domain are unchanged.

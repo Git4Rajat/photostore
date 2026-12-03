@@ -187,6 +187,31 @@
         "label": "Second deployment: bind the certificates",
         "toolTip": "Leave unticked on the first deployment (adds hostnames and creates the free managed certificates). Tick on the second deployment, once the DNS records exist and the first has finished.",
         "visible": "[not(empty(basics('customDomain')))]"
+      },
+      {
+        "name": "restrictToCloudflare",
+        "type": "Microsoft.Common.CheckBox",
+        "label": "Only accept traffic from Cloudflare",
+        "toolTip": "Optional. The apps allow only Cloudflare's address ranges, so the Azure addresses stop answering direct requests. Turn on once the custom domain works behind the Cloudflare proxy. Internal fallback calls between the apps are blocked, they use the queue instead.",
+        "visible": "[not(empty(basics('customDomain')))]"
+      },
+      {
+        "name": "originAuthSecret",
+        "type": "Microsoft.Common.PasswordBox",
+        "label": {
+          "password": "Origin secret (optional)",
+          "confirmPassword": "Confirm origin secret"
+        },
+        "toolTip": "Shared secret that a Cloudflare Transform Rule adds as the X-Origin-Auth request header. The apps refuse requests without it, which also stops other Cloudflare customers reaching the apps. Letters, digits, dash and underscore only. Leave empty to skip.",
+        "constraints": {
+          "required": false,
+          "regex": "^[A-Za-z0-9_-]{0,64}$",
+          "validationMessage": "Use letters, digits, dash and underscore only (up to 64)."
+        },
+        "options": {
+          "hideConfirmation": true
+        },
+        "visible": "[not(empty(basics('customDomain')))]"
       }
     ],
     "steps": [],
@@ -199,7 +224,9 @@
       "location": "[if(equals(basics('mode'),'upgrade'), basics('existing').location, location())]",
       "upgradeExisting": "[equals(basics('mode'),'upgrade')]",
       "customDomain": "[basics('customDomain')]",
-      "customDomainBind": "[and(not(empty(basics('customDomain'))), basics('customDomainBind'))]"
+      "customDomainBind": "[and(not(empty(basics('customDomain'))), basics('customDomainBind'))]",
+      "restrictToCloudflare": "[and(not(empty(basics('customDomain'))), basics('restrictToCloudflare'))]",
+      "originAuthSecret": "[if(empty(basics('customDomain')), '', basics('originAuthSecret'))]"
     }
   }
 }
