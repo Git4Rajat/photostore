@@ -76,3 +76,16 @@ export const PlatformLibraryCost: React.FC<{ libraryId: string }> = ({ libraryId
     }, [libraryId]);
     return <>{text}</>;
 };
+
+/** Cost column on the All libraries list: the figure, with "this month" under it. */
+export const PlatformCostCell: React.FC<{ libraryId: string }> = ({ libraryId }) => {
+    const [text, setText] = useState('');
+    useEffect(() => {
+        let live = true;
+        library.getPlatformLibraryCost(libraryId)
+            .then((cost) => { if (live) setText(formatCost(cost.total, cost.currency)); })
+            .catch(() => { if (live) setText('Unavailable'); });
+        return () => { live = false; };
+    }, [libraryId]);
+    return <>{text || '…'}<small>this month</small></>;
+};
