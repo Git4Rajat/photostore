@@ -3359,6 +3359,7 @@ figure.shot.md { width: 540px; }
           <div><b>One banner says why</b><br>A calm grey strip with a lock, not red: nothing is broken and nobody did anything wrong. It sits in the page flow above the header, never on top of it, so the title is not covered. On desktop it runs the full width of the page, on a phone it is a rounded card under the header.</div>
           <div><b>Locked actions stay, dimmed</b><br>Everything the stopped library cannot do stays where it was, at 45% strength, so the layout does not jump and people can see the library still has these features. Text buttons swap their icon for a lock. Icon buttons are only dimmed: a lock on every one of seven toolbar icons is noise, and the banner already explains.</div>
           <div><b>Say it when someone tries</b><br>Desktop: hovering or focusing a locked button shows “Read-only for now. The administrator stopped this library.” Phone: there is no hover, so tapping a locked button shows the same sentence as a short message above the tab bar. Pressing and holding a photo does the same.</div>
+          <div><b>Leaving is untouched</b><br>Leave this library stays available at full strength on the Library page. Stopping a library never traps a member in it.</div>
           <div><b>Browsing is untouched</b><br>Back and Next, zoom, Info, Filter, search, the Liked filter, the library switch and the bell all work as usual. Viewing a photo and its details works.</div>
           <div><b>No Select</b><br>Every selection action is locked, so selecting would lead nowhere. The desktop Select link and the long press are therefore turned off instead of dimmed, and the long press shows the message. This is one deliberate difference from simply dimming everything.</div>
           <div><b>Same on every page</b><br>Upload, the viewer actions (Like, Rate, Add to album, Workbench, Download, Delete, Set date), Albums and People editing, and every change on the Library page follow this one pattern. If the server still answers “library stopped” to something, the same sentence is shown, never an error code.</div>
@@ -3424,6 +3425,7 @@ figure.shot.md { width: 540px; }
                     </div>
                     <div class="lk"><span class="link dan" style="font-size:13px">Delete everything in this library…</span><div class="lbl" style="font-weight:500;margin-top:3px">Removes every photo for every member. Asks for your password and an email confirmation first.</div></div>
                     <div class="lk"><span class="btn sm" aria-disabled="true"><svg class="i"><use href="#i-lock"/></svg>Download library</span></div>
+                    <div><span class="link" style="font-size:13px">Leave this library…</span><div class="lbl" style="font-weight:500;margin-top:3px">Always available, even while the library is stopped.</div></div>
                   </div>
                   <div class="pcard lk">
                     <h4>Invite someone</h4>
@@ -3435,7 +3437,7 @@ figure.shot.md { width: 540px; }
                   </div>
                 </div>
               </div></div></div></div></div>
-        <figcaption><b>Desktop · Library &amp; sharing</b>The members list and the page itself stay readable. Rename, Make owner, Remove, Resend, Download library and Delete everything are dimmed, and the whole invite card is dimmed as one piece instead of each field on its own. Its Send invite button takes the lock.</figcaption>
+        <figcaption><b>Desktop · Library &amp; sharing</b>The members list and the page itself stay readable. Rename, Make owner, Remove, Resend, Download library and Delete everything are dimmed, and the whole invite card is dimmed as one piece instead of each field on its own. Its Send invite button takes the lock. Leave this library stays at full strength: stopping a library never traps anyone in it.</figcaption>
       </figure>
       <figure class="shot">
         <div class="phone"><div class="scr">
@@ -3494,9 +3496,10 @@ figure.shot.md { width: 540px; }
             <div class="list"><div class="row"><span class="ini"><svg class="i"><use href="#i-mail"/></svg></span><div class="rt"><b>dev@example.com</b><span>Invited 9 Nov · ends tomorrow</span></div><span class="link lk" style="font-size:13px">Resend</span></div></div>
             <div style="padding:14px 16px 0"><span class="btn pri wide lk" aria-disabled="true"><svg class="i"><use href="#i-lock"/></svg>Invite someone</span></div>
             <div class="lk" style="padding:18px 16px 0;text-align:center"><span class="link dan" style="font-size:13px">Delete everything in this library…</span></div>
+            <div style="padding:14px 16px 0;text-align:center"><span class="link" style="font-size:13px">Leave this library…</span></div>
           </div>
         </div></div>
-        <figcaption><b>Phone · Library</b>Same pattern: the page reads normally, and every change is dimmed. The big Invite button takes the lock. The member menu (⋯) is dimmed because everything in it changes something.</figcaption>
+        <figcaption><b>Phone · Library</b>Same pattern: the page reads normally, and every change is dimmed. The big Invite button takes the lock. The member menu (⋯) is dimmed because everything in it changes something. Leave this library stays live.</figcaption>
       </figure>
     </div>
   </section>
