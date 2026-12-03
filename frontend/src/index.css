@@ -2102,11 +2102,54 @@ video.photo-preview-media.is-loading {
   }
 }
 
-/* ---- App-wide backend availability banner (BackendStatusBanner.tsx) ---- */
+/* ---- "Waking up the server" notice (components/shared/WakingNotice.tsx) ---- */
 
 @keyframes backend-status-in {
   from { opacity: 0; transform: translate(-50%, -10px); }
   to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.waking-notice {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translate(-50%, 0);
+  z-index: 10001;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 12px 18px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--lg-edge-strong);
+  background: var(--lg-surface-strong);
+  box-shadow: var(--lg-shadow-floating);
+  color: var(--text);
+  font-size: 14px;
+  animation: backend-status-in var(--dur-base) var(--ease-glass) both;
+}
+
+.waking-notice__hint {
+  color: var(--muted);
+}
+
+.waking-notice__spinner {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2.5px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  animation: keepsake-spin 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waking-notice {
+    animation: none;
+  }
+  .waking-notice__spinner {
+    animation-duration: 2.4s;
+  }
 }
 
 /* ---- Styled dialogs (components/shared/dialogs.tsx) ---- */

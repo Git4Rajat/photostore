@@ -2,6 +2,7 @@ import { sessionScope } from './sessionScope';
 import axios, { type AxiosHeaders, type AxiosRequestConfig, type InternalAxiosRequestConfig } from 'axios';
 import { getAccessToken, isAuthEnabled } from './authClient';
 import { reportBackendReachable, reportBackendUnreachable } from './backendStatus';
+import { beginBackendWatch } from './backendWaking';
 import { classifyApiError, newRequestId } from './apiError';
 import { reportUnauthorized } from './sessionExpiry';
 import { parseServerTiming, perf, perfEnabled, perfNow, requestKey, stripQuery } from './perf';
@@ -237,8 +238,18 @@ export const requestJson = async <T = any>(
         }
     };
 
+    // Watch every logical request (retries included) so a long wait on a
+    // sleeping app shows the "waking up" notice instead of a silent hang.
+    const watchedRequest = (): Promise<T> => {
+        if (url.includes(PERF_REPORT_PATH)) {
+            return performRequest();
+        }
+        const finish = beginBackendWatch(client.defaults.baseURL ?? '');
+        return performRequest().finally(finish);
+    };
+
     if (method !== 'get' || config?.signal) {
-        return performRequest();
+        return watchedRequest();
     }
 
     const dedupeKey = `${config.expectedSessionScope}|${client.defaults.baseURL || ''}|${normalizePath(url)}`;
@@ -249,7 +260,7 @@ export const requestJson = async <T = any>(
         recordPerf(perfNow(), 0, 0, true, '', undefined, undefined, true);
         return existing as Promise<T>;
     }
-    const request = performRequest().finally(() => {
+    const request = watchedRequest().finally(() => {
         inFlightGets.delete(dedupeKey);
     });
     inFlightGets.set(dedupeKey, request);
