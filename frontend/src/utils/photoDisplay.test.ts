@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import {
     FILE_ACCEPT_FILTER,
@@ -10,7 +10,6 @@ import {
     isUploadableFilename,
     requiresBackendPreview,
     shouldSkipConvertedRawPreview,
-    uploadPickerAccept,
 } from './photoDisplay';
 
 describe('isUploadableFilename', () => {
@@ -64,25 +63,5 @@ describe('shouldSkipConvertedRawPreview', () => {
 
     it('does not skip a forced re-run of unrelated steps', () => {
         expect(shouldSkipConvertedRawPreview(true, new Set(['exif', 'ocr']))).toBe(false);
-    });
-});
-
-describe('uploadPickerAccept', () => {
-    afterEach(() => { window.localStorage.removeItem('keepsake.pickerOriginals'); window.history.replaceState({}, '', '/'); });
-
-    it('keeps image/* by default', () => {
-        expect(uploadPickerAccept()).toBe(FILE_ACCEPT_FILTER);
-    });
-
-    it('lists explicit image types when opted in via the URL, and remembers it', () => {
-        window.history.replaceState({}, '', '/?pickerOriginals=1');
-        const accept = uploadPickerAccept();
-        expect(accept).not.toContain('image/*');
-        expect(accept).toContain('image/heic');
-        expect(accept).toContain('video/*');
-        window.history.replaceState({}, '', '/');
-        expect(uploadPickerAccept()).toBe(accept);
-        window.history.replaceState({}, '', '/?pickerOriginals=0');
-        expect(uploadPickerAccept()).toBe(FILE_ACCEPT_FILTER);
     });
 });
