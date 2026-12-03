@@ -821,6 +821,36 @@ figure.shot.md { width: 540px; }
 .ph-lisbon { background: linear-gradient(180deg, transparent 0 55%, #c96a3a 55% 60%, #e8c08a 60% 66%, #b84a2a 66% 72%, #f0d8b0 72%), linear-gradient(180deg, #8ec5e8, #d8ecf6); }
 .ph-tram { background: radial-gradient(ellipse 26% 16% at 50% 62%, #f0c020 0 90%, transparent 100%), linear-gradient(180deg, #d9d2c0 0 40%, #a8a090 40% 70%, #6a6458 70%); }
 .ph-tiles { background: repeating-linear-gradient(45deg, #2f6fb0 0 6%, #f2f0ea 6% 12%), linear-gradient(#000, #000); }
+
+/* All libraries (platform admin) */
+.al { background: var(--surface); border-radius: 18px; box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
+.alh, .alr { display: grid; grid-template-columns: 40px 1fr 120px 104px; gap: 14px; align-items: center; padding: 14px 18px; }
+.alh { padding-top: 10px; padding-bottom: 10px; font: 600 11.5px var(--font-ui); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line); }
+.alh span:nth-child(3), .alr .cost { text-align: right; }
+.alr { border-bottom: 1px solid var(--line); }
+.alr:last-child { border-bottom: 0; }
+.alr .av { width: 40px; height: 40px; border-radius: 50%; background: var(--surface-2); color: var(--accent); display: grid; place-items: center; font: 700 13px var(--font-ui); }
+.alr .nm { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.alr .nm b { font: 600 15px var(--font-ui); display: flex; align-items: center; gap: 8px; }
+.alr .nm span { font-size: 12.5px; color: var(--muted); }
+.alr .cost { font: 600 14px var(--font-ui); font-variant-numeric: tabular-nums; }
+.alr .cost small { display: block; font: 500 11.5px var(--font-ui); color: var(--muted); }
+.alr.stopped .av, .alr.stopped .cost { opacity: .55; }
+.alr .act { display: flex; justify-content: flex-end; }
+.alm { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 0; border-top: 1px dashed var(--line); margin-top: 2px; }
+.alm div { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; font-size: 13.5px; border-bottom: 1px solid var(--line); }
+.alm div:last-child { border-bottom: 0; }
+.alm span { color: var(--muted); font-size: 12.5px; }
+.pill.stp { background: var(--surface-2); color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+.pill.stp .i { width: 11px; height: 11px; }
+.alc { background: var(--surface); border-radius: 18px; box-shadow: 0 0 0 1px var(--line); padding: 14px; display: grid; grid-template-columns: 40px 1fr auto; gap: 4px 12px; align-items: center; }
+.alc .av { width: 40px; height: 40px; border-radius: 50%; background: var(--surface-2); color: var(--accent); display: grid; place-items: center; font: 700 13px var(--font-ui); grid-row: span 2; }
+.alc b { font: 600 15px var(--font-ui); display: flex; align-items: center; gap: 8px; }
+.alc span.m { font-size: 12.5px; color: var(--muted); grid-column: 2; }
+.alc .cost { grid-column: 2 / -1; font-size: 13px; color: var(--muted); display: flex; justify-content: space-between; border-top: 1px solid var(--line); margin-top: 8px; padding-top: 10px; }
+.alc .cost b { font: 600 14px var(--font-ui); display: inline; }
+.alc.stopped .av { opacity: .55; }
+.mbtn { width: 36px; height: 36px; border-radius: 50%; background: var(--surface-2); display: grid; place-items: center; }
 </style>
 </head>
 <body>
@@ -875,7 +905,7 @@ figure.shot.md { width: 540px; }
   <div class="wrap">
     <div class="brand"><span class="mark"><svg class="i"><use href="#i-keep"/></svg></span>Keepsake <small>redesign</small></div>
     <nav class="nav" aria-label="Sections">
-      <a href="#system">System</a><a href="#gallery">Gallery</a><a href="#filter">Filter</a><a href="#albums">Albums</a><a href="#people">People</a><a href="#notifications">Notifications</a><a href="#invites">Invites</a><a href="#delete-library">Delete library</a><a href="#login">Sign in</a><a href="#upload">Upload</a><a href="#processing">After upload</a><a href="#upload-actions">Cancel &amp; retry</a><a href="#upload-resume">Pause &amp; resume</a><a href="#upload-story">Upload in the bell</a><a href="#stacked-widgets">Stacked widgets</a><a href="#floating-buttons">Floating buttons</a><a href="#tools">Tools</a><a href="#stopped-library">Stopped library</a><a href="#emails">Emails</a><a href="#shared-static">Shared · instant</a><a href="#shared-full">Shared · full</a><a href="#desktop">Desktop</a>
+      <a href="#system">System</a><a href="#gallery">Gallery</a><a href="#filter">Filter</a><a href="#albums">Albums</a><a href="#people">People</a><a href="#notifications">Notifications</a><a href="#invites">Invites</a><a href="#delete-library">Delete library</a><a href="#login">Sign in</a><a href="#upload">Upload</a><a href="#processing">After upload</a><a href="#upload-actions">Cancel &amp; retry</a><a href="#upload-resume">Pause &amp; resume</a><a href="#upload-story">Upload in the bell</a><a href="#stacked-widgets">Stacked widgets</a><a href="#floating-buttons">Floating buttons</a><a href="#tools">Tools</a><a href="#stopped-library">Stopped library</a><a href="#all-libraries">All libraries</a><a href="#emails">Emails</a><a href="#shared-static">Shared · instant</a><a href="#shared-full">Shared · full</a><a href="#desktop">Desktop</a>
     </nav>
     <button class="tbtn" id="theme" type="button"><svg class="i"><use href="#i-sun"/></svg><span>Light mode</span></button>
   </div>
@@ -3695,6 +3725,49 @@ figure.shot.md { width: 540px; }
           </div>
         </div></div>
         <figcaption><b>Phone · Library</b>Same pattern: the page reads normally, and every change is dimmed. The big Invite button takes the lock. The member menu (⋯) is dimmed because everything in it changes something. Leave this library stays live.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+    <!-- ========== ALL LIBRARIES ========== -->
+  <section class="sec" id="all-libraries">
+    <div class="sec-head">
+      <h2>All libraries</h2>
+      <p class="lede">The administrator’s list of every library. Today Stop and Resume are loud solid buttons at the edge of a crowded header line. This makes the library the subject and the action a quiet part of its row.</p>
+    </div>
+    <div class="frames">
+      <figure class="shot" style="width:100%;max-width:900px">
+        <div style="background:var(--surface);border-radius:18px;box-shadow:var(--shadow),0 0 0 1px var(--line);padding:22px 24px;font-size:13.5px;line-height:1.5;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:22px">
+          <div><b>One row per library</b><br>Name, owner and date on the left, cost in its own column so rows can be compared, and one action on the right.</div>
+          <div><b>One accent, no red</b><br>Stop is reversible, so it is an ordinary quiet button, not danger red. A confirmation says what members will still be able to do.</div>
+          <div><b>Stopped reads as stopped</b><br>A grey Stopped pill with a lock, who stopped it and when, and the row is dimmed. Resume replaces Stop.</div>
+          <div><b>Members on demand</b><br>The owner’s own card is gone. Members show only when a row is opened.</div>
+        </div>
+        <figcaption><b>All libraries: the rules</b>The reason shown for a stopped library is written as a sentence, never a raw value. If none was given, nothing is shown instead of “Invalid”.</figcaption>
+      </figure>
+      <figure class="shot xl"><div class="scrollx"><div class="browser app"><div class="bbar"><i></i><i></i><i></i><div class="url"><svg class="i"><use href="#i-lock"/></svg>…/admin/libraries</div></div><div class="dapp" style="height:520px"><aside class="side" data-side="library"></aside><div class="dmain" style="position:relative">
+<div class="dtop" data-dtop></div><div class="dbody"><div class="dph"><h3>All libraries<small>3 libraries · 1 stopped</small></h3></div>
+<div style="padding:4px 20px 20px;display:flex;flex-direction:column;gap:14px"><div class="field" style="height:40px"><svg class="i"><use href="#i-search"/></svg><span style="color:var(--muted)">Search by library, owner or member email</span></div>
+<div class="al"><div class="alh"><span></span><span>Library</span><span>Cost so far</span><span></span></div><div class="alr"><span class="av">MA</span><div class="nm"><b>Manisha’s</b><span>raghavmanisha@gmail.com · created Dec 3, 2026</span></div><div class="cost">SEK 121.81<small>this month</small></div><div class="act"><span class="btn sm">Stop…</span></div><div class="alm"><div><b style="font-weight:600">raghavmanisha@gmail.com</b><span>Owner · joined Dec 3, 2026</span></div></div></div><div class="alr stopped"><span class="av">H4</span><div class="nm"><b>H4H’s<span class="pill stp"><svg class="i"><use href="#i-lock"/></svg>Stopped</span></b><span>hack4heart@gmail.com · stopped by you on Dec 3, 2026</span></div><div class="cost">SEK 2.80<small>this month</small></div><div class="act"><span class="btn sm">Resume</span></div></div><div class="alr"><span class="av">RA</span><div class="nm"><b>Rajat’s</b><span>rajatverma57@gmail.com · created Dec 2, 2026</span></div><div class="cost">SEK 11.49<small>this month</small></div><div class="act"><span class="btn sm">Stop…</span></div></div></div></div></div></div></div></div></div>
+        <figcaption><b>Desktop · list</b>Manisha’s is opened to show its members. H4H’s is stopped: greyed cost, a Stopped pill, and Resume where Stop was. Both buttons are the same size and weight, so nothing on the page shouts.</figcaption>
+      </figure>
+      <figure class="shot xl"><div class="scrollx"><div class="browser app"><div class="bbar"><i></i><i></i><i></i><div class="url"><svg class="i"><use href="#i-lock"/></svg>…/admin/libraries</div></div><div class="dapp" style="height:520px"><aside class="side" data-side="library"></aside><div class="dmain" style="position:relative">
+<div class="dtop" data-dtop></div><div class="dbody"><div class="dph"><h3>All libraries<small>3 libraries · 1 stopped</small></h3></div>
+<div style="padding:4px 20px 20px;display:flex;flex-direction:column;gap:14px"><div class="field" style="height:40px"><svg class="i"><use href="#i-search"/></svg><span style="color:var(--muted)">Search by library, owner or member email</span></div>
+<div class="al"><div class="alh"><span></span><span>Library</span><span>Cost so far</span><span></span></div><div class="alr"><span class="av">MA</span><div class="nm"><b>Manisha’s</b><span>raghavmanisha@gmail.com · created Dec 3, 2026</span></div><div class="cost">SEK 121.81<small>this month</small></div><div class="act"><span class="btn sm">Stop…</span></div><div class="alm"><div><b style="font-weight:600">raghavmanisha@gmail.com</b><span>Owner · joined Dec 3, 2026</span></div></div></div><div class="alr stopped"><span class="av">H4</span><div class="nm"><b>H4H’s<span class="pill stp"><svg class="i"><use href="#i-lock"/></svg>Stopped</span></b><span>hack4heart@gmail.com · stopped by you on Dec 3, 2026</span></div><div class="cost">SEK 2.80<small>this month</small></div><div class="act"><span class="btn sm">Resume</span></div></div><div class="alr"><span class="av">RA</span><div class="nm"><b>Rajat’s</b><span>rajatverma57@gmail.com · created Dec 2, 2026</span></div><div class="cost">SEK 11.49<small>this month</small></div><div class="act"><span class="btn sm">Stop…</span></div></div></div></div></div><div class="scrim"></div><div class="dlg"><h4>Stop Manisha’s library?</h4><p>Members can still look at everything, but cannot add, change or delete. Nothing is removed, and you can resume it at any time.</p><div class="dacts"><span class="btn">Cancel</span><span class="btn pri">Stop library</span></div></div></div></div></div></div>
+        <figcaption><b>Desktop · confirm stop</b>Stopping asks once and says what happens. The confirming button is the ordinary blue one because the action can be undone. Resuming needs no confirmation.</figcaption>
+      </figure>
+      <figure class="shot"><div class="phone"><div class="scr"><div class="sb" data-sb></div>
+<div class="navrow"><span class="link"><svg class="i"><use href="#i-back"/></svg>Account</span></div>
+<div class="hdr" style="padding-top:0"><h3 class="ttl">All libraries</h3><span class="sub">3 libraries · 1 stopped</span></div>
+<div class="content" style="display:flex;flex-direction:column;gap:12px;padding:0 16px"><div class="field" style="height:40px"><svg class="i"><use href="#i-search"/></svg><span style="color:var(--muted)">Search libraries</span></div><div class="alc"><span class="av">MA</span><b>Manisha’s</b><span class="mbtn"><svg class="i"><use href="#i-more"/></svg></span><span class="m">raghavmanisha@gmail.com</span><div class="cost"><span>Created Dec 3</span><b>SEK 121.81</b></div></div><div class="alc stopped"><span class="av">H4</span><b>H4H’s<span class="pill stp"><svg class="i"><use href="#i-lock"/></svg>Stopped</span></b><span class="mbtn"><svg class="i"><use href="#i-more"/></svg></span><span class="m">hack4heart@gmail.com</span><div class="cost"><span>Stopped by you Dec 3</span><b>SEK 2.80</b></div></div><div class="alc"><span class="av">RA</span><b>Rajat’s</b><span class="mbtn"><svg class="i"><use href="#i-more"/></svg></span><span class="m">rajatverma57@gmail.com</span><div class="cost"><span>Created Dec 2</span><b>SEK 11.49</b></div></div></div></div></div>
+        <figcaption><b>Phone · list</b>Each library is a card: name, owner and cost. The action moves into a menu, so the card stays calm.</figcaption>
+      </figure>
+      <figure class="shot"><div class="phone"><div class="scr"><div class="sb" data-sb></div>
+<div class="navrow"><span class="link"><svg class="i"><use href="#i-back"/></svg>Account</span></div>
+<div class="hdr" style="padding-top:0"><h3 class="ttl">All libraries</h3><span class="sub">3 libraries · 1 stopped</span></div>
+<div class="content" style="display:flex;flex-direction:column;gap:12px;padding:0 16px"><div class="field" style="height:40px"><svg class="i"><use href="#i-search"/></svg><span style="color:var(--muted)">Search libraries</span></div><div class="alc"><span class="av">MA</span><b>Manisha’s</b><span class="mbtn"><svg class="i"><use href="#i-more"/></svg></span><span class="m">raghavmanisha@gmail.com</span><div class="cost"><span>Created Dec 3</span><b>SEK 121.81</b></div></div><div class="alc stopped"><span class="av">H4</span><b>H4H’s<span class="pill stp"><svg class="i"><use href="#i-lock"/></svg>Stopped</span></b><span class="mbtn"><svg class="i"><use href="#i-more"/></svg></span><span class="m">hack4heart@gmail.com</span><div class="cost"><span>Stopped by you Dec 3</span><b>SEK 2.80</b></div></div><div class="alc"><span class="av">RA</span><b>Rajat’s</b><span class="mbtn"><svg class="i"><use href="#i-more"/></svg></span><span class="m">rajatverma57@gmail.com</span><div class="cost"><span>Created Dec 2</span><b>SEK 11.49</b></div></div></div><div class="scrim"></div><div class="sheet"><h4>Manisha’s</h4><div class="mrow"><svg class="i"><use href="#i-lock"/></svg>Stop library…</div><div class="mrow"><svg class="i"><use href="#i-users"/></svg>View members</div><span class="btn wide">Cancel</span></div></div></div>
+        <figcaption><b>Phone · actions</b>The menu holds Stop library… and View members. For a stopped library the first row reads Resume library.</figcaption>
       </figure>
     </div>
   </section>
