@@ -79,6 +79,30 @@ from `CF-Connecting-IP` (`backend/cloudflare_proxy.py`), so login throttling and
 rate limits see the real client. The address list is from
 <https://www.cloudflare.com/ips/>; refresh it there if Cloudflare changes it.
 
+## Caching the UI at Cloudflare (hides the web app's wake-up)
+
+The web app scales to zero, so after idle the first visitor waits for it to
+start. Its `index.html`, `env.js` and `core-warmup.js` are the same for everyone
+and are sent with `s-maxage=60, stale-while-revalidate=3600`, so Cloudflare can
+serve them instantly while the web app wakes in the background, and
+`core-warmup.js` starts waking the API at once. Needs the image that carries
+this header change.
+
+In Cloudflare, add a **Cache Rule** for the `app.` hostname: *Eligible for
+cache*, **Edge TTL: Use cache-control header if present**, no TTL override (the
+free plan's override minimum is 2 hours, which would leave a stale `index.html`
+after a deploy). Leave the API hosts on **Bypass cache**.
+
+**Purge Cloudflare's cache after each deploy** (Caching, Purge Everything):
+a cached `index.html` can still name old JS files that the new image no longer
+has, which breaks the page for one load. Verify with
+`curl -sI https://app.<domain>/ | grep -i cf-cache-status` (second request
+should be `HIT`).
+
+Limits: it hides only the web app's wake-up. The API still takes its own cold
+start, and Cloudflare may evict rarely requested files, so quiet periods can
+still reach the origin.
+
 ## Origin lockdown (optional)
 
 Without it, anyone who learns an app's `*.azurecontainerapps.io` address can skip
