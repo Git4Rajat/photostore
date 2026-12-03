@@ -142,3 +142,23 @@ fi
 cat > /etc/nginx/csp.conf <<EOF
 add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' ${UNPKG_SRC}; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src ${IMG_SRC}; media-src 'self' blob: ${BLOB_HOST}; connect-src ${CONNECT_SRC}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'" always;
 EOF
+
+# Refuse requests that did not come through Cloudflare, when a shared secret is
+# set: a Transform Rule adds it as X-Origin-Auth. /health stays open for probes.
+ORIGIN_AUTH_SECRET="${ORIGIN_AUTH_SECRET:-}"
+case "$ORIGIN_AUTH_SECRET" in
+  *[!A-Za-z0-9_-]*)
+    echo "ORIGIN_AUTH_SECRET may contain only letters, digits, - and _" >&2
+    exit 1
+    ;;
+esac
+if [ -n "$ORIGIN_AUTH_SECRET" ]; then
+  cat > /etc/nginx/origin-auth.conf <<EOF
+set \$origin_denied 0;
+if (\$http_x_origin_auth != "${ORIGIN_AUTH_SECRET}") { set \$origin_denied 1; }
+if (\$uri = /health) { set \$origin_denied 0; }
+if (\$origin_denied) { return 403; }
+EOF
+else
+  : > /etc/nginx/origin-auth.conf
+fi

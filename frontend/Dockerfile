@@ -79,6 +79,7 @@ FROM mirror.gcr.io/library/nginx:1.31-alpine@sha256:b50897d5c7b1aa08067c3d90c5e8
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY security-headers.conf /etc/nginx/security-headers.conf
 COPY csp.conf /etc/nginx/csp.conf
+COPY origin-auth.conf /etc/nginx/origin-auth.conf
 COPY docker-entrypoint.sh /docker-entrypoint.d/40-generate-env.sh
 RUN chmod +x /docker-entrypoint.d/40-generate-env.sh
 

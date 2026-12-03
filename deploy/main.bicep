@@ -114,6 +114,12 @@ param customDomain string = ''
 @description('Custom-domain deployment phase. false: add the hostnames unbound and create the free managed certificates (the DNS records must already exist). true: bind the certificates. Deploy once with false, then again with true.')
 param customDomainBind bool = false
 
+@description('Only accept traffic that comes through Cloudflare: the apps allow only Cloudflare IPv4 ranges at the ingress. Turn on after the custom domain works behind the proxy. Direct hits on the Azure addresses are then refused.')
+param restrictToCloudflare bool = false
+@description('Shared secret that a Cloudflare Transform Rule adds as the X-Origin-Auth request header; the apps refuse requests without it. Empty disables the check. Letters, digits, dash and underscore only.')
+@secure()
+param originAuthSecret string = ''
+
 @description('Name of an existing Log Analytics workspace (in this resource group) to send Container Apps console/system logs to. Leave blank (the one-click-deploy default) for no log destination. Required on every redeploy of an EXISTING environment that already has this wired up -- the managedEnvironment resource replaces its properties wholesale, so omitting this on a redeploy silently disconnects logging even if it was set up out-of-band or by a previous deploy.')
 param logAnalyticsWorkspaceName string = ''
 
@@ -174,6 +180,8 @@ module app 'resources.bicep' = {
     enableShareSnapshot: enableShareSnapshot
     customDomain: customDomain
     customDomainBind: customDomainBind
+    restrictToCloudflare: restrictToCloudflare
+    originAuthSecret: originAuthSecret
   }
 }
 

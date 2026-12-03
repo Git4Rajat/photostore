@@ -257,6 +257,9 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 # Behind Cloudflare the ingress only sees a Cloudflare edge; recover the visitor.
 from cloudflare_proxy import CloudflareClientIP
 app.wsgi_app = CloudflareClientIP(app.wsgi_app)
+# Refuse traffic that did not pass through Cloudflare when a shared secret is set.
+from cloudflare_proxy import OriginSecretGate, origin_auth_headers
+app.wsgi_app = OriginSecretGate(app.wsgi_app, os.getenv('ORIGIN_AUTH_SECRET', ''))
 worker_logger = logging.getLogger(__name__)
 import album_store
 import grid_images
@@ -19479,7 +19482,8 @@ def _trigger_indexer_rebuild(user_id: str, reason: str = 'trigger', scope: str =
         requests.post(
             f"{indexer_url.rstrip('/')}/api/tools/indexes/build",
             json={'scope': scope, 'reason': reason},
-            headers={'Authorization': f'Bearer {token}'},
+            headers={'Authorization': f'Bearer {token}',
+                     **origin_auth_headers(os.getenv('ORIGIN_AUTH_SECRET', ''))},
             timeout=5.0,  # Short timeout: connection + initial response only
         )
     except Exception:

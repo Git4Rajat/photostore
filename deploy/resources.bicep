@@ -128,6 +128,12 @@ param customDomain string = ''
 @description('Custom-domain deployment phase. false: add the hostnames unbound and create the free managed certificates (the DNS records must already exist). true: bind the certificates. Deploy once with false, then again with true.')
 param customDomainBind bool = false
 
+@description('Only accept traffic that comes through Cloudflare: the apps allow only Cloudflare IPv4 ranges at the ingress. Turn on after the custom domain works behind the proxy. Direct hits on the Azure addresses are then refused.')
+param restrictToCloudflare bool = false
+@description('Shared secret that a Cloudflare Transform Rule adds as the X-Origin-Auth request header; the apps refuse requests without it. Empty disables the check. Letters, digits, dash and underscore only.')
+@secure()
+param originAuthSecret string = ''
+
 @description('Secret used to sign login sessions. Always auto-generated fresh at deploy time -- intentionally not persisted. Every deployment therefore signs out all existing sessions (by design: simplest and safest default). What matters is that every app which validates these tokens restarts on the SAME new value together -- see revisionSuffix below -- so a login right after a deploy finishes always works.')
 @secure()
 param sessionSecretParam string = '${newGuid()}${newGuid()}'
@@ -224,6 +230,43 @@ var uploadPublicUrl = customDomainEnabled ? 'https://${customHostLabels.upload}.
 var indexerPublicUrl = customDomainEnabled ? 'https://${customHostLabels.indexer}.${customDomain}' : 'https://${indexer.properties.configuration.ingress.fqdn}'
 var recoveryPublicUrl = customDomainEnabled ? 'https://${customHostLabels.recovery}.${customDomain}' : 'https://${recovery.properties.configuration.ingress.fqdn}'
 var archivePublicUrl = customDomainEnabled ? 'https://${customHostLabels.archive}.${customDomain}' : 'https://${archive.properties.configuration.ingress.fqdn}'
+
+// ---------------------------------------------------------------------------
+// Origin lockdown: refuse traffic that did not come through Cloudflare.
+// Layer 1 is an ingress allowlist of Cloudflare's IPv4 ranges
+// (https://www.cloudflare.com/ips-v4/; refresh if Cloudflare changes them).
+// Layer 2 is a shared header secret, because other Cloudflare customers share
+// those ranges. Internal service calls send the header too.
+var cloudflareIpv4Ranges = [
+  '173.245.48.0/20'
+  '103.21.244.0/22'
+  '103.22.200.0/22'
+  '103.31.4.0/22'
+  '141.101.64.0/18'
+  '108.162.192.0/18'
+  '190.93.240.0/20'
+  '188.114.96.0/20'
+  '197.234.240.0/22'
+  '198.41.128.0/17'
+  '162.158.0.0/15'
+  '104.16.0.0/13'
+  '104.24.0.0/14'
+  '172.64.0.0/13'
+  '131.0.72.0/22'
+]
+var cloudflareIpRules = [for (range, i) in cloudflareIpv4Ranges: {
+  name: 'cloudflare-${i}'
+  description: 'Cloudflare'
+  ipAddressRange: range
+  action: 'Allow'
+}]
+var ingressIpRestrictions = restrictToCloudflare ? cloudflareIpRules : []
+var originAuthSecrets = empty(originAuthSecret) ? [] : [
+  { name: 'origin-auth-secret', value: originAuthSecret }
+]
+var originAuthEnv = empty(originAuthSecret) ? [] : [
+  { name: 'ORIGIN_AUTH_SECRET', secretRef: 'origin-auth-secret' }
+]
 
 // Web URL is predicted from the environment's default domain so the
 // core API can reference it without a circular dependency.
@@ -826,6 +869,7 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
         targetPort: 5000
         transport: 'auto'
         customDomains: customDomainConfig.core
+        ipSecurityRestrictions: ingressIpRestrictions
         // Each client stays on one replica, so a replica only caches the search databases of its own clients.
         stickySessions: {
           affinity: 'sticky'
@@ -834,11 +878,11 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
           { latestRevision: true, weight: 100 }
         ]
       }
-      secrets: [
+      secrets: concat(originAuthSecrets, [
         { name: 'owner-password', value: ownerPasswordSecret }
         { name: 'session-secret', value: sessionSecret }
         { name: 'acs-connection-string', value: acsConnectionString }
-      ]
+      ])
     }
     template: {
       revisionSuffix: deployRevisionTag
@@ -923,7 +967,7 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
             cpu: json('0.5')
             memory: '1Gi'
           }
-          env: concat(backendEnv, [
+          env: concat(backendEnv, originAuthEnv, [
             { name: 'APP_ROLE', value: 'core' }
             { name: 'UPLOAD_WAVE_DEPLOYMENT_ID', value: coreImage }
             // Shared Azure Files volume: index blobs are cached here by ETag so a
@@ -1179,15 +1223,16 @@ resource indexer 'Microsoft.App/containerApps@2025-01-01' = {
         targetPort: 5000
         transport: 'auto'
         customDomains: customDomainConfig.indexer
+        ipSecurityRestrictions: ingressIpRestrictions
         traffic: [
           { latestRevision: true, weight: 100 }
         ]
       }
-      secrets: [
+      secrets: concat(originAuthSecrets, [
         { name: 'owner-password', value: ownerPasswordSecret }
         { name: 'session-secret', value: sessionSecret }
         { name: 'acs-connection-string', value: acsConnectionString }
-      ]
+      ])
     }
     template: {
       terminationGracePeriodSeconds: 180
@@ -1205,7 +1250,7 @@ resource indexer 'Microsoft.App/containerApps@2025-01-01' = {
             cpu: dedicatedIndexWorker ? json('0.5') : json('2.0')
             memory: dedicatedIndexWorker ? '1Gi' : '4Gi'
           }
-          env: concat(backendEnv, [
+          env: concat(backendEnv, originAuthEnv, [
             { name: 'APP_ROLE', value: 'indexer' }
             { name: 'UPLOAD_WAVE_DEPLOYMENT_ID', value: coreImage }
             // Shared Azure Files volume: index blobs are cached here by ETag so a
@@ -1230,7 +1275,7 @@ resource indexer 'Microsoft.App/containerApps@2025-01-01' = {
           volumeMounts: [
             { volumeName: 'index-cache', mountPath: '/mnt/photostore/shared' }
           ]
-          env: concat(backendEnv, [
+          env: concat(backendEnv, originAuthEnv, [
             { name: 'APP_ROLE', value: 'index-worker' }
             { name: 'UPLOAD_WAVE_DEPLOYMENT_ID', value: coreImage }
             { name: 'INDEX_DISK_CACHE_DIR', value: '/mnt/photostore/shared/index-cache' }
@@ -1285,11 +1330,11 @@ resource indexWorker 'Microsoft.App/containerApps@2025-01-01' = if (dedicatedInd
   properties: {
     managedEnvironmentId: managedEnvironment.id
     configuration: {
-      secrets: [
+      secrets: concat(originAuthSecrets, [
         { name: 'owner-password', value: ownerPasswordSecret }
         { name: 'session-secret', value: sessionSecret }
         { name: 'acs-connection-string', value: acsConnectionString }
-      ]
+      ])
     }
     template: {
       revisionSuffix: deployRevisionTag
@@ -1305,7 +1350,7 @@ resource indexWorker 'Microsoft.App/containerApps@2025-01-01' = if (dedicatedInd
           volumeMounts: [
             { volumeName: 'index-cache', mountPath: '/mnt/photostore/shared' }
           ]
-          env: concat(backendEnv, [
+          env: concat(backendEnv, originAuthEnv, [
             { name: 'APP_ROLE', value: 'index-worker' }
             { name: 'UPLOAD_WAVE_DEPLOYMENT_ID', value: coreImage }
             { name: 'INDEX_DISK_CACHE_DIR', value: '/mnt/photostore/shared/index-cache' }
@@ -1361,15 +1406,16 @@ resource recovery 'Microsoft.App/containerApps@2025-01-01' = {
         targetPort: 5000
         transport: 'auto'
         customDomains: customDomainConfig.recovery
+        ipSecurityRestrictions: ingressIpRestrictions
         traffic: [
           { latestRevision: true, weight: 100 }
         ]
       }
-      secrets: [
+      secrets: concat(originAuthSecrets, [
         { name: 'owner-password', value: ownerPasswordSecret }
         { name: 'session-secret', value: sessionSecret }
         { name: 'acs-connection-string', value: acsConnectionString }
-      ]
+      ])
     }
     template: {
       revisionSuffix: deployRevisionTag
@@ -1381,7 +1427,7 @@ resource recovery 'Microsoft.App/containerApps@2025-01-01' = {
             cpu: json('0.5')
             memory: '1Gi'
           }
-          env: concat(backendEnv, [
+          env: concat(backendEnv, originAuthEnv, [
             { name: 'APP_ROLE', value: 'recovery' }
             { name: 'UPLOAD_WAVE_DEPLOYMENT_ID', value: coreImage }
             { name: 'GUNICORN_WORKERS', value: '1' }
@@ -1463,15 +1509,16 @@ resource archive 'Microsoft.App/containerApps@2025-01-01' = {
         targetPort: 5000
         transport: 'auto'
         customDomains: customDomainConfig.archive
+        ipSecurityRestrictions: ingressIpRestrictions
         traffic: [
           { latestRevision: true, weight: 100 }
         ]
       }
-      secrets: [
+      secrets: concat(originAuthSecrets, [
         { name: 'owner-password', value: ownerPasswordSecret }
         { name: 'session-secret', value: sessionSecret }
         { name: 'acs-connection-string', value: acsConnectionString }
-      ]
+      ])
     }
     template: {
       revisionSuffix: deployRevisionTag
@@ -1501,7 +1548,7 @@ resource archive 'Microsoft.App/containerApps@2025-01-01' = {
             cpu: json('0.5')
             memory: '1Gi'
           }
-          env: concat(backendEnv, [
+          env: concat(backendEnv, originAuthEnv, [
             { name: 'APP_ROLE', value: 'archive' }
             { name: 'UPLOAD_WAVE_DEPLOYMENT_ID', value: coreImage }
             { name: 'INDEX_DISK_CACHE_DIR', value: '/mnt/photostore/shared/index-cache' }
@@ -1578,15 +1625,16 @@ resource upload 'Microsoft.App/containerApps@2025-01-01' = {
         targetPort: 5000
         transport: 'auto'
         customDomains: customDomainConfig.upload
+        ipSecurityRestrictions: ingressIpRestrictions
         traffic: [
           { latestRevision: true, weight: 100 }
         ]
       }
-      secrets: [
+      secrets: concat(originAuthSecrets, [
         { name: 'owner-password', value: ownerPasswordSecret }
         { name: 'session-secret', value: sessionSecret }
         { name: 'acs-connection-string', value: acsConnectionString }
-      ]
+      ])
     }
     template: {
       revisionSuffix: deployRevisionTag
@@ -1623,7 +1671,7 @@ resource upload 'Microsoft.App/containerApps@2025-01-01' = {
             cpu: json('0.75')
             memory: '1.5Gi'
           }
-          env: concat(backendEnv, [
+          env: concat(backendEnv, originAuthEnv, [
             { name: 'APP_ROLE', value: 'upload' }
             { name: 'UPLOAD_WAVE_DEPLOYMENT_ID', value: coreImage }
             // 2026-10-31: 1->2, see the resources comment above for why this
@@ -1683,12 +1731,14 @@ resource web 'Microsoft.App/containerApps@2025-01-01' = {
   properties: {
     managedEnvironmentId: managedEnvironment.id
     configuration: {
+      secrets: originAuthSecrets
       ingress: {
         external: true
         allowInsecure: false
         targetPort: 80
         transport: 'auto'
         customDomains: customDomainConfig.web
+        ipSecurityRestrictions: ingressIpRestrictions
         traffic: [
           { latestRevision: true, weight: 100 }
         ]
@@ -1703,7 +1753,7 @@ resource web 'Microsoft.App/containerApps@2025-01-01' = {
             cpu: json('0.25')
             memory: '0.5Gi'
           }
-          env: [
+          env: concat([
             { name: 'APP_CONFIG_API_BASE_URL', value: corePublicUrl }
             { name: 'APP_CONFIG_UPLOAD_BASE_URL', value: uploadPublicUrl }
             { name: 'APP_CONFIG_INDEXER_API_BASE_URL', value: indexerPublicUrl }
@@ -1734,7 +1784,7 @@ resource web 'Microsoft.App/containerApps@2025-01-01' = {
             // adaface1 but the actual embeddings computed were unchanged
             // (confirmed: identical cosine similarities to pre-swap values).
             { name: 'APP_CONFIG_ARC_FACE_MODEL_URL', value: '/models/browser-ai/models/adaface/model.onnx' }
-          ]
+          ], originAuthEnv)
         }
       ]
       scale: {
@@ -1762,9 +1812,9 @@ resource cluster 'Microsoft.App/containerApps@2025-01-01' = {
   properties: {
     managedEnvironmentId: managedEnvironment.id
     configuration: {
-      secrets: [
+      secrets: concat(originAuthSecrets, [
         { name: 'acs-connection-string', value: acsConnectionString }
-      ]
+      ])
     }
     template: {
       // 2026-09-16: run_clustering_worker's SIGTERM handler (see
@@ -1796,7 +1846,7 @@ resource cluster 'Microsoft.App/containerApps@2025-01-01' = {
             { volumeName: 'faiss-work', mountPath: '/var/lib/photostore/faiss-work' }
             { volumeName: 'faiss-checkpoints', mountPath: '/mnt/photostore/faiss-checkpoints' }
           ]
-          env: concat(backendEnv, [
+          env: concat(backendEnv, originAuthEnv, [
             { name: 'APP_ROLE', value: 'cluster' }
             // The share-snapshot job writes the static page's archive API origin (full-resolution and download links).
             { name: 'ARCHIVE_PUBLIC_BASE_URL', value: archivePublicUrl }
@@ -1964,9 +2014,9 @@ resource vision 'Microsoft.App/containerApps@2025-01-01' = if (deployVision) {
   properties: {
     managedEnvironmentId: managedEnvironment.id
     configuration: {
-      secrets: [
+      secrets: concat(originAuthSecrets, [
         { name: 'session-secret', value: sessionSecret }
-      ]
+      ])
     }
     template: {
       containers: [
@@ -1983,7 +2033,7 @@ resource vision 'Microsoft.App/containerApps@2025-01-01' = if (deployVision) {
           volumeMounts: [
             { volumeName: 'index-cache', mountPath: '/mnt/photostore/shared' }
           ]
-          env: concat(backendEnv, [
+          env: concat(backendEnv, originAuthEnv, [
             { name: 'APP_ROLE', value: 'vision' }
             { name: 'UPLOAD_WAVE_DEPLOYMENT_ID', value: visionImage }
             { name: 'IPWORKER_POLL_SECONDS', value: '2' }
