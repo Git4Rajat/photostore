@@ -1,6 +1,7 @@
 # Carry-forward baseline for wave clustering — design
 
-Status: proposal, not implemented. Context: forenklad2 1 TB run, 1–3 Dec 2026. Follows the
+Status: proposal, not implemented. Updated 2026-12-04 with the mutation-hook audit (#417), the
+writer-side exemption (#419) and the shadow check (#416): see §2a for what changed. Context: forenklad2 1 TB run, 1–3 Dec 2026. Follows the
 read-side prefetches (#411, #412) and the page-batched apply design (#413), which concluded that
 the per-wave baseline work is the larger lever.
 
@@ -54,6 +55,25 @@ baseline is provably what the artifact says, and the scan, person reads, baselin
 digest walks, FAISS build and journal replay of baseline rows are all skipped. Any mismatch falls
 back to today's full capture.
 
+## 2a. Prerequisites found by the audit (#417)
+
+The design above assumed the token only moves when assigned-face state moves. The audit showed it
+does not today: the vision worker's conditional and batched face writes publish a source revision
+twice per write, so the token changes on every upload batch and the artifact would nearly always
+miss in the upload-driven case. Changes this design now depends on:
+
+| Need | Where | Status |
+|---|---|---|
+| Unowned-only face writes must not publish a revision | #419, `LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT` / `libraryRevisionUnownedFaceWritesExempt` | PR open, default off; **required**, needs an infra redeploy to enable |
+| Evidence that the token holds up in practice (`match` rate, `token_changed` rate) | #416 shadow check | PR open, default off |
+| Artifact validity beyond the token (policy fingerprint) | §3, §4 | new in this design |
+| Artifact lifecycle (clean, delete, export, re-created library) | §3a | new in this design |
+
+Remaining under-invalidation case: an `upsert_entity`/`create_entity` of an unowned-looking entity
+onto an *existing assigned* face is still exempt by the old inline rule (the wrapper has no
+previous row). Shadow mode would surface it as `candidates_differing`; if it does, tighten that rule
+before enabling carry-forward.
+
 ## 3. Baseline artifact
 
 Directory on the existing checkpoint share, per library and generation (the share already hosts
@@ -63,7 +83,7 @@ Directory on the existing checkpoint share, per library and generation (the shar
   fields above, and the vectors live in the runtime checkpoint. This removes the largest part of
   today's workspace size.
 - `runtime/`: `LiveFaceIndex.save_checkpoint` (existing, validated by `source_revision`).
-- `MANIFEST`: `{token: [source_revision, assignment_revision], faceCount, personCount,
+- `MANIFEST`: `{token: [source_revision, assignment_revision], policy, faceCount, personCount,
   sqliteSha256, runtimeRevision, endChain, waveId}` published last by atomic rename, so a partial
   save is never read. Keep the current and previous generation (`cleanup_checkpoints` already does
   this for the resume runtime).
@@ -71,14 +91,48 @@ Directory on the existing checkpoint share, per library and generation (the shar
 Written at wave completion from state already in memory/on local disk (the workspace and runtime
 after the final `_replay`), after the final assignment write and before releasing the lease.
 
+### 3a. Policy fingerprint (audit A3)
+
+The baseline is also a function of code and configuration that never touch the lease, so the token
+alone cannot prove it. `policy` is a digest over:
+- the deployment id (`UPLOAD_WAVE_DEPLOYMENT_ID`, the backend image digest), which covers the
+  eligibility and tier/version code (`_face_is_clusterable`, `_face_embedding_allowed_for_clustering`,
+  `_face_alignment_tier`, `_face_embedding_version`);
+- the settings those functions read: `SUSPICIOUS_FACE_CONFIDENCE`, `FACE_CLUSTER_EMBEDDING_VERSION`,
+  `FACE_CLUSTER_EMBEDDING_DIMENSIONS` and the legacy-aligned version settings;
+- the matcher settings already in the wave binding (threshold, margin, candidates, nprobe, delta
+  limit, index config), so the artifact and the header cannot disagree;
+- a constant `BASELINE_FORMAT` bumped whenever the artifact layout changes.
+
+Any difference is a miss and a full capture. The cost is one full capture after each deploy, which
+is acceptable and is the safe behaviour (a deploy that changes eligibility must not reuse an old
+baseline). The fingerprint is computed from one helper shared by the writer and the checker so the
+two cannot drift.
+
+### 3b. Lifecycle (audit A4)
+
+Library clean (`library_clean.py` phase 5) removes the source-revision blob but nothing on the
+checkpoint share, so a cleaned and repopulated library would meet its previous incarnation's files
+(the same applies to FAISS checkpoints and wave journals today; baseline-shadow records too).
+Requirements:
+- Directory `<share>/wave-baselines/<sha256(library)>/<generation>/`; `generation` is a random id
+  stored in the manifest and rotated whenever the library is cleaned or re-created, so an old
+  directory can never validate even if its token collides.
+- Clean, library delete and export/offboarding delete the library's whole baseline directory (and
+  any `baseline-shadow` record) as an explicit cleanup step, not as a side effect of other prefixes;
+  add it to the clean manifest next to `people_embedding_index` and give it a test.
+- Garbage collection of generations other than the current and previous one, using the existing
+  `cleanup_checkpoints` retention.
+
 ## 4. New wave start
 
 1. Under `_assignment_lock`, read the artifact `MANIFEST` and the lease's `checkpoint_revision`.
-2. Token equal, integrity checks pass (SHA-256 of `baseline.sqlite3`, checkpoint validation):
+2. Token equal, `policy` equal to the fingerprint computed now (§3a), integrity checks pass
+   (SHA-256 of `baseline.sqlite3`, checkpoint validation):
    copy the artifact to local disk (or reuse the copy cached by a previous slice on this replica),
    `restore_checkpoint` the runtime, and build the **wave header** from a binding that references the
    artifact instead of listing baseline rows (§5). Only the wave's inputs are read and frozen, as now.
-3. Token differs, artifact missing, corrupt or incompatible: today's full capture, unchanged. After
+3. Token or policy differs, artifact missing, corrupt or incompatible: today's full capture, unchanged. After
    that wave completes, an artifact exists again.
 4. A forced full capture every K waves or 24 h (and always when `libraryId` has no artifact)
    as a safety net, in addition to the shadow check in §8.
@@ -112,10 +166,17 @@ A replica cold start still copies the artifact once per wake (see open questions
   the same argument the live FAISS checkpoint already relies on, and the wave path itself calls
   `begin_assignment()` before its first write, so a crashed or partial wave leaves a different token
   and the next wave takes the full path.
-- **Hooks that do not publish a revision.** This is the main risk: any foreground path that edits
-  face/person assignment state without `mark_library_changed` would make the artifact stale without
-  detection. The live checkpoint has the same exposure, so the audit of mutation paths and the
-  shadow-verify mode (§8) are the mitigations before enabling.
+- **Hooks that do not publish a revision.** Audited in #417: person and face writes through the
+  wrapped clients, curation and deletes all publish; the assigner and wave path publish
+  `assignment_revision` first. The exceptions found were over-invalidation (upload face batches, fixed
+  behind a flag in #419), an under-invalidation case for unowned-looking upserts onto assigned faces
+  (§2a), embeddings written outside the hook (covered only when the paired face write publishes, which
+  #419 makes depend on the previous row being unowned) and policy that the token does not cover
+  (§3a). Not hookable: manual Table edits and external scripts, which the periodic forced full
+  capture and the shadow check bound.
+- **Stale source revision at wave end.** The lease reads `source_revision` once at acquisition, so a
+  foreground edit during a wave leaves the artifact with the old value and the next wave sees
+  `token_changed`: conservative, never unsafe.
 - **Artifact written, wave later fails or is retried.** The artifact describes a wave end state, so
   it is only published after the wave's completion record. A retried wave re-derives from its own
   journal; the old artifact's token no longer matches once that wave wrote anything.
@@ -125,11 +186,14 @@ A replica cold start still copies the artifact once per wake (see open questions
 
 ## 8. Rollout and verification
 
-- Kill switch `WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED` (default false). Shadow mode
-  (`…=shadow`): run the full capture as today, additionally compute what the artifact would have
-  provided, compare the baseline digests, and emit `cluster_baseline_shadow{match|mismatch}`.
-  Enable only after many matching waves on a test environment that includes curation and
-  concurrent foreground edits.
+- Order: (1) enable the #419 exemption on a test environment; (2) enable the #416 shadow check there
+  and read `cluster_baseline_shadow` across many waves with curation and foreground edits: the
+  `token_changed` rate must be low during uploads and every `match` must really match, with zero
+  `mismatch`; (3) implement the artifact with §3a and §3b; (4) only then enable
+  `WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED` (default false). #416 already is the shadow mode:
+  it records the end-state fingerprint with the token and compares the next full capture, so no
+  second shadow implementation is needed; extend it to record the §3a `policy` so a policy-only
+  difference is reported as its own outcome.
 - Tests: decision parity with the single-pass oracle for wave N+1 started from an artifact vs from a
   full capture; token-mismatch fallback after each foreground mutation type; crash after
   each save step; corrupt/missing artifact; resume mid-wave via artifact + replay; v3/v2 worker
@@ -151,8 +215,8 @@ photos a wave costs 113 s of `snapshot_prepare` alone, and would keep growing.
 1. Artifact size and cold-start copy time per wake. Rough estimate: vectors 512 × 4 B ≈ 2 KB per
    face (≈ 0.2 GB per 100k faces) plus a slim SQLite; measure on the share before committing to
    copy-per-wake vs reading in place (SQLite must stay local per the existing rule).
-2. Audit that every external person/face mutation path publishes `mark_library_changed`
-   (app.py:1428/1438 and the curation routes).
+2. ~~Audit that every mutation path publishes `mark_library_changed`.~~ Done in #417; remaining
+   items are in §2a (unowned-looking upsert onto an assigned face) and §3b.
 3. Whether FAISS `restore_checkpoint` plus delta replay is faster than today's `runtime.build`
    at this scale (the legacy live path logs `faiss checkpoint restored … elapsed_ms`; not yet
    measured for wave runtimes).
@@ -160,3 +224,8 @@ photos a wave costs 113 s of `snapshot_prepare` alone, and would keep growing.
    this design deliberately takes the all-or-nothing fallback first.
 5. The index stage has the same shape (`publish:search` 15 → 102 s, `publish:sort` 7 → 56 s per wave
    over the run) and needs its own delta design; out of scope here.
+6. The `generation` rotation in §3b needs a place to live that clean and re-creation both touch; the
+   lock-blob state already has a `generation`, but whether it survives a clean has not been checked.
+   If it does not rotate, use an explicit field written by the clean flow.
+7. How many full captures the policy fingerprint causes in practice (one per deploy per library) and
+   whether that is acceptable for libraries large enough for a capture to take minutes.
