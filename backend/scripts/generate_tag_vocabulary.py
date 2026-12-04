@@ -45,7 +45,7 @@ from search_utils import SENSITIVE_AUTO_TAG_LABELS, _normalize_token  # noqa: E4
 
 VOCAB_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    '..', 'frontend', 'public', 'models', 'browser-ai', 'vocab', 'tag-vocabulary.v1.json',
+    'data', 'tag-vocabulary.v1.json',
 )
 
 # Small curated blocklist of profanity/slurs to exclude from an auto-generated,

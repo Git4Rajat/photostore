@@ -30,12 +30,12 @@ from image_utils import RAW_EXTENSIONS_CINEMA, RAW_EXTENSIONS_RAWPY, extract_raw
 from ipwork_image import rgb_image, sharing_enabled
 from search_utils import PERSON_SCORE_THRESHOLD, is_sensitive_auto_tag_label
 
-# Same vocabulary file the browser fetches at runtime (manifest.tagVocabularyUrl,
-# default frontend/public/models/browser-ai/vocab/tag-vocabulary.v1.json) --
-# bundled into the ipworker image at build time (see backend/ipworker.Dockerfile).
+# Tag vocabulary, shipped in backend/data/ next to its precomputed embeddings
+# (tag_vocabulary_embeddings.npz) and baked into the image by the
+# `COPY backend/data/` in backend/ipworker.Dockerfile.
 VOCAB_PATH = os.getenv(
     'IPWORKER_VOCAB_PATH',
-    os.path.join(os.getenv('IPWORKER_MODELS_DIR', '/app/models'), '..', 'vocab', 'tag-vocabulary.v1.json'),
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'tag-vocabulary.v1.json'),
 )
 
 # frontend/src/workers/browserAiWorker.ts PERSON_LABELS / DEFAULT_VOCAB_TOP_K.
