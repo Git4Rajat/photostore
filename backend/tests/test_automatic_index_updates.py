@@ -886,6 +886,50 @@ def test_an_upload_request_shares_one_reservation_per_kind(runtime, monkeypatch)
     assert runtime.store.control('A', 'lexical_artifact')['active'] == 0
 
 
+def test_a_wave_scope_with_exact_ids_stays_incremental(runtime, monkeypatch):
+    monkeypatch.setattr(automatic, 'configured_store', lambda: runtime.store)
+    runtime.store._change('A', 'lexical_artifact', lambda row: row.update(fullRequired=False))
+    with automatic.coalesced_source_reservations():
+        scope = automatic._COALESCED.get()
+        scope.reserve('A', 'lexical_artifact', deleted=False, operation='metadata.update_entity', ids={'p1', 'p2'})
+        scope.reserve('A', 'lexical_artifact', deleted=False, operation='metadata.update_entity', ids={'p3'})
+    control = runtime.store.control('A', 'lexical_artifact')
+    assert control['active'] == 0 and not control['fullRequired']
+    captured = runtime.store.capture('A', 'lexical_artifact')
+    assert sorted(captured.ids) == ['p1', 'p2', 'p3']
+
+
+def test_an_uncertain_write_escalates_an_exact_wave_scope_to_full(runtime, monkeypatch):
+    monkeypatch.setattr(automatic, 'configured_store', lambda: runtime.store)
+    runtime.store._change('A', 'lexical_artifact', lambda row: row.update(fullRequired=False))
+    with automatic.coalesced_source_reservations():
+        scope = automatic._COALESCED.get()
+        scope.reserve('A', 'lexical_artifact', deleted=False, operation='metadata.update_entity', ids={'p1'})
+        scope.reserve('A', 'lexical_artifact', deleted=False, operation='metadata.delete_entity', ids=None)
+    assert runtime.store.control('A', 'lexical_artifact')['fullRequired']
+
+
+def test_a_failed_exact_wave_scope_keeps_no_ids_and_stays_full(runtime, monkeypatch):
+    monkeypatch.setattr(automatic, 'configured_store', lambda: runtime.store)
+    runtime.store._change('A', 'lexical_artifact', lambda row: row.update(fullRequired=False))
+    with pytest.raises(RuntimeError):
+        with automatic.coalesced_source_reservations():
+            automatic._COALESCED.get().reserve('A', 'lexical_artifact', deleted=False,
+                                               operation='metadata.update_entity', ids={'p1'})
+            raise RuntimeError('wave failed')
+    assert runtime.store.control('A', 'lexical_artifact')['fullRequired']
+
+
+def test_too_many_exact_wave_ids_fall_back_to_full(runtime, monkeypatch):
+    monkeypatch.setattr(automatic, 'configured_store', lambda: runtime.store)
+    runtime.store._change('A', 'lexical_artifact', lambda row: row.update(fullRequired=False))
+    monkeypatch.setitem(automatic.KIND_ID_CAPS, 'lexical_artifact', 2)
+    with automatic.coalesced_source_reservations():
+        automatic._COALESCED.get().reserve('A', 'lexical_artifact', deleted=False,
+                                           operation='metadata.update_entity', ids={'p1', 'p2', 'p3'})
+    assert runtime.store.control('A', 'lexical_artifact')['fullRequired']
+
+
 def _contend_control_row(runtime, monkeypatch, losses):
     """Fail the next `losses` control-row transactions as a concurrent writer would, on a fake clock."""
     clock = {'now': 1000.0}
