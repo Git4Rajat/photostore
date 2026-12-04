@@ -138,8 +138,10 @@ def write_artifact(table, entity, *, previous=None, previous_known=False):
         version = getattr(previous, 'metadata', {}).get('etag')
         if not version or version == '*':
             raise StaleProcessingResult('Processing artifact requires a genuine ETag.')
-        table.update_entity(row, mode=UpdateMode.REPLACE, etag=version,
-                            match_condition=MatchConditions.IfNotModified)
+        import library_revision_scope
+        with library_revision_scope.scope_for(previous, row):
+            table.update_entity(row, mode=UpdateMode.REPLACE, etag=version,
+                                match_condition=MatchConditions.IfNotModified)
 
 
 def remember_published_derivative(receipt):

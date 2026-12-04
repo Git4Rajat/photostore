@@ -140,7 +140,14 @@ by changing these defaults; batch size remains opt-in unless configured external
 
 External person/face mutations publish source revisions; ownership transfer or
 revision changes invalidate the local snapshot. New unowned upload faces do
-not invalidate the assigned-face index. Assignment writes bypass those hooks
+not invalidate the assigned-face index. By default only `upsert_entity`/`create_entity` of an unowned face is
+exempt; the vision worker's conditional `update_entity` and batched
+`submit_transaction` writes still publish (two revisions per batch). With
+`LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT=true` (deploy parameter
+`libraryRevisionUnownedFaceWritesExempt`) the writer proves the replaced row and
+the new row are both unowned and runs the write under
+`library_revision_scope.unowned_write()`, so the wrapper skips publication;
+any assigned, curated or rejected row on either side still publishes. Assignment writes bypass those hooks
 and update the bounded delta directly.
 
 ## Durable checkpoint recovery
