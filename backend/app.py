@@ -10712,10 +10712,13 @@ def _apply_security_headers(response):
     response.headers.setdefault('Cross-Origin-Resource-Policy', 'same-site')
     response.headers.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()')
     mimetype = (response.mimetype or '').lower()
+    # The API serves data, never documents: forbid script/frames outright so a
+    # response that is ever rendered directly can't execute anything. Applies to
+    # text/html too (a route that genuinely needs a looser policy, like the
+    # public-album share page's inline style/script, sets its own header before
+    # this runs -- setdefault leaves that alone).
+    response.headers.setdefault('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
     if mimetype != 'text/html':
-        # The API serves data, never documents: forbid script/frames outright so a
-        # response that is ever rendered directly can't execute anything.
-        response.headers.setdefault('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
         # Authenticated JSON can hold personal data; keep it out of shared and
         # disk caches unless the route chose a caching policy (or ETag) itself.
         if (mimetype == 'application/json' and request.headers.get('Authorization')
