@@ -16,7 +16,7 @@ import { startMediaTokenAutoRefresh } from '../services/mediaToken';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { get, getUpload, postTools, postUpload, resolveApiUrl } from '../services/apiClient';
 import { addJustUploaded } from '../services/justUploaded';
-import { heartbeatWaveSession, quiesceWaveShadowSession, discardWaveShadowSession, stopWaveShadowSession, registerWaveItemsBatch, waveIdentityFor, ensureOpened as ensureWaveShadowSessionAdmitted, finalizeWaveShadowSession, resolveWaveShadowFile, reportFailedWaveFile, acknowledgeWaveFinalizedFile, cancelQueuedWaveSelection } from '../services/uploadWaveSync';
+import { heartbeatWaveSession, quiesceWaveShadowSession, discardWaveShadowSession, stopWaveShadowSession, registerWaveItemsBatch, waveIdentityFor, ensureOpened as ensureWaveShadowSessionAdmitted, finalizeWaveShadowSession, resolveWaveShadowFile, reportFailedWaveFile, waveItemClosedForRetry, acknowledgeWaveFinalizedFile, cancelQueuedWaveSelection } from '../services/uploadWaveSync';
 import { fileHashTimeoutMs, hashLargeFile, LARGE_FILE_HASH_THRESHOLD, withFileHashTimeout } from '../utils/largeFileHash';
 import { getAccessToken, isAuthEnabled } from '../services/authClient';
 import { isSessionExpiryRedirecting } from '../services/sessionExpiry';
@@ -4845,6 +4845,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                 const retryCandidates = latestForRetry.files.filter((retryFile) => (
                     retryFile.status === 'failed'
                     && (!options.fileKeys || options.fileKeys.has(retryFile.key))
+                    && !waveItemClosedForRetry(normalized, retryFile)
                     && (uploadSourceFilesRef.current.has(retryFile.key) || uploadHandlesRef.current.has(retryFile.key))
                 ));
                 if (retryCandidates.length === 0) {

@@ -1649,7 +1649,11 @@ describe('upload wave shadow protocol wiring', () => {
             expect(services.uploadActive).toBe(false);
             expect(services.pendingUploadSummary).toBeNull();
         } else {
-            expect(retrying).toBe(true);
+            // The server closed the item as failed. Re-sending it under the same
+            // parent is rejected ("Upload intake is closed"), so only an explicit
+            // Retry (which opens a successor parent) may re-admit it.
+            expect(retrying).toBe(false);
+            expect(services.pendingUploadSummary).not.toBeNull();
         }
     });
 

@@ -280,6 +280,15 @@ export const resolveWaveShadowFile = (session: PersistedUploadSession, file: Per
 // prove whether it holds these bytes -- answer. Resolves to the stored filename
 // when it adopted the photo, or null when the file really failed (or the
 // report could not be made; the cleanup pass resolves it later either way).
+// The server treats a failed item as immutable: re-sending it under the same
+// parent is rejected with "Upload intake is closed", which also buries the
+// original error. Only a successor parent (explicit Retry) can re-admit it.
+export const waveItemClosedForRetry = (session: PersistedUploadSession, file: PersistedUploadFile): boolean => {
+    const parent = waveParentFor(session);
+    if (!parent || !waveFileBelongs(session, file)) return false;
+    return stateFor(parent.id).resolved.has(file.waveItemKey || file.key);
+};
+
 export const reportFailedWaveFile = async (session: PersistedUploadSession, file: PersistedUploadFile)
     : Promise<{ filename: string; outcome: 'accepted' | 'duplicate' } | null> => {
     let stored: { filename: string; outcome: 'accepted' | 'duplicate' } | null = null;
