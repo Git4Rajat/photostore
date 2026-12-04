@@ -28,11 +28,14 @@ import math
 import logging
 import os
 from pathlib import Path
+import queue
+import threading
 import tempfile
 import threading
 import time
 import uuid
 import processing_diagnostics
+import processing_metrics
 
 from azure.core.exceptions import ResourceNotFoundError
 from azure.core import MatchConditions
@@ -55,6 +58,7 @@ class AssignmentConfig:
     delta_limit: int = 10000
     threads: int = 2
     cold_stream_embeddings: bool = False
+    cold_readahead: bool = False
     work_dir: str | None = None
     checkpoint_dir: str | None = None
     checkpoint_interval_seconds: float = 1800
@@ -70,6 +74,8 @@ class AssignmentConfig:
             raise ValueError('person_cache_size must be a positive integer')
         if type(self.cold_stream_embeddings) is not bool:
             raise ValueError('cold_stream_embeddings must be a bool')
+        if type(self.cold_readahead) is not bool:
+            raise ValueError('cold_readahead must be a bool')
         if type(self.io_concurrency) is not int or not 1 <= self.io_concurrency <= 16:
             raise ValueError('io_concurrency must be between 1 and 16')
         if type(self.coalesce_writes) is not bool:
@@ -221,6 +227,49 @@ def _persist_grouped(table, entities, guard, *, new_keys=()):
             size += item[1]
         submit()
     return transactions
+
+
+def _readahead(rows, limit=2000):
+    """Page `rows` on a worker thread so SDK paging overlaps the consumer.
+
+    Order is preserved, at most `limit` rows are buffered, errors surface at the point of
+    consumption, and the thread stops when the consumer closes or abandons the stream.
+    """
+    buffered = queue.Queue(maxsize=limit)
+    stop = threading.Event()
+
+    def put(item):
+        while not stop.is_set():
+            try:
+                buffered.put(item, timeout=0.2)
+                return True
+            except queue.Full:
+                pass
+        return False
+
+    def pump():
+        try:
+            for row in rows:
+                if not put(('row', row)):
+                    return
+        except BaseException as error:
+            put(('error', error))
+            return
+        put(('end', None))
+
+    threading.Thread(target=processing_metrics.inherit(pump, purpose_name=None),
+                     name='cold-readahead', daemon=True).start()
+    try:
+        while True:
+            kind, value = buffered.get()
+            if kind == 'row':
+                yield value
+            elif kind == 'error':
+                raise value
+            else:
+                return
+    finally:
+        stop.set()
 
 
 class FaissAssigner:
@@ -444,6 +493,8 @@ class FaissAssigner:
         query = f"PartitionKey eq '{escaped}'"
         faces = self.face_table.query_entities(query)
         stream = self.config.cold_stream_embeddings
+        readahead = _readahead if self.config.cold_readahead else iter
+        faces = readahead(faces)
 
         def checked(rows, source):
             previous = None
@@ -468,8 +519,8 @@ class FaissAssigner:
                 # Azure Tables orders a partition by RowKey. Retain one join row,
                 # advance even for dropped faces, and do not drain trailing rows.
                 if embeddings is None:
-                    embeddings = iter(checked(self.embedding_table.query_entities(
-                        query, select=['RowKey', 'PartitionKey', 'embedding']), 'Embedding'))
+                    embeddings = iter(checked(readahead(self.embedding_table.query_entities(
+                        query, select=['RowKey', 'PartitionKey', 'embedding'])), 'Embedding'))
                     embedding = next(embeddings, None)
                 while embedding is not None and embedding['RowKey'] < face['RowKey']:
                     embedding = next(embeddings, None)

@@ -90,6 +90,9 @@ param waveClusterEmbeddingPrefetchEnabled bool = true
 @description('Record and compare the carry-forward baseline in shadow mode (telemetry only, no behaviour change) (WAVE_CLUSTER_BASELINE_SHADOW_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
 param waveClusterBaselineShadowEnabled bool = false
 
+@description('Read the face and embedding partitions on a background thread during the cluster cold scan so SDK paging overlaps the consumer (PEOPLE_FAISS_COLD_READAHEAD_ENABLED). Default true: matches the code default, so a template deploy changes nothing.')
+param peopleFaissColdReadaheadEnabled bool = true
+
 @description('Upload app: maximum replicas. Live QA value after the 2026-11-22 portal change.')
 @minValue(1)
 @maxValue(30)
@@ -192,6 +195,7 @@ module app 'resources.bicep' = {
     waveClusterLiveFacePrefetchEnabled: waveClusterLiveFacePrefetchEnabled
     waveClusterEmbeddingPrefetchEnabled: waveClusterEmbeddingPrefetchEnabled
     waveClusterBaselineShadowEnabled: waveClusterBaselineShadowEnabled
+    peopleFaissColdReadaheadEnabled: peopleFaissColdReadaheadEnabled
     visionModelThreads: visionModelThreads
     libraryRevisionUnownedFaceWritesExempt: libraryRevisionUnownedFaceWritesExempt
     inviteeLibraryActive: inviteeLibraryActive

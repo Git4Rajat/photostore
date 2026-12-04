@@ -7119,6 +7119,7 @@ def _get_live_faiss_assigner():
                 delta_limit=int(os.getenv('PEOPLE_FAISS_DELTA_LIMIT', '10000')),
                 threads=int(os.getenv('PEOPLE_FAISS_THREADS', '2')),
                 cold_stream_embeddings=True,
+                cold_readahead=os.getenv('PEOPLE_FAISS_COLD_READAHEAD_ENABLED', 'true').strip().lower() in ('true', '1', 'yes'),
                 io_concurrency=int(os.getenv('PEOPLE_FAISS_IO_CONCURRENCY', '4')),
                 coalesce_writes=os.getenv('PEOPLE_FAISS_COALESCE_WRITES', 'false').strip().lower() in ('true', '1', 'yes'),
                 work_dir=os.getenv('PEOPLE_FAISS_WORK_DIR') or None,
