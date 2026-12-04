@@ -219,7 +219,7 @@
     },
     "waveSourceCommit": {
       "type": "string",
-      "defaultValue": "d8c707a29b9b9daaf40c7a17de2167d7578a2fe5",
+      "defaultValue": "3aa05eca9cc3e5f925a935ca812893871f7feae5",
       "metadata": {
         "description": "Source commit of the pinned release (set by the release pin job)."
       }
@@ -730,7 +730,7 @@
             },
             "waveSourceCommit": {
               "type": "string",
-              "defaultValue": "d8c707a29b9b9daaf40c7a17de2167d7578a2fe5",
+              "defaultValue": "3aa05eca9cc3e5f925a935ca812893871f7feae5",
               "metadata": {
                 "description": "Source commit of the pinned release (set by the release pin job)."
               }
