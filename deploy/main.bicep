@@ -81,6 +81,15 @@ param separateIndexWorker bool = true
 @maxValue(256)
 param uploadConcurrentRequests int = 32
 
+@description('Read the live-index faces for a wave slice with one batched query instead of one point read per face (WAVE_CLUSTER_LIVE_FACE_PREFETCH_ENABLED). Default true: matches the code default, so a template deploy changes nothing.')
+param waveClusterLiveFacePrefetchEnabled bool = true
+
+@description('Prefetch embeddings for a wave slice in parallel instead of one read per face (WAVE_CLUSTER_EMBEDDING_PREFETCH_ENABLED). Default true: matches the code default, so a template deploy changes nothing.')
+param waveClusterEmbeddingPrefetchEnabled bool = true
+
+@description('Record and compare the carry-forward baseline in shadow mode (telemetry only, no behaviour change) (WAVE_CLUSTER_BASELINE_SHADOW_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
+param waveClusterBaselineShadowEnabled bool = false
+
 @description('Upload app: maximum replicas. Live QA value after the 2026-11-22 portal change.')
 @minValue(1)
 @maxValue(30)
@@ -174,6 +183,9 @@ module app 'resources.bicep' = {
     enableIndexPush: enableIndexPush
     waveIncrementalPublish: waveIncrementalPublish
     uploadConcurrentRequests: uploadConcurrentRequests
+    waveClusterLiveFacePrefetchEnabled: waveClusterLiveFacePrefetchEnabled
+    waveClusterEmbeddingPrefetchEnabled: waveClusterEmbeddingPrefetchEnabled
+    waveClusterBaselineShadowEnabled: waveClusterBaselineShadowEnabled
     visionModelThreads: visionModelThreads
     uploadMaxReplicas: uploadMaxReplicas
     enableWaveExecution: enableWaveExecution
