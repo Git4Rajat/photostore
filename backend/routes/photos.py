@@ -120,6 +120,7 @@ def photo_access_url(kind: str, filename: str):
             container,
             blob_name,
             download_filename=safe_name if kind == 'image' else None,
+            content_type=app._forced_media_content_type(kind, safe_name),
             **({'attachment': True} if as_attachment else {}),
         )
         return app.jsonify(app._access_url_response(url, expires_at, safe_name, kind))
@@ -231,6 +232,7 @@ def photo_access_url_batch():
                 container,
                 blob_name,
                 download_filename=safe_name if kind == 'image' else None,
+                content_type=app._forced_media_content_type(kind, safe_name),
             )
             urls[safe_name] = url
         except Exception:
