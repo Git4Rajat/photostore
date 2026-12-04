@@ -10642,13 +10642,19 @@ def _public_photo_urls(token: str, filename: str, blob_name: Optional[str] = Non
     # album link itself is the long-lived bearer secret, so a day-scoped blob
     # URL doesn't widen exposure.
     try:
-        image_url, _ = _create_stable_read_sas_url(BLOB_IMAGE_CONTAINER, physical_name, download_filename=filename)
+        image_url, _ = _create_stable_read_sas_url(
+            BLOB_IMAGE_CONTAINER, physical_name, download_filename=filename,
+            content_type=_forced_media_content_type('image', filename),
+        )
     except Exception:
         image_url = f'/public/photos/{token}/image/{filename}'
     try:
         # The thumbnail may live under a derivative name (artifact receipt), not the
         # original's physical name -- signing the latter yields a 404 blob URL.
-        thumbnail_url, _ = _create_stable_read_sas_url(BLOB_THUMBNAIL_CONTAINER, thumbnail_blob or physical_name)
+        thumbnail_url, _ = _create_stable_read_sas_url(
+            BLOB_THUMBNAIL_CONTAINER, thumbnail_blob or physical_name,
+            content_type=_forced_media_content_type('thumbnail'),
+        )
     except Exception:
         thumbnail_url = f'/public/photos/{token}/thumbnail/{filename}'
     # The sharp grid-tile image (grid_images.py), only for photos that have one:
@@ -10656,7 +10662,9 @@ def _public_photo_urls(token: str, filename: str, blob_name: Optional[str] = Non
     grid_url = ''
     if grid_blob:
         try:
-            grid_url, _ = _create_stable_read_sas_url(BLOB_THUMBNAIL_CONTAINER, grid_blob)
+            grid_url, _ = _create_stable_read_sas_url(
+                BLOB_THUMBNAIL_CONTAINER, grid_blob, content_type=_forced_media_content_type('grid'),
+            )
         except Exception:
             grid_url = f'/public/photos/{token}/grid/{filename}'
     return {
@@ -11978,6 +11986,13 @@ def _stream_media_response(
     original name, so a proxied download of an anonymized (UUID) blob restores the
     real filename instead of exposing the UUID.
     """
+    # content_type ultimately traces back to a blob's stored Content-Type
+    # property, which the uploading browser set directly on a write-only SAS
+    # PUT -- never re-validated server-side against the bytes. Narrow it to
+    # something this app would itself serve before it becomes a response
+    # header, so a blob stored with e.g. Content-Type "text/html" can never be
+    # rendered (rather than downloaded) by a visitor's browser.
+    content_type = _safe_media_content_type(content_type, download_filename or blob_name)
     container_name = _media_container_for_kind(kind)
     if not blob_service_client or not container_name:
         raise RuntimeError(f'{kind} storage is not configured')
@@ -12029,6 +12044,10 @@ def _stream_media_response(
     resp.headers['Cache-Control'] = cache_control
     if download_filename:
         resp.headers['Content-Disposition'] = _download_content_disposition(download_filename)
+    # Belt-and-suspenders alongside the content-type narrowing above: media
+    # responses never execute script even if some future caller's content_type
+    # or mimetype guess slips past _safe_media_content_type.
+    resp.headers['Content-Security-Policy'] = "default-src 'none'; frame-ancestors 'none'"
     return resp
 
 
@@ -12067,6 +12086,63 @@ def _media_content_type(stored: Optional[str], filename: str, default: str = 'im
         guessed = mimetypes.guess_type(filename)[0]
         return guessed or 'video/mp4'
     return stored or default
+
+
+# Content types this app itself ever writes to an image/thumbnail/preview blob.
+# Originals are direct-to-blob uploads (the browser PUTs straight to a write-only
+# SAS URL), so the blob's stored Content-Type property is whatever the uploading
+# client declared on that PUT -- independent of the filename extension the server
+# validated. Serving that value back verbatim let an attacker store a photo whose
+# blob Content-Type is e.g. "text/html" and have it rendered (not downloaded) by
+# a victim's browser, same-origin, including via unauthenticated public share
+# links. Anything outside this allow-list is therefore never trusted as-is.
+_SAFE_MEDIA_CONTENT_TYPES = frozenset({
+    'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/bmp',
+    'image/tiff', 'image/heic', 'image/heif', 'image/heic-sequence',
+    'image/heif-sequence', 'image/jxl', 'image/avif', 'image/x-adobe-dng',
+    'video/mp4', 'video/quicktime', 'video/webm', 'video/x-msvideo',
+    'video/x-matroska', 'video/3gpp', 'video/3gpp2', 'video/mpeg',
+    'video/x-ms-wmv', 'video/x-ms-asf', 'video/mp2t', 'video/ogg',
+    'video/x-flv', 'video/x-ms-vob', 'video/x-m4v', 'application/mxf',
+    'application/octet-stream',
+})
+
+
+def _safe_media_content_type(content_type: Optional[str], filename: str = '', default: str = 'application/octet-stream') -> str:
+    """Narrow an (untrustworthy) stored blob content type to one this app would
+    itself ever produce, before it becomes a response's Content-Type header.
+
+    Falls back to a guess from the filename's extension (safe: the filename
+    already passed the server's own image/video extension allow-list, see
+    allowed_file()/_validate_media_filename) and, failing that, to ``default``
+    -- never to the untrusted value itself.
+    """
+    candidate = (content_type or '').split(';', 1)[0].strip().lower()
+    if candidate in _SAFE_MEDIA_CONTENT_TYPES:
+        return content_type.strip()
+    guessed = mimetypes.guess_type(filename)[0] if filename else None
+    if guessed and guessed.split(';', 1)[0].strip().lower() in _SAFE_MEDIA_CONTENT_TYPES:
+        return guessed
+    return default
+
+
+def _forced_media_content_type(kind: str, filename: str = '') -> Optional[str]:
+    """Content-Type to force (``rsct``) on a direct-to-storage read SAS, instead
+    of letting the blob's own stored property (attacker-settable on direct-to-
+    blob uploads, see _create_direct_upload_blob_url) decide what a browser
+    renders a share-album/photo-access URL as. ``thumbnail``/``preview``/
+    ``cover`` blobs are always written by this app itself (JPEG), so those are
+    hardcoded; ``image`` (the original) is derived from the filename's
+    already-validated extension, never from anything stored on the blob.
+    """
+    if kind in ('thumbnail', 'preview', 'cover'):
+        return 'image/jpeg'
+    if kind == 'grid':
+        return GRID_CONTENT_TYPE
+    if kind == 'image':
+        is_video = bool(filename) and filename.rsplit('.', 1)[-1].lower() in VIDEO_EXTENSIONS
+        return _safe_media_content_type(None, filename, default='video/mp4' if is_video else 'image/jpeg')
+    return None
 
 
 def _looks_like_jpeg(data: bytes) -> bool:
@@ -13674,12 +13750,22 @@ def _create_stable_read_sas_url(
     *,
     download_filename: Optional[str] = None,
     attachment: bool = False,
+    content_type: Optional[str] = None,
 ) -> Tuple[str, str]:
     """Read-only SAS with day-aligned validity, deterministic for the whole day.
 
     When ``download_filename`` is given, the SAS carries a Content-Disposition
     response override (``rscd``) so a direct download of an anonymized blob
     restores the original filename instead of exposing the UUID.
+
+    ``content_type``, when given, overrides (``rsct``) whatever Content-Type is
+    actually stored on the blob. These URLs point straight at blob storage (a
+    different origin than the app), so a browser that navigates to one would
+    otherwise render the blob's *stored* Content-Type -- which, for direct-to-
+    blob uploads, the uploading client set itself and isn't re-validated
+    server-side. Callers that know what they're serving (an image, a
+    server-generated JPEG thumbnail, ...) should always pass this rather than
+    trust the stored value.
     """
     if not account_name:
         raise RuntimeError('Storage account name is not configured')
@@ -13687,6 +13773,8 @@ def _create_stable_read_sas_url(
     extra_sas_kwargs = {}
     if download_filename:
         extra_sas_kwargs['content_disposition'] = _download_content_disposition(download_filename, attachment=attachment)
+    if content_type:
+        extra_sas_kwargs['content_type'] = content_type
     sas = generate_blob_sas(
         account_name=account_name,
         container_name=container_name,
@@ -13775,6 +13863,7 @@ def make_media_url(filename: str, kind: str = 'thumbnail', blob_name: Optional[s
                     container_getter(),
                     blob_name or filename,
                     download_filename=download_filename,
+                    content_type=_forced_media_content_type(kind, filename),
                 )
                 return url
             except Exception as exc:
