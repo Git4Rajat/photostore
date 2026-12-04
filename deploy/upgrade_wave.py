@@ -43,12 +43,11 @@ def target_template(resource, release, pending, *, suffix=''):
         image = release['images']['frontend' if role == 'web' else 'ipworker' if role == 'vision' else 'backend']
         container['image'] = image
         if role == 'web':
-            set_env(container, dict(APP_CONFIG_UPLOAD_WAVE_EXECUTION_ENABLED=str(not pending).lower(),
-                APP_CONFIG_PROCESSING_MODE='backend'))
+            set_env(container, dict(APP_CONFIG_UPLOAD_WAVE_EXECUTION_ENABLED=str(not pending).lower()))
             continue
         flags = dict(UPLOAD_WAVE_CAPABILITY_ID=release['capabilityId'], UPLOAD_WAVE_DEPLOYMENT_ID=image,
             UPLOAD_WAVE_BOOTSTRAP_PENDING=str(pending).lower(), UPLOAD_WAVE_EXECUTION_ENABLED=str(not pending).lower(),
-            UPLOAD_WAVE_NEW_LIBRARIES_ENABLED=str(not pending).lower(), PROCESSING_MODE='backend',
+            UPLOAD_WAVE_NEW_LIBRARIES_ENABLED=str(not pending).lower(),
             UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED='true', PROCESSING_GENERATION_ENFORCEMENT_ENABLED='true')
         set_env(container, flags)
     return template

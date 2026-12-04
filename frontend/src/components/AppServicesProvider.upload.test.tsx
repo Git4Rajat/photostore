@@ -25,8 +25,6 @@ const mocks = vi.hoisted(() => ({
     prepared: vi.fn(),
     pollAuthenticated: false,
     jobs: vi.fn(),
-    processingMode: 'backend',
-    runBrowserProcessing: vi.fn(),
     profile: vi.fn(),
     push: undefined as undefined | { onProcessing?: () => void; onConnection?: (connected: boolean) => void },
 }));
@@ -34,7 +32,7 @@ vi.mock('../services/indexReadyPush', () => ({
     startIndexReadyPush: (_ready: () => void, options: typeof mocks.push) => { mocks.push = options; return () => { mocks.push = undefined; }; },
 }));
 
-vi.mock('../config/appConfig', () => ({ getRuntimeConfig: () => ({ processingMode: mocks.processingMode, browserUploadPreparation: mocks.preparationEnabled }) }));
+vi.mock('../config/appConfig', () => ({ getRuntimeConfig: () => ({ browserUploadPreparation: mocks.preparationEnabled }) }));
 vi.mock('../services/uploadPreparationPipeline', () => ({
     // The real gate is a process-wide singleton; these tests leave transfers in flight, so an
     // ungated stand-in keeps one test's permits from starving the next.
@@ -70,21 +68,23 @@ vi.mock('../services/backgroundKeepAlive', () => ({
     },
 }));
 vi.mock('../services/toast', () => ({ showToast: mocks.toast }));
-vi.mock('./browserAiShared', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('./browserAiShared')>();
+vi.mock('./uploadShared', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('./uploadShared')>();
     mocks.profile.mockImplementation(actual.getAdaptiveUploadProfile);
     return { ...actual, getAdaptiveUploadProfile: mocks.profile };
 });
 vi.mock('../services/perf', () => ({ perf: { recordSpan: mocks.span, span: (_name: string, run: () => unknown) => run() } }));
-vi.mock('./browserProcessingRuntime', () => ({
+vi.mock('../services/photoCache', () => ({
     idbPut: vi.fn().mockResolvedValue(undefined),
     idbGet: mocks.idbGet,
     idbDelete: mocks.idbDelete,
+    idbSweepOrphans: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('../utils/blobIo', () => ({
     readBlobArrayBuffer: async (file: File) => new TextEncoder().encode(file.name).buffer,
     sha256ArrayBuffer: async (buffer: ArrayBuffer) => Array.from(new Uint8Array(buffer)).join('-'),
-    createBrowserThumbnail: vi.fn().mockResolvedValue(null),
-    runBrowserProcessing: mocks.runBrowserProcessing,
 }));
+vi.mock('./browserThumbnail', () => ({ createBrowserThumbnail: vi.fn().mockResolvedValue(null) }));
 vi.mock('@azure/storage-blob', () => ({
     BlockBlobClient: class {
         stageBlock = (...args: unknown[]) => {
@@ -102,9 +102,9 @@ vi.mock('@azure/storage-blob', () => ({
 
 import { AppServicesProvider, useAppServices } from './AppServicesProvider';
 import { UploadDock } from '../mockups/prototype/components/UploadDock';
-import { MAX_UPLOAD_RETRY_ATTEMPTS, UPLOAD_SESSION_STORAGE_KEY } from './browserAiShared';
+import { MAX_UPLOAD_RETRY_ATTEMPTS, UPLOAD_SESSION_STORAGE_KEY } from './uploadShared';
 import * as largeFileHash from '../utils/largeFileHash';
-import * as browserProcessing from './browserProcessingRuntime';
+import * as blobIo from '../utils/blobIo';
 import * as uploadWaveSync from '../services/uploadWaveSync';
 
 let services: ReturnType<typeof useAppServices>;
@@ -169,10 +169,8 @@ beforeEach(() => {
     vi.clearAllMocks();
     mocks.preparationEnabled = false;
     mocks.pollAuthenticated = false;
-    mocks.processingMode = 'backend';
     mocks.get.mockResolvedValue({});
     mocks.post.mockResolvedValue({});
-    mocks.runBrowserProcessing.mockResolvedValue({ clientProcessing: {}, clientProcessingReport: [] });
     mocks.jobs.mockResolvedValue([]);
     mocks.postTools.mockResolvedValue({});
     mocks.prepared.mockResolvedValue({});
@@ -342,73 +340,6 @@ describe('index completion notifications', () => {
     });
 });
 
-describe('browser processing completion notifications', () => {
-    const rerun = { actions: ['thumbnails', 'preview'] as const, items: [{ filename: 'gallery.jpg', rotation: 90 }], force: true };
-    const startRerun = async () => {
-        let processed = -1;
-        await act(async () => {
-            processed = await services.startBrowserProcessing({ ...rerun, actions: [...rerun.actions] });
-        });
-        return processed;
-    };
-
-    it('does not announce browser processing for backend-owned thumbnail and preview reruns', async () => {
-        render(<AppServicesProvider><Probe /></AppServicesProvider>);
-        await advance(0);
-        expect(await startRerun()).toBe(0);
-        await advance(16000);
-        expect(services.notifications).toEqual([]);
-        expect(mocks.postUpload).not.toHaveBeenCalled();
-        expect(mocks.runBrowserProcessing).not.toHaveBeenCalled();
-    });
-
-    it('does not announce an AI-only run when the browser model is unavailable', async () => {
-        mocks.processingMode = 'browser';
-        render(<AppServicesProvider><Probe /></AppServicesProvider>);
-        await advance(0);
-        await act(async () => {
-            await services.startBrowserProcessing({ filenames: ['gallery.jpg'], actions: ['faces'], force: true });
-        });
-        await advance(16000);
-        expect(services.notifications).toEqual([]);
-        expect(mocks.postUpload).not.toHaveBeenCalled();
-    });
-
-    it('reports a denied lease without claiming that zero photos finished processing', async () => {
-        mocks.processingMode = 'browser';
-        mocks.postUpload.mockResolvedValue({ claimed: false, reason: 'lease_held' });
-        render(<AppServicesProvider><Probe /></AppServicesProvider>);
-        await advance(0);
-        expect(await startRerun()).toBe(0);
-        await advance(16000);
-        expect(services.notifications).toHaveLength(1);
-        expect(services.notifications[0]).toMatchObject({ title: 'No photos processed', progress: undefined });
-        expect(services.notifications[0].details).not.toContain('0/0');
-        expect(mocks.runBrowserProcessing).not.toHaveBeenCalled();
-    });
-
-    it('reports a successful forced rerun and does not auto-pull unrelated photos for an items-only request', async () => {
-        mocks.processingMode = 'browser';
-        mocks.get.mockResolvedValue({ url: 'https://images.test/gallery.jpg' });
-        mocks.postUpload.mockResolvedValue({ claimed: true, leaseId: 'browser-lease' });
-        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, blob: async () => new Blob(['image'], { type: 'image/jpeg' }) }));
-        render(<AppServicesProvider><Probe /></AppServicesProvider>);
-        await advance(0);
-        // Ignore the provider's independent startup queue probe.
-        mocks.getUpload.mockClear();
-        expect(await startRerun()).toBe(1);
-        await advance(16000);
-        expect(services.notifications[0]).toMatchObject({
-            title: 'Processing photos finished', details: 'Processed 1/1 photo.',
-        });
-        expect(mocks.runBrowserProcessing).toHaveBeenCalledTimes(1);
-        expect(mocks.runBrowserProcessing.mock.calls[0][5]).toMatchObject({
-            thumbnailRotationDegrees: 90, requestedSteps: new Set(['thumbnail', 'preview']),
-        });
-        expect(mocks.getUpload.mock.calls.some(([url]) => String(url).startsWith('/upload/processing/pending'))).toBe(false);
-    });
-});
-
 describe('browser upload selection and startup', () => {
     const endSummaries = () => mocks.postUpload.mock.calls
         .filter(([url, payload]) => url === '/upload/telemetry' && payload.phase === 'end');
@@ -572,8 +503,7 @@ describe('browser upload selection and startup', () => {
 
     it('prepares a photo in flight and finalizes it with its assets, also in backend mode', async () => {
         mocks.preparationEnabled = true;
-        mocks.processingMode = 'backend';
-        let resolvePreparation!: (value: unknown) => void;
+            let resolvePreparation!: (value: unknown) => void;
         mocks.prepared.mockImplementation(() => new Promise(resolve => { resolvePreparation = resolve; }));
         select(filesFor(1));
         await advance(1000);
@@ -1499,7 +1429,7 @@ describe('large upload hashing', () => {
     });
 
     it('stops the duplicate check on Stop even when every file is small', async () => {
-        const reads = vi.spyOn(browserProcessing, 'readBlobArrayBuffer').mockImplementation(async (file: Blob) => {
+        const reads = vi.spyOn(blobIo, 'readBlobArrayBuffer').mockImplementation(async (file: Blob) => {
             await new Promise(resolve => setTimeout(resolve, 100));
             return new TextEncoder().encode((file as File).name).buffer as ArrayBuffer;
         });

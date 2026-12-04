@@ -91,9 +91,8 @@ def check_finalization(store,bindings):
 
 
 def configuration_ready():
-    return (os.getenv('PROCESSING_MODE','').lower()=='backend'
-        and all(os.getenv(name,'').lower()=='true' for name in
-            ('UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED','PROCESSING_GENERATION_ENFORCEMENT_ENABLED')))
+    return all(os.getenv(name,'').lower()=='true' for name in
+        ('UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED','PROCESSING_GENERATION_ENFORCEMENT_ENABLED'))
 
 
 def capability_id(env=os.environ):

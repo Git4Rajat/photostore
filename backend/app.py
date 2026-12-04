@@ -750,18 +750,6 @@ SEMANTIC_SEARCH_ALLOW_QUERYTIME_ROW_EMBEDDINGS = os.getenv(
 # Feature toggles
 MAPS_ON_UPLOAD = os.getenv('MAPS_ON_UPLOAD', 'false').lower() in ('1', 'true', 'yes')
 MAPS_QUEUE_ON_UPLOAD = os.getenv('MAPS_QUEUE_ON_UPLOAD', 'true').lower() in ('1', 'true', 'yes')
-# 'browser' (default): only the client runs OCR/face/vision/geo, matching today's
-# behavior. 'backend': the client skips AI entirely and every upload is queued for
-# the ipworker container to process server-side. 'both': the client attempts AI
-# locally AND the upload is queued for ipworker; whichever result lands first for
-# a given step wins (see _step_locked_done in storage_utils.py) and the loser is
-# discarded. Deploy-time only -- see the `processingMode` bicep parameter.
-PROCESSING_MODE = os.getenv('PROCESSING_MODE', 'browser').strip().lower()
-if PROCESSING_MODE not in ('browser', 'backend', 'both'):
-    PROCESSING_MODE = 'browser'
-# Derived from PROCESSING_MODE rather than a second independent flag, so the two
-# can't drift out of sync the way hand-edited bicep literals have before.
-BROWSER_ONLY_PROCESSING = PROCESSING_MODE == 'browser'
 CLUSTERING_QUEUE_NAME = os.getenv('CLUSTERING_QUEUE_NAME', 'photostore-clustering')
 # Deferred wave-continuation retries (progress/barrier_wait/artifact_cleanup/
 # wave_active) land here instead of CLUSTERING_QUEUE_NAME -- see send_stage's
@@ -5203,9 +5191,7 @@ def _enqueue_processing_steps(
         )
         results[step] = {
             'status': 'queued',
-            'reason': 'browser_only_processing' if BROWSER_ONLY_PROCESSING else (
-                'client_late_result_wait' if visibility_timeout > 0 else ('force_queued' if force else 'queued')
-            ),
+            'reason': 'client_late_result_wait' if visibility_timeout > 0 else ('force_queued' if force else 'queued'),
         }
     return results
 
@@ -14498,14 +14484,8 @@ def _create_scoped_blob_url(container_name: str, filename: str, *, minutes: int 
     )
 
 
-def _queue_ipwork_processing(user_id: str, filename: str, steps: Optional[List[str]] = None, *, use_original: bool = False,
-                             ignore_processing_mode: bool = False) -> Dict[str, str]:
-    """Send a real queue message so ipworker (also) processes this upload.
-
-    No-op in 'browser' mode (the default) -- ipworker never needs to be
-    deployed at all in that mode. In 'both' mode this races the browser's own
-    client-side pipeline; whichever result lands first for a given step wins
-    (see _step_locked_done in storage_utils.py) and the other is discarded.
+def _queue_ipwork_processing(user_id: str, filename: str, steps: Optional[List[str]] = None, *, use_original: bool = False) -> Dict[str, str]:
+    """Send a real queue message so ipworker processes this upload.
 
     `steps` defaults to every step ipworker owns (IPWORK_STEPS); callers that
     only want a subset re-processed (e.g. the admin backfill endpoint scoped
@@ -14520,8 +14500,6 @@ def _queue_ipwork_processing(user_id: str, filename: str, steps: Optional[List[s
         entity = _get_metadata_entity(user_id, filename)
         if not entity or entity.get('processingIsolated') is True:
             return {'status': 'skipped', 'reason': 'upload_only_benchmark'}
-    if PROCESSING_MODE == 'browser' and not ignore_processing_mode:
-        return {'status': 'skipped', 'reason': 'browser_only_processing'}
     requested_steps = [s for s in (steps if steps is not None else IPWORK_STEPS) if s in IPWORK_STEPS]
     if not requested_steps:
         return {'status': 'skipped', 'reason': 'no_ipwork_steps_requested'}
@@ -14557,7 +14535,7 @@ def _queue_upload_processing(user_id: str, final_name: str) -> None:
             batch_id=processing_diagnostics.current_batch(), reason='video_browser_only')
         return
     _enqueue_processing_steps(user_id, final_name, ['face'])
-    if IPWORK_DEFER_UNTIL_UPLOAD_END and PROCESSING_MODE != 'browser':
+    if IPWORK_DEFER_UNTIL_UPLOAD_END:
         # The row already records which steps are pending; _release_deferred_ipwork
         # enqueues them once the upload ends, so vision isn't kept awake by a trickle.
         processing_diagnostics.file_event('vision_deferred', user_id, final_name,
@@ -14673,7 +14651,7 @@ def _release_deferred_ipwork(user_id: str, *, force: bool = False) -> Dict[str, 
         steps = _ipwork_sweep_eligible_steps(row, ignore_recent_enqueue=force)
         if not steps:
             continue
-        result = _queue_ipwork_processing(user_id, filename, steps=steps, ignore_processing_mode=True)
+        result = _queue_ipwork_processing(user_id, filename, steps=steps)
         if result.get('status') != 'queued':
             if result.get('status') in ('failed', 'unavailable'):
                 stats['failed'] += 1
@@ -19327,7 +19305,6 @@ def _prewarm_ipwork_models() -> None:
         worker_logger.exception('ipwork_vision vocabulary pre-warm failed')
     try:
         import maps_utils
-        processing_diagnostics.call('vision', 'warm_geocoder', maps_utils._get_geocoder)
         processing_diagnostics.call('vision', 'warm_geo_index', maps_utils.prewarm_offline_geocoder)
     except Exception:
         worker_logger.exception('maps_utils geocoder pre-warm failed')

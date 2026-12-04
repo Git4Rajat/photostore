@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AppNotification } from '../types/browserProcessing';
+import type { AppNotification } from '../types/uploadTypes';
 
 let services: Record<string, unknown>;
 vi.mock('./AppServicesProvider', () => ({ useAppServices: () => services }));

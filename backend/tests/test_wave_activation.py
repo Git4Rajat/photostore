@@ -17,7 +17,6 @@ def active(table,library='u'):
 def test_enrollment_requires_certificate_and_new_empty_library(monkeypatch):
     table=RuntimeTable();metadata=RuntimeTable()
     monkeypatch.setenv('UPLOAD_WAVE_NEW_LIBRARIES_ENABLED','true')
-    monkeypatch.setenv('PROCESSING_MODE','backend')
     for name in ('UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED','PROCESSING_GENERATION_ENFORCEMENT_ENABLED'):
         monkeypatch.setenv(name,'true')
     with pytest.raises(RuntimeError):policy.enroll_new(table,'u',metadata)
@@ -42,7 +41,6 @@ def test_certificate_enrollment_and_admission_preserve_existing_release_bindings
     for name in ('UPLOAD_WAVE_NEW_LIBRARIES_ENABLED','UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED',
                  'PROCESSING_GENERATION_ENFORCEMENT_ENABLED'):
         monkeypatch.setenv(name,'true')
-    monkeypatch.setenv('PROCESSING_MODE','backend')
     monkeypatch.setenv('UPLOAD_WAVE_CAPABILITY_ID',certificate)
     monkeypatch.setenv('UPLOAD_WAVE_DEPLOYMENT_ID','build-1')
     policy.enroll_new(table,'u',metadata)

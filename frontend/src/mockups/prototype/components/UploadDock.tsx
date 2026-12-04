@@ -4,7 +4,7 @@ import { useAppServices } from '../../../components/AppServicesProvider';
 import { Button, IconButton } from '../../../components/ui/Button';
 import { confirmDialog } from '../../../components/shared/dialogs';
 import { plural } from '../../../utils/format';
-import type { PersistedUploadFile } from '../../../types/browserProcessing';
+import type { PersistedUploadFile } from '../../../types/uploadTypes';
 import BottomSheet from './BottomSheet';
 import { StackWidget } from './WidgetStack';
 import { plainFailureReason, timeLeftLabel } from './uploadDockText';

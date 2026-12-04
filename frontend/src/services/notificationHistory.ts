@@ -1,4 +1,4 @@
-import type { AppNotification } from '../types/browserProcessing';
+import type { AppNotification } from '../types/uploadTypes';
 import { createBrowserDb, requestResult } from './browserStore';
 
 // Persists the notification panel across reloads. The panel itself stays

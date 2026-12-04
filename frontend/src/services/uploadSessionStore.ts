@@ -1,4 +1,4 @@
-import type { PersistedUploadFile, PersistedUploadSession } from '../types/browserProcessing';
+import type { PersistedUploadFile, PersistedUploadSession } from '../types/uploadTypes';
 
 export const UPLOAD_CHECKPOINT_INTERVAL_MS = 2000;
 

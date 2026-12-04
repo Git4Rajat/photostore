@@ -2,16 +2,6 @@ import os
 import threading
 from typing import Dict
 
-import requests
-
-try:
-    from geopy.geocoders import Nominatim
-    from geopy.exc import GeocoderTimedOut, GeocoderUnavailable
-except Exception:
-    Nominatim = None
-    GeocoderTimedOut = None
-    GeocoderUnavailable = None
-
 try:
     import reverse_geocoder as _offline_geocoder
 except Exception:
@@ -21,8 +11,6 @@ try:
     import pycountry
 except Exception:
     pycountry = None
-
-_GEOCODER = None
 
 # GeoNames/reverse_geocoder emit a couple of user-assigned country codes that
 # aren't in the official ISO 3166-1 list pycountry ships, so they'd otherwise
@@ -38,18 +26,6 @@ _COUNTRY_CODE_OVERRIDES = {
 # called ahead of time or a request just happens to be first.
 _offline_geocoder_lock = threading.Lock()
 _offline_geocoder_ready = False
-
-
-def _get_geocoder():
-    global _GEOCODER
-    if _GEOCODER is not None:
-        return _GEOCODER
-    if Nominatim is None:
-        return None
-    user_agent = os.getenv('GEOCODER_USER_AGENT', 'photostore-backend')
-    timeout = int(os.getenv('GEOCODER_TIMEOUT', '8'))
-    _GEOCODER = Nominatim(user_agent=user_agent, timeout=timeout)
-    return _GEOCODER
 
 
 def _country_name(country_code: str) -> str:
@@ -122,81 +98,13 @@ def reverse_geocode(latitude: str, longitude: str) -> Dict[str, str]:
 
 
 def _reverse_geocode_raw(latitude: str, longitude: str) -> Dict[str, str]:
-    # Offline (local K-D tree over a GeoNames city database, no network call)
-    # is the default: Nominatim's public API caps at 1 req/sec globally,
-    # which every concurrent ipworker thread/replica and backend replica was
-    # blowing through with zero coordination, and failures (incl. 429/403)
-    # were silently swallowed as an empty result. City/country-level
-    # precision is all any current feature actually depends on (smart
-    # albums, search, the photo info panel all already prefer city/country
-    # over the full street address). 'nominatim'/'photon' remain available
-    # as opt-in fallbacks via GEOCODER_MODE for anyone who needs street-level
-    # addresses badly enough to deal with the rate limit.
+    # Always offline: a local K-D tree over a GeoNames city database, no network
+    # call. Coordinates never leave the deployment, so there is no online
+    # geocoder (Nominatim, Photon) to opt into. City/country-level precision is
+    # all any current feature depends on (smart albums, search, the photo info
+    # panel all prefer city/country over a full street address).
+    # GEOCODER_MODE=off|disabled|none turns place lookup off entirely.
     mode = os.getenv('GEOCODER_MODE', 'offline').lower().strip()
-    if mode in ('', 'disabled', 'off', 'none'):
+    if mode in ('disabled', 'off', 'none'):
         return {}
-    if mode == 'offline':
-        return _reverse_geocode_offline(latitude, longitude)
-    if mode == 'photon':
-        return _reverse_geocode_photon(latitude, longitude)
-    if mode not in ('nominatim', 'osm'):
-        return {}
-    geocoder = _get_geocoder()
-    if geocoder is None:
-        return {}
-    try:
-        location = geocoder.reverse(f"{latitude}, {longitude}", language='en')
-    except (GeocoderTimedOut, GeocoderUnavailable, Exception):
-        return {}
-    if not location:
-        return {}
-
-    address = location.raw.get('address', {}) if hasattr(location, 'raw') else {}
-    city = address.get('city') or address.get('town') or address.get('village') or address.get('state') or ''
-    state = address.get('state') or ''
-    country = address.get('country', '')
-    return {
-        'address': location.address or '',
-        'city': city,
-        # See _reverse_geocode_offline's matching comment: only report a
-        # distinct region when it isn't just a repeat of the city fallback.
-        'region': state if state != city else '',
-        'country': country,
-    }
-
-
-def _reverse_geocode_photon(latitude: str, longitude: str) -> Dict[str, str]:
-    endpoint = os.getenv('PHOTON_ENDPOINT', 'https://photon.komoot.io').rstrip('/')
-    timeout = int(os.getenv('GEOCODER_TIMEOUT', '8'))
-    try:
-        response = requests.get(
-            f'{endpoint}/reverse',
-            params={'lat': latitude, 'lon': longitude, 'lang': 'en'},
-            timeout=timeout,
-        )
-        response.raise_for_status()
-        payload = response.json()
-    except Exception:
-        return {}
-
-    features = payload.get('features') or []
-    if not features:
-        return {}
-    props = features[0].get('properties') or {}
-    city = props.get('city') or props.get('county') or props.get('state') or ''
-    state = props.get('state') or ''
-    country = props.get('country') or ''
-    address_bits = [
-        props.get('name') or '',
-        props.get('street') or '',
-        city,
-        country,
-    ]
-    return {
-        'address': ', '.join(dict.fromkeys([bit for bit in address_bits if bit])),
-        'city': city,
-        # See _reverse_geocode_offline's matching comment: only report a
-        # distinct region when it isn't just a repeat of the city fallback.
-        'region': state if state != city else '',
-        'country': country,
-    }
+    return _reverse_geocode_offline(latitude, longitude)

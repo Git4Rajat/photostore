@@ -1,4 +1,4 @@
-import type { PersistedUploadFile, PersistedUploadSession } from '../types/browserProcessing';
+import type { PersistedUploadFile, PersistedUploadSession } from '../types/uploadTypes';
 import { sessionScope } from './sessionScope';
 import { waveShadowEnabled } from './uploadWaveClient';
 

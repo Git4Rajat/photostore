@@ -130,9 +130,9 @@ def test_admin_backfill_streams_two_columns_and_skips_trashed(monkeypatch):
     monkeypatch.setattr(app, '_require_user_id', lambda *a, **k: ('owner', None))
     monkeypatch.setattr(app, '_require_library_owner_id', lambda *a, **k: ('owner', None))
     queued = []
-    monkeypatch.setattr(app, 'PROCESSING_MODE', 'browser')
+    monkeypatch.setattr(app, 'ipwork_queue_client', object())
     monkeypatch.setattr(app, '_enqueue_processing_steps', lambda uid, name, steps, force=False: queued.append(name) or {step: {'status': 'queued'} for step in steps})
-    monkeypatch.setattr(app, '_queue_ipwork_processing', lambda *a, **k: {'status': 'skipped'})
+    monkeypatch.setattr(app, '_queue_ipwork_processing', lambda *a, **k: {'status': 'queued'})
     monkeypatch.setattr(app, '_invalidate_metadata_scan_cache', lambda uid: None)
     payload = _call(admin.admin_backfill_photos, '/api/admin/backfill/photos', method='POST',
                     json={'repair': True, 'confirm': 'BACKFILL_ALL_PHOTOS'})

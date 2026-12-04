@@ -49,14 +49,6 @@ param adminPassword string = ''
 ])
 param emailDataLocation string = 'Europe'
 
-@description('Where OCR/face/vision/geo processing runs. "browser": entirely client-side -- no extra cost, works everywhere. "backend" (default): the browser skips this work entirely and a new vision container processes every upload server-side instead -- better for low-power/mobile clients, and enables bulk background reprocessing of an existing library, at the cost of running vision (which needs meaningfully more CPU/memory than the rest of this deployment). "both": the browser and vision both attempt it and whichever finishes first for a given photo wins -- doubles compute cost per step, useful mainly for comparing the two paths.')
-@allowed([
-  'browser'
-  'backend'
-  'both'
-])
-param processingMode string = 'backend'
-
 @description('Prepare thumbnails, previews and metadata in the browser, and reuse accepted assets for backend processing.')
 param browserUploadPreparation bool = true
 
@@ -66,7 +58,7 @@ param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:adb8995d48
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
 param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:518e44ebf48f3e27b8f016a2300c9678ff98b05699fc05f7198cfa8fa7d65fc4'
 
-@description('Public vision (server-side image processing) image. Only pulled/deployed when processingMode is "backend" or "both". Separate from coreImage (unlike the clustering `cluster` role, which reuses it) because vision needs torch/open_clip/onnxruntime/opencv/mediapipe/tesseract -- multiple GB of extra weight that would slow every core/cluster cold start if bundled into their shared image. Same digest-pinning guidance as coreImage applies.')
+@description('Public vision (server-side image processing) image. Separate from coreImage (unlike the clustering `cluster` role, which reuses it) because vision needs torch/open_clip/onnxruntime/opencv/mediapipe/tesseract -- multiple GB of extra weight that would slow every core/cluster cold start if bundled into their shared image. Same digest-pinning guidance as coreImage applies.')
 param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:3726a902e588f9c2ad1db004d3570ab99ac80cadb50ffaa3b392dfc92baf681e'
 
 @description('Quota in GiB for the dedicated clustering FAISS checkpoint SMB share. Local SQLite/work files remain on ephemeral storage.')
@@ -214,8 +206,6 @@ var archiveAppName = '${appName}-archive'
 // scaled to zero forever, so skip provisioning it at all.
 // Secrets cannot be empty or read back; in upgrade mode this is never used (OWNER_SEED_DISABLED).
 var ownerPasswordSecret = upgradeExisting ? 'upgrade-${uniqueString(resourceGroup().id, appName)}' : adminPassword
-
-var deployVision = processingMode != 'browser'
 
 // Built-in role definition IDs for storage data-plane access.
 var roleBlobContributor = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
@@ -681,11 +671,6 @@ var backendEnv = [
   // The storage static-website origin that serves shared-album snapshots; empty disables the feature.
   { name: 'SHARE_SNAPSHOT_WEB_URL', value: enableShareSnapshot ? storage.properties.primaryEndpoints.web : '' }
   { name: 'AZURE_SUBSCRIPTION_ID', value: subscription().subscriptionId }
-  // BROWSER_ONLY_PROCESSING no longer exists as its own setting -- app.py
-  // derives it from PROCESSING_MODE (browser-only iff PROCESSING_MODE ==
-  // 'browser') so the two can't drift out of sync the way a second
-  // hand-edited literal here eventually would.
-  { name: 'PROCESSING_MODE', value: processingMode }
   { name: 'BROWSER_UPLOAD_PREPARATION', value: browserUploadPreparation ? 'true' : 'false' }
   { name: 'IPWORK_REUSE_PREVIEW', value: browserUploadPreparation ? 'true' : 'false' }
   { name: 'IPWORK_REUSE_EXIF', value: browserUploadPreparation ? 'true' : 'false' }
@@ -889,8 +874,8 @@ var backendEnv = [
   // (no network call, ~microseconds, see maps_utils.py/gunicorn.conf.py),
   // not a rate-limited third-party HTTP request. Back to 'true' so upload
   // responses carry city/country immediately instead of waiting on the
-  // ipworker queue. Still pure duplicate work in 'both'/'backend'
-  // PROCESSING_MODE (ipworker always queues 'map_detection' too, via
+  // ipworker queue. Still duplicate work, since the vision role
+  // (ipworker always queues 'map_detection' too, via
   // _queue_ipwork_processing, deduped by the existing _step_locked_done race
   // guard) -- fine now that the duplicated work is ~microseconds instead of
   // an 8s HTTP call. gunicorn.conf.py's post_fork hook prewarms the K-D tree
@@ -1821,15 +1806,6 @@ resource web 'Microsoft.App/containerApps@2025-01-01' = {
             // Lets the web container's CSP allow only this storage account instead of *.blob.core.windows.net.
             { name: 'STORAGE_ACCOUNT_NAME', value: storageAccountName }
             { name: 'APP_CONFIG_AUTH_MODE', value: 'password' }
-            // Without this, the frontend's docker-entrypoint.sh defaults
-            // processingMode to 'browser' regardless of what this deployment
-            // was actually configured with -- caught live: a 'backend'-mode
-            // deployment still served env.js with processingMode: "browser",
-            // so the browser would have attempted full client-side AI anyway,
-            // defeating the whole point of the mode. deployVision/PROCESSING_MODE
-            // (core container, above) were wired correctly; this was the
-            // missing piece on the web side.
-            { name: 'APP_CONFIG_PROCESSING_MODE', value: processingMode }
             { name: 'APP_CONFIG_UPLOAD_WAVE_EXECUTION_ENABLED', value: enableWaveExecution ? 'true' : 'false' }
             { name: 'APP_CONFIG_BROWSER_UPLOAD_PREPARATION', value: browserUploadPreparation ? 'true' : 'false' }
             { name: 'APP_CONFIG_FACE_API_MODEL_URL', value: '/models/face-api' }
@@ -2059,11 +2035,10 @@ resource cluster 'Microsoft.App/containerApps@2025-01-01' = {
 }
 
 // vision mirrors the browser's OCR/face/vision/geo pipeline server-side
-// (see backend/ipwork_*.py) -- only deployed when processingMode says the
-// server should (also) do this work. Modeled directly on `cluster` above:
+// (see backend/ipwork_*.py) -- always deployed. Modeled directly on `cluster` above:
 // scales to zero, woken by KEDA when its own queue has messages, its own
 // image (NOT coreImage -- see visionImage's description for why).
-resource vision 'Microsoft.App/containerApps@2025-01-01' = if (deployVision) {
+resource vision 'Microsoft.App/containerApps@2025-01-01' = {
   name: visionAppName
   location: location
   identity: {
@@ -2289,15 +2264,12 @@ resource clusterStaticWebsiteRole 'Microsoft.Authorization/roleAssignments@2022-
 }
 
 resource visionStorageRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
-  for roleId in storageRoleIds: if (deployVision) {
+  for roleId in storageRoleIds: {
     name: guid(storage.id, visionAppName, roleId)
     scope: storage
     properties: {
       roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleId)
-      // Non-null assertion: this loop shares vision's own `deployVision`
-      // condition, so vision is guaranteed to exist whenever this
-      // evaluates -- the linter just can't correlate the two `if`s.
-      principalId: vision!.identity.principalId
+      principalId: vision.identity.principalId
       principalType: 'ServicePrincipal'
     }
   }

@@ -8,23 +8,17 @@ import BottomSheet from '../components/BottomSheet';
 import { StackWidget } from '../components/WidgetStack';
 import { Spinner } from '../components/bits';
 import { useAppServices } from '../../../components/AppServicesProvider';
-import type { BrowserProcessingAction } from '../../../components/AppServicesProvider';
 import { get, getTools, postTools, postAdmin } from '../../../services/apiClient';
-import { getRuntimeConfig } from '../../../config/appConfig';
 import { confirmDialog } from '../../../components/shared/dialogs';
 import {
     describeQueueResult, describeStatusResult, failureReason, runBackfillBatches,
     type ActionResult, type BackfillBatch, type QueueResponse,
 } from '../toolsActions';
 import {
-    BACKFILL_PATH, INDEX_KINDS, REPAIRS, REPAIR_GROUPS, STEP_ACTIONS, TOOLS_SECTIONS,
+    BACKFILL_PATH, INDEX_KINDS, REPAIRS, REPAIR_GROUPS, TOOLS_SECTIONS,
     confirmCopy, describeHistoryEntry, indexNeedsAttention, indexPill,
     type HistoryEntry, type IndexDetail, type Pill, type RepairDef, type ToolsSection,
 } from '../toolsCatalog';
-
-// Steps that need the on-device AI model; selecting one triggers a model load so
-// the run isn't silently stuck at 'pending' waiting for a model that never loads.
-const AI_STEPS = new Set<BrowserProcessingAction>(['ocr', 'vision', 'faces']);
 
 type IndexStatusMap = Record<string, IndexDetail>;
 const INDEX_STATUS_POLL_MS = 8000;
@@ -54,7 +48,6 @@ interface PeopleDiagnostic {
     confirmedFaces: number;
     totalPeople: number;
     clusteringConfiguration: {
-        browserOnlyProcessing: boolean;
         clusteringQueueAvailable: boolean;
         activeClusteringJob?: boolean;
     };
@@ -92,16 +85,12 @@ const ToolsPage: React.FC = () => {
     const { toast, route, navigate, totalPhotos, libraryName } = useStore();
     const {
         activeJobs, clusteringActive, clusteringStatusLabel, ipworkActive, ipworkStatusLabel,
-        startBrowserProcessing, browserProcessingActive, browserAiModelState, loadBrowserAiModel,
     } = useAppServices();
-    const backendMode = getRuntimeConfig().processingMode === 'backend';
     const phone = usePhone();
     const workbenchFilenames = (route.params.filenames ?? '').split(',').map((f) => f.trim()).filter(Boolean);
     // null is the phone's list of jobs; a desktop always has one tab open.
     const [section, setSection] = useState<ToolsSection | null>(workbenchFilenames.length ? 'Workbench' : null);
     const current: ToolsSection | null = phone ? section : (section ?? 'Health');
-    const [steps, setSteps] = useState<string[]>(['Text in photos', 'Faces']);
-    const [wbSteps, setWbSteps] = useState<string[]>(['Text in photos', 'Faces']);
     const [wbSelection, setWbSelection] = useState<string[]>(workbenchFilenames);
     const [history, setHistory] = useState<HistoryEntry[]>([]);
     const [historyLoading, setHistoryLoading] = useState(false);
@@ -211,11 +200,8 @@ const ToolsPage: React.FC = () => {
         setWbSelection((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
     const toggleIn = (setter: React.Dispatch<React.SetStateAction<string[]>>) => (name: string) =>
         setter((prev) => (prev.includes(name) ? prev.filter((s) => s !== name) : [...prev, name]));
-    const toggleStep = toggleIn(setSteps);
-    const toggleWbStep = toggleIn(setWbSteps);
 
-    // Log a history row so History reflects the run even for purely in-browser
-    // processing (which otherwise never touches the backend). Best-effort.
+    // Log a history row so History reflects the run. Best-effort.
     const recordAction = (
         stepNames: string[], scope: 'selected' | 'library', filenames?: string[], action = 'reprocess',
         result?: Pick<ActionResult, 'outcome' | 'detail'>,
@@ -229,58 +215,6 @@ const ToolsPage: React.FC = () => {
             force: true,
             ...(result ? { outcome: result.outcome, detail: result.detail ?? '' } : {}),
         }).catch(() => { /* logging must never block the run */ });
-    };
-
-    // Kick a model load when the run needs AI steps but the model isn't ready,
-    // so ocr/vision/faces don't sit at 'pending' forever waiting for a click.
-    const ensureModelForActions = (actions: BrowserProcessingAction[]) => {
-        if (backendMode) return;
-        if (!actions.some((a) => AI_STEPS.has(a))) return;
-        if (browserAiModelState.status !== 'available') void loadBrowserAiModel();
-    };
-
-    const runWorkbench = async () => {
-        const actions = wbSteps.map((s) => STEP_ACTIONS[s]).filter(Boolean);
-        if (!actions.length || !wbSelection.length) return;
-        ensureModelForActions(actions);
-        setPendingNow('workbench');
-        try {
-            const queued = await startBrowserProcessing({ actions, filenames: wbSelection, force: true });
-            recordAction(wbSteps, 'selected', wbSelection, 'reprocess', { outcome: 'success' });
-            toast(queued > 0
-                ? `Re-processing ${queued} photo${queued === 1 ? '' : 's'} · ${wbSteps.join(', ')}`
-                : `Queued ${wbSelection.length} photo${wbSelection.length === 1 ? '' : 's'} · ${wbSteps.join(', ')}`);
-        } catch (error) {
-            const message = failureReason(error, 'Couldn’t start processing');
-            recordAction(wbSteps, 'selected', wbSelection, 'reprocess', { outcome: 'failed', detail: message });
-            toast(message, undefined, undefined, 'error');
-        } finally {
-            setPendingNow(null);
-        }
-    };
-
-    const runSelected = async () => {
-        const actions = steps.map((s) => STEP_ACTIONS[s]).filter(Boolean);
-        if (!actions.length) return;
-        if (backendMode) {
-            toast('This deployment processes on the server, so there is nothing to run in the browser. Repair → Re-run everything re-runs the library on the server, except for libraries that process through upload waves.');
-            return;
-        }
-        ensureModelForActions(actions);
-        setPendingNow('library');
-        try {
-            const queued = await startBrowserProcessing({ actions, force: true });
-            recordAction(steps, 'library', undefined, 'reprocess', { outcome: 'success' });
-            toast(queued > 0
-                ? `Re-processing ${queued} photo${queued === 1 ? '' : 's'} · ${steps.join(', ')}`
-                : `Started ${steps.join(', ')} — pulling pending photos…`);
-        } catch (error) {
-            const message = failureReason(error, 'Couldn’t start processing');
-            recordAction(steps, 'library', undefined, 'reprocess', { outcome: 'failed', detail: message });
-            toast(message, undefined, undefined, 'error');
-        } finally {
-            setPendingNow(null);
-        }
     };
 
     const runProcessPending = async () => {
@@ -446,7 +380,7 @@ const ToolsPage: React.FC = () => {
 
     const healthSummary = (): string => {
         const parts = [
-            ipworkActive ? 'Server processing is running' : clusteringActive ? 'Grouping faces' : browserProcessingActive ? 'Processing in this browser' : '',
+            ipworkActive ? 'Server processing is running' : clusteringActive ? 'Grouping faces' : '',
             !indexStatusLoaded ? '' : outOfDate ? `${outOfDate} ${outOfDate === 1 ? 'list' : 'lists'} out of date` : '',
         ].filter(Boolean);
         return parts.length ? parts.join(' · ') : indexStatusLoaded ? 'Everything is ready' : 'Checking…';
@@ -466,14 +400,6 @@ const ToolsPage: React.FC = () => {
         </div>
     );
 
-    const stepChips = (names: string[], toggle: (name: string) => void) => (
-        <div className="tl-chips">
-            {Object.keys(STEP_ACTIONS).map((name) => (
-                <button key={name} type="button" className={`tl-chip${names.includes(name) ? ' on' : ''}`} aria-pressed={names.includes(name)} onClick={() => toggle(name)}>{name}</button>
-            ))}
-        </div>
-    );
-
     const health = (
         <div className="tl-cols">
             <div>
@@ -481,7 +407,6 @@ const ToolsPage: React.FC = () => {
                     <div className="tl">
                         {rowStatic('Grouping faces into people', 'Starts by itself 5 minutes after faces are found', clusteringActive ? runPill(clusteringStatusLabel) : idlePill)}
                         {rowStatic('Server processing', 'Makes thumbnails, tags and places after an upload', ipworkActive ? runPill(ipworkStatusLabel) : idlePill)}
-                        {rowStatic('Processing in this browser', 'Only used when the server is not doing it', browserProcessingActive ? runPill('Running') : idlePill)}
                         {rowStatic('Background jobs', undefined, activeJobs.length ? runPill(`${activeJobs.length} active`) : idlePill)}
                     </div>
                     {activeJobs.length > 0 && (
@@ -512,37 +437,17 @@ const ToolsPage: React.FC = () => {
                         {doNowRow('all', 'Rebuild all lists', 'Photo order, search, albums and people.', 'Rebuild all', 'Rebuilding…', () => void handleRebuildIndex('all'), rebuildingIndex === 'all')}
                     </div>
                 </Group>
-                <Group title="Re-run on the whole library">
-                    <div className="tl-card">
-                        <p className="tl-lbl">Pick the steps to run again.</p>
-                        {stepChips(steps, toggleStep)}
-                        <button type="button" className="btn btn-primary tl-wide" onClick={() => void runSelected()} disabled={!steps.length || browserProcessingActive || pendingNow === 'library'} aria-busy={pendingNow === 'library' || undefined}>
-                            {pendingNow === 'library' ? 'Starting…' : `Run ${steps.length} ${steps.length === 1 ? 'step' : 'steps'} on the whole library`}
-                        </button>
-                    </div>
-                </Group>
             </div>
         </div>
     );
 
-    // ---- Workbench ----
-    const wbReady = wbSteps.length > 0 && wbSelection.length > 0;
     const workbench = (
         <>
             <p className="tl-lbl">
-                Search or sort your library, tick the photos you want, then re-run any step on them. Each tile shows how the steps did and
+                Search or sort your library to see how each photo's processing steps did. Each tile shows the steps and
                 an <InfoGlyph className="pt-inline-icon" /> for its date, camera and tags.
             </p>
             <WorkbenchGrid pinned={workbenchFilenames} selection={wbSelection} onToggleSelect={toggleWbSelect} onSelectMany={setWbSelection} />
-            <div className="tl-bar">
-                <b>{wbSelection.length} selected</b>
-                {stepChips(wbSteps, toggleWbStep)}
-                <span className="tl-grow" />
-                {wbSelection.length > 0 && <button type="button" className="tl-link" onClick={() => setWbSelection([])}>Clear</button>}
-                <button type="button" className="btn btn-primary" disabled={!wbReady || browserProcessingActive || pendingNow === 'workbench'} aria-busy={pendingNow === 'workbench' || undefined} onClick={() => void runWorkbench()}>
-                    {pendingNow === 'workbench' ? 'Starting…' : `Re-run ${wbSteps.length} ${wbSteps.length === 1 ? 'step' : 'steps'} on ${wbSelection.length} ${wbSelection.length === 1 ? 'photo' : 'photos'}`}
-                </button>
-            </div>
         </>
     );
 
@@ -689,7 +594,6 @@ const ToolsPage: React.FC = () => {
                     <Group title="How grouping is set up">
                         <div className="tl">
                             {rowStatic('Grouping queue', undefined, diagnostic.clusteringConfiguration.clusteringQueueAvailable ? { tone: 'ok', text: 'Available' } : { tone: 'bad', text: 'Unavailable' })}
-                            {rowStatic('Processing in this browser only', diagnostic.clusteringConfiguration.browserOnlyProcessing ? undefined : 'No: the server does the work', yesNoPill(diagnostic.clusteringConfiguration.browserOnlyProcessing))}
                             {rowStatic('Grouping job running', undefined, yesNoPill(!!diagnostic.clusteringConfiguration.activeClusteringJob))}
                         </div>
                     </Group>
@@ -700,7 +604,7 @@ const ToolsPage: React.FC = () => {
 
     const sectionLine: Record<ToolsSection, string> = {
         Health: healthSummary(),
-        Workbench: 'Re-run steps on photos you pick',
+        Workbench: 'See how each photo was processed',
         Repair: 'Library-wide fixes',
         History: history.length ? `Last: ${describeHistoryEntry(history[0]).sub.split(' · ').find((p) => /^(Today|Yesterday|\d)/.test(p)) ?? 'see what was run'}` : 'What was run, and how it went',
         Diagnostics: 'Why faces are not grouping',

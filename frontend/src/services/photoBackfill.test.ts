@@ -11,9 +11,9 @@ describe('queuePhotoBackfill', () => {
     it('queues sequential pages and accumulates progress, including failures', async () => {
         vi.mocked(postAdmin)
             .mockResolvedValueOnce({ queued: 8, skipped: 1, failed: 1, complete: false, continuation: 'a.jpg' })
-            .mockResolvedValueOnce({ queued: 3, skipped: 0, failed: 0, complete: true, continuation: null, processingMode: 'backend' });
+            .mockResolvedValueOnce({ queued: 3, skipped: 0, failed: 0, complete: true, continuation: null, });
         const progress = vi.fn();
-        expect(await queuePhotoBackfill(['ocr'], progress)).toEqual({ queued: 11, skipped: 1, failed: 1, processingMode: 'backend' });
+        expect(await queuePhotoBackfill(['ocr'], progress)).toEqual({ queued: 11, skipped: 1, failed: 1, });
         expect(postAdmin).toHaveBeenNthCalledWith(2, '/api/admin/backfill/photos', {
             repair: true, confirm: 'BACKFILL_ALL_PHOTOS', steps: ['ocr'], continuation: 'a.jpg',
         });

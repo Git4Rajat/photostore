@@ -116,15 +116,14 @@ def verify_inventory(apps,release,pending):
             expected=release['images']['frontend' if role=='web' else 'ipworker' if role=='vision' else 'backend']
             if c['image']!=expected:raise RuntimeError('Wrong image: '+app['name'])
             if role=='web':
-                if (env.get('APP_CONFIG_UPLOAD_WAVE_EXECUTION_ENABLED')!=str(not pending).lower()
-                    or env.get('APP_CONFIG_PROCESSING_MODE')!='backend'):
+                if env.get('APP_CONFIG_UPLOAD_WAVE_EXECUTION_ENABLED')!=str(not pending).lower():
                     raise RuntimeError('Web wave flag mismatch')
                 continue
             found.add(env.get('APP_ROLE'))
             publishers += env.get('APP_ROLE') == 'index-worker'
             flags=dict(UPLOAD_WAVE_CAPABILITY_ID=release['capabilityId'],UPLOAD_WAVE_DEPLOYMENT_ID=expected,
                 UPLOAD_WAVE_BOOTSTRAP_PENDING=str(pending).lower(),UPLOAD_WAVE_EXECUTION_ENABLED=str(not pending).lower(),
-                UPLOAD_WAVE_NEW_LIBRARIES_ENABLED=str(not pending).lower(),PROCESSING_MODE='backend')
+                UPLOAD_WAVE_NEW_LIBRARIES_ENABLED=str(not pending).lower())
             if not pending:flags.update(UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED='true',PROCESSING_GENERATION_ENFORCEMENT_ENABLED='true')
             if any(env.get(k)!=v for k,v in flags.items()):raise RuntimeError('Wave environment mismatch: '+app['name'])
     if not set(release['deployments']).issubset(found):raise RuntimeError('Missing wave app role')

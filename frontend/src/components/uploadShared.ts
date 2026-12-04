@@ -1,11 +1,6 @@
-import type {
-    BrowserAiModelState,
-    BrowserAiModelUiStatus,
-    UploadProfile,
-} from '../types/browserProcessing';
+import type { UploadProfile } from '../types/uploadTypes';
 
 export const MB = 1024 * 1024;
-export const CLIENT_PROCESSING_SCHEMA_VERSION = 2;
 export const DEFAULT_UPLOAD_PROFILE = {
     fileParallelism: 3,
     chunkSizeBytes: 8 * MB,
@@ -94,15 +89,6 @@ export const claimUploadRetryAttempt = async (storage: Storage, sessionId: strin
     return navigator.locks.request(RETRY_ATTEMPT_LOCK_NAME, () => claimOneAttemptNotIdempotent(storage, sessionId));
 };
 
-const isBrowserAiModelUiStatus = (status: string): status is BrowserAiModelUiStatus => (
-    status === 'checking'
-    || status === 'idle'
-    || status === 'loading'
-    || status === 'available'
-    || status === 'unavailable'
-    || status === 'unsupported'
-);
-
 export const formatBytes = (bytes: number) => {
     if (!Number.isFinite(bytes) || bytes <= 0) {
         return '0 B';
@@ -117,65 +103,9 @@ export const formatMegabytesPerSecond = (value: number | undefined) => (
     `${Number(value || 0).toFixed(2)} MB/s`
 );
 
-export const browserAiIdleState = (detail = 'Browser AI model is not loaded'): BrowserAiModelState => ({
-    status: 'idle',
-    detail,
-    modelAvailability: 'skipped',
-    modelCacheStatus: 'miss',
-    runtime: 'browser-ai-worker',
-});
-
-export const browserAiLoadingState = (current: BrowserAiModelState): BrowserAiModelState => ({
-    ...current,
-    status: 'loading',
-});
-
-export const browserAiUnsupportedState = (detail = 'Browser AI is unsupported in this browser.'): BrowserAiModelState => ({
-    status: 'unsupported',
-    detail,
-    modelAvailability: 'skipped',
-    modelCacheStatus: 'miss',
-    runtime: 'browser-ai-worker',
-});
-
-export const getBrowserAiUnsupportedReason = (): string | null => {
-    if (typeof window === 'undefined') {
-        return 'Browser AI requires a browser environment.';
-    }
-    if (!('Worker' in window)) {
-        return 'Browser AI worker support is unavailable.';
-    }
-    if (typeof navigator === 'undefined') {
-        return 'Browser AI requires browser APIs that are not available.';
-    }
-    return null;
-};
-
-export const isBrowserAiNetworkRetryReason = (reason: unknown): boolean => (
-    reason === 'offline'
-    || reason === 'poor_network'
-    || reason === 'network_info_unavailable'
-    || reason === 'save_data_enabled'
-);
-
 export const isUploadStoppedError = (err: unknown) => (
     err instanceof Error && err.message === UPLOAD_STOPPED_ERROR
 );
-
-export const formatBrowserAiReason = (state: BrowserAiModelState): string => {
-    if (!state) {
-        return 'Browser AI model is not loaded.';
-    }
-    if (state.detail) {
-        return state.detail;
-    }
-    const status = isBrowserAiModelUiStatus(state.status) ? state.status : 'unavailable';
-    return status === 'available'
-        ? 'Browser AI model is ready.'
-        : status === 'unsupported'
-            ? 'Browser AI is unsupported in this browser.'
-            : 'Browser AI model is not loaded.';
-};
 
 const RESOURCE_TIMING_MIN_BYTES = 100 * 1024;
 const RESOURCE_TIMING_MIN_DURATION_MS = 20;

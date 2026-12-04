@@ -121,7 +121,6 @@ class TestBackfillPhotos:
             state['filters'].append(kw.get('extra_filter'))
             return iter(state['rows'])
 
-        monkeypatch.setattr(app, 'PROCESSING_MODE', 'backend')
         monkeypatch.setattr(app, 'ipwork_queue_client', object())
         monkeypatch.setattr(app, '_iter_metadata_rows_for_user', iterate)
         monkeypatch.setattr(app, '_enqueue_processing_steps',
@@ -196,12 +195,6 @@ class TestBackfillPhotos:
         assert response.status_code == 503
         assert response.json['queued'] == 1 and response.json['complete'] is False
 
-    def test_browser_mode_expects_skipped_queue_result(self, http, backfill, monkeypatch):
-        monkeypatch.setattr(app, 'PROCESSING_MODE', 'browser')
-        monkeypatch.setattr(app, 'ipwork_queue_client', None)
-        monkeypatch.setattr(app, '_queue_ipwork_processing', lambda *a, **k: {'status': 'skipped'})
-        backfill['rows'] = [{'RowKey': 'a.jpg'}]
-        assert http.post(self.URL, json=self.BODY).json['queued'] == 1
 
 
 

@@ -17,11 +17,11 @@ from wave_policy import ROLES as CAPABILITY_ROLES, PROTOCOL
 from upload_waves import digest
 
 API='2025-01-01'
-ENV_NAMES={'APP_ROLE','PROCESSING_MODE','STORAGE_ACCOUNT_NAME','JOBS_TABLE',
+ENV_NAMES={'APP_ROLE','STORAGE_ACCOUNT_NAME','JOBS_TABLE',
     'UPLOAD_WAVE_EXECUTION_ENABLED','UPLOAD_WAVE_NEW_LIBRARIES_ENABLED',
     'UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED','PROCESSING_GENERATION_ENFORCEMENT_ENABLED',
     'UPLOAD_WAVE_CAPABILITY_ID','UPLOAD_WAVE_DEPLOYMENT_ID',
-    'APP_CONFIG_UPLOAD_WAVE_EXECUTION_ENABLED','APP_CONFIG_PROCESSING_MODE'}
+    'APP_CONFIG_UPLOAD_WAVE_EXECUTION_ENABLED'}
 STILL_REQUIRED=['durable capability certificate verification',
     'managed identity data-plane execution',
     'whole-selection admission across 900-file transport children and overlapping uploads',
@@ -89,7 +89,6 @@ def check(snapshot):
         env=container['env'];image=container['image']
         require(bool(re.fullmatch(r'.+@sha256:[0-9a-f]{64}',image)),label+': immutable image digest required')
         require(env.get('APP_ROLE')==role,label+': wrong APP_ROLE')
-        require(env.get('PROCESSING_MODE')=='backend',label+': backend processing required')
         for flag in ('UPLOAD_WAVE_EXECUTION_ENABLED','UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED',
                      'PROCESSING_GENERATION_ENFORCEMENT_ENABLED'):
             require(env.get(flag)=='true',label+': '+flag+' is not enabled')
@@ -118,7 +117,6 @@ def check(snapshot):
             if container:
                 require(bool(re.fullmatch(r'.+@sha256:[0-9a-f]{64}',container['image'])),label+': immutable image digest required')
                 require(container['env'].get('APP_CONFIG_UPLOAD_WAVE_EXECUTION_ENABLED')=='true',label+': runtime wave flag disabled')
-                require(container['env'].get('APP_CONFIG_PROCESSING_MODE')=='backend',label+': browser AI must be disabled')
         else:
             if role == 'index-worker':
                 expected = {'index-maintenance': 'index-worker'}

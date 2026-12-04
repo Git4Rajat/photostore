@@ -309,27 +309,29 @@ reused for this). Until such a tool exists, treat a wave-enabled deployment's
 images as fixed: the only supported way to pick up new code is a fresh
 install via `fresh-wave.md`, not an in-place image update.
 
-### Choosing where AI processing runs
+### Where AI processing runs (always the server)
 
-OCR, face detection, vision tagging, and geo/reverse-geocoding can each run
-**in your browser**, **on the server** (the default), or **both**. Pick this
-in the deploy form's "Photo processing" dropdown (`processingMode` parameter):
+OCR, face detection, vision tagging and geo/reverse-geocoding always run on the
+server, in the `vision` container app. The browser only makes the preview,
+thumbnail and EXIF data for each file it uploads; it loads no AI model, and
+there is no deploy-form switch for it. (Earlier versions had a "Photo
+processing" dropdown with browser and both modes; the `processingMode`
+parameter is gone, and a stale value passed to a redeploy is rejected by ARM,
+so drop it from saved parameter files.)
 
-| Mode | What happens |
-| --- | --- |
-| **In your browser** | Legacy processing mode: everything runs client-side. Requires a reasonably capable device; nothing runs until you click "Load browser AI." |
-| **On the server** (default) | The browser skips this AI work. A separate `vision` container app processes every upload instead — better for low-power/mobile devices, and it's the only mode that lets you bulk-reprocess an existing library from the **Tools** page (see below) without a browser tab open. Costs more to run (`vision` needs meaningfully more CPU/memory than the rest of the deployment) and only scales up when there's work queued. Required for wave-owned libraries. |
-| **Both** | Browser and server both attempt each step; whichever finishes first for a given photo wins, the other is discarded. Roughly doubles compute cost per step — useful mainly for comparing the two paths, not a typical choice. |
+The deployment is **internet sealed**. Every model (CLIP, face, OCR, the
+GeoNames reverse-geocoding table) is baked into the container images at build
+time, so no model is downloaded at runtime (`HF_HUB_OFFLINE=1`), and no image
+data or coordinates are sent to an outside API. The web container's CSP allows
+only itself, your own backend origins, your own storage account and Web PubSub.
+`backend/tests/test_internet_sealed.py` guards this.
 
 The `vision` app pulls a separate public image, `ghcr.io/git4rajat/photostore-ipworker` (digest-pinned)
 (also gated behind the [Publish images workflow](.github/workflows/publish-images.yml)
 being run and set to Public in GHCR, same as the backend/frontend images
-above). It's only deployed at all when you choose "On the server" or "Both" —
-in browser mode, no `vision` container app is created.
-
-You can change this later by re-running the deployment with a different
-`processingMode` value (Azure Portal → your resource group → Deployments →
-Redeploy, or `az deployment group create` with the updated parameter).
+above). It scales to zero and only runs when there's work queued; from the
+**Tools** page you can bulk-reprocess an existing library (see below) without a
+browser tab open.
 
 ### Sign-in — just set an email and password
 

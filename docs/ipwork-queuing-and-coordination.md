@@ -54,8 +54,7 @@ Queue name `photostore-ipwork` (`IPWORKER_QUEUE_NAME`,
 
 1. **Direct enqueue at upload time** — `_queue_upload_processing`
    (`backend/app.py:9653`) calls `_queue_ipwork_processing` for every
-   fresh upload, unconditionally requesting all of `IPWORK_STEPS`. No-op
-   if `PROCESSING_MODE == 'browser'`.
+   fresh upload, unconditionally requesting all of `IPWORK_STEPS`.
 2. **The sweep** (`_ipwork_sweep_loop`, `backend/app.py:10251`) — see §6.
 
 `_queue_ipwork_processing` is also called ad hoc by other code paths (e.g.
@@ -110,33 +109,14 @@ a browser tab is invisible to this path entirely, which is exactly the gap
 the sweep exists to cover for ipworker (§6) and which the browser has no
 equivalent self-heal for at all — see §9.
 
-## 4. The browser/ipworker split: `PROCESSING_MODE` and step ownership
+## 4. Step ownership (historical: the `PROCESSING_MODE` switch is gone)
 
-`PROCESSING_MODE` (`browser` / `backend` / `both`) is a single deploy-time
-setting (`deploy/resources.bicep:218`, `APP_CONFIG_PROCESSING_MODE` served
-to the frontend at `:564`) that governs three independent things:
-
-1. **Whether the backend enqueues ipwork messages at all**
-   (`_queue_ipwork_processing` no-ops in `browser` mode,
-   `backend/app.py:9628`).
-2. **Whether the frontend's client-side AI pipeline runs at all**
-   (`AppServicesProvider.tsx`, gated off `getRuntimeConfig().processingMode`).
-3. **Step ownership inside `both`/`backend` mode** — `thumbnail` and `exif`
-   are hard-carved-out as ipworker-exclusive once `PROCESSING_MODE ===
-   'backend'` (`BACKEND_MODE_OWNED_STEPS`, `restrictStepsForProcessingMode`,
-   `AppServicesProvider.tsx:473-480`): the browser drops those two steps
-   from its own request set entirely rather than attempting them, "so this
-   queue-picker doesn't download a photo … just to discover there's nothing
-   left the browser can actually do with it." In `both` mode this
-   restriction does **not** apply — thumbnail/exif are up for grabs by
-   either side, same as every other step, and the lease decides the winner.
-
-So `both` mode is a genuine race on every step for every photo: browser and
-ipworker both may attempt `claim_processing_lease` for the same photo, and
-whichever call lands first wins (§5). `backend` mode narrows that race to
-four of the six steps (the two AI-gated exclusions don't change; only
-thumbnail/exif get pre-filtered browser-side before a claim is even
-attempted).
+Earlier versions had a deploy-time `PROCESSING_MODE` (`browser` / `backend` /
+`both`) that let the browser run the AI pipeline, alone or racing the
+ipworker. That mode, the in-browser models and the browser-side lease race
+have been removed: ipworker owns every step, and the browser only produces the
+preview, thumbnail and EXIF data at upload time. References to browser or
+`both` mode elsewhere in this document describe the old behaviour.
 
 ## 5. The lease: the actual coordination primitive
 
@@ -274,7 +254,7 @@ processing scenario.
 `_sweep_stale_processing_into_ipwork` (`backend/app.py:10207`) is the other
 re-queueing path, and it solves a different problem: a photo that **never
 had a message on the queue at all** (uploaded while ipworker was stopped,
-or during a `browser`-only `PROCESSING_MODE` window), or whose message is
+or while it was otherwise unavailable), or whose message is
 presumed permanently lost. Unlike §7a, this doesn't rely on Azure
 redelivery — it scans metadata directly, across **every library**, not
 just whichever library a currently-open browser tab has active
@@ -392,9 +372,8 @@ Not fixes — flagged for the review this doc is prep for.
   opens a browser tab against a given library again, the sweep (ipworker)
   is the *only* self-healing path left for that library — the browser's
   own "expired lease → pending again" logic (§3) only fires when a tab is
-  open and polling. In `browser`-only `PROCESSING_MODE` (no ipworker
-  deployed at all), an abandoned lease has no recovery path except that
-  same library's browser eventually reopening.
+  open and polling. (Historical: with no ipworker deployed, an abandoned lease had no
+  recovery path except that library's browser reopening.)
 - **The two TTLs that must stay matched (`IPWORKER_LEASE_SECONDS` and
   `IPWORKER_VISIBILITY_TIMEOUT_SECONDS`) are two independently-edited
   numbers, not one derived from the other** — same shape as the
@@ -427,7 +406,6 @@ Not fixes — flagged for the review this doc is prep for.
 
 | Knob | Value | Meaning | Location |
 |---|---|---|---|
-| `PROCESSING_MODE` | `browser` / `backend` / `both` | Gates ipwork enqueue + frontend AI pipeline + backend/both step-ownership split | `backend/app.py`, `deploy/resources.bicep:218` |
 | `CLIENT_PROCESSING_LEASE_SECONDS` (browser lease) | 120s | How long a browser claim holds the lease | `backend/storage_utils.py:2931`; passed as a literal `120` at the call site, `backend/app.py:10339` |
 | `IPWORKER_LEASE_SECONDS` | 300s | How long an ipworker claim holds the lease | `backend/app.py:404` |
 | `IPWORKER_VISIBILITY_TIMEOUT_SECONDS` | 300s | Azure queue redelivery window; must match the lease TTL above | `backend/app.py:432` |

@@ -163,7 +163,7 @@ def test_lookup_batch_sets_direct_flag_from_body(monkeypatch):
     assert [p['thumbnailBlob'] for p in photos] == ['uuid-1', 'uuid-1']
 
 
-def test_index_status_diagnostics_reports_queue_depths_and_processing_mode(monkeypatch):
+def test_index_status_diagnostics_reports_queue_depths(monkeypatch):
     from routes.photos import photos_index_status
 
     class Q:
@@ -180,11 +180,9 @@ def test_index_status_diagnostics_reports_queue_depths_and_processing_mode(monke
     monkeypatch.setattr(app, 'ipwork_queue_client', Q(25))
     monkeypatch.setattr(app, 'clustering_queue_client', Broken())
     monkeypatch.setattr(app, 'library_ops_queue_client', None)
-    monkeypatch.setattr(app, 'PROCESSING_MODE', 'backend')
     monkeypatch.setattr(storage_utils.search_db if hasattr(storage_utils, 'search_db') else __import__('search_db'), 'load_manifest', lambda uid: {})
     with app.app.test_request_context('/api/photos/index-status?diagnostics=1'):
         body = photos_index_status().get_json()
-    assert body['diagnostics'] == {'processingMode': 'backend',
-                                   'queues': {'ipwork': 25, 'clustering': 'error: RuntimeError', 'libraryOps': None}}
+    assert body['diagnostics'] == {'queues': {'ipwork': 25, 'clustering': 'error: RuntimeError', 'libraryOps': None}}
     with app.app.test_request_context('/api/photos/index-status'):
         assert 'diagnostics' not in photos_index_status().get_json()

@@ -1,6 +1,6 @@
 // How many files the uploader works on at once.
 //
-// The starting count is a guess made before the first byte moves (browserAiShared's profile).
+// The starting count is a guess made before the first byte moves (uploadShared's profile).
 // This follows the bytes actually committed instead: it adds lanes while more lanes keep raising
 // the throughput, undoes a step that gained nothing, and sheds lanes when blocks fail or the
 // link slows a lot (a phone changing network, a VPN switching on). It only decides a count; the

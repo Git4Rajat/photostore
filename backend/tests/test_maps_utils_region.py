@@ -48,20 +48,3 @@ def test_offline_geocode_omits_region_when_it_duplicates_city_fallback(monkeypat
 
     assert place['city'] == 'Yukon'
     assert place['region'] == ''
-
-
-def test_photon_geocode_exposes_region_distinct_from_city(monkeypatch):
-    class FakeResponse:
-        def raise_for_status(self):
-            pass
-
-        def json(self):
-            return {'features': [{'properties': {'city': 'Marseille', 'state': 'Provence-Alpes-Cote-d-Azur', 'country': 'France'}}]}
-
-    monkeypatch.setattr(maps_utils.requests, 'get', lambda *a, **k: FakeResponse())
-
-    place = maps_utils._reverse_geocode_photon('43.3', '5.4')
-
-    assert place['city'] == 'Marseille'
-    assert place['region'] == 'Provence-Alpes-Cote-d-Azur'
-    assert place['country'] == 'France'

@@ -14,7 +14,7 @@ import { reportIndexBuilding } from '../services/indexBuilding';
 import { preloadLocalIndexes } from '../services/preloadLocalIndexes';
 import { startMediaTokenAutoRefresh } from '../services/mediaToken';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { get, getUpload, postTools, postUpload, resolveApiUrl } from '../services/apiClient';
+import { get, getUpload, postTools, postUpload } from '../services/apiClient';
 import { addJustUploaded } from '../services/justUploaded';
 import { heartbeatWaveSession, quiesceWaveShadowSession, discardWaveShadowSession, stopWaveShadowSession, registerWaveItemsBatch, waveIdentityFor, ensureOpened as ensureWaveShadowSessionAdmitted, finalizeWaveShadowSession, resolveWaveShadowFile, reportFailedWaveFile, waveItemClosedForRetry, acknowledgeWaveFinalizedFile, cancelQueuedWaveSelection } from '../services/uploadWaveSync';
 import { fileHashTimeoutMs, hashLargeFile, LARGE_FILE_HASH_THRESHOLD, withFileHashTimeout } from '../utils/largeFileHash';
@@ -24,16 +24,13 @@ import { getRuntimeConfig } from '../config/appConfig';
 import { confirmDialog } from './shared/dialogs';
 import type {
     AppNotification,
-    BrowserAiLoadStage,
-    BrowserAiModelState as SharedBrowserAiModelState,
     UploadProgress,
     UploadProfile,
     UploadStory,
     PersistedUploadFile,
     PersistedUploadSession,
-} from '../types/browserProcessing';
+} from '../types/uploadTypes';
 import {
-    CLIENT_PROCESSING_SCHEMA_VERSION,
     DEFAULT_UPLOAD_PROFILE,
     MAX_BACKEND_UPLOAD_CHUNK_BYTES,
     MAX_FINALIZE_RETRIES,
@@ -45,23 +42,17 @@ import {
     claimUploadRetryAttempt,
     clearUploadRetryAttempts,
     readUploadRetryAttemptCount,
-    browserAiIdleState,
-    browserAiLoadingState,
-    browserAiUnsupportedState,
-    formatBrowserAiReason,
     formatBytes,
     getAdaptiveUploadProfile,
-    getBrowserAiUnsupportedReason,
-    isBrowserAiNetworkRetryReason,
     isConstrainedUploadDevice,
     isUploadStoppedError,
-} from './browserAiShared';
-import { FILE_ACCEPT_FILTER, getFileExtension, isUploadableFilename, isVideoFilename, requiresBackendPreview, shouldSkipConvertedRawPreview } from '../utils/photoDisplay';
+} from './uploadShared';
+import { FILE_ACCEPT_FILTER, getFileExtension, isUploadableFilename, isVideoFilename } from '../utils/photoDisplay';
 import { plural } from '../utils/format';
+import { idbPut, idbGet, idbDelete, idbSweepOrphans } from '../services/photoCache';
+import { readBlobArrayBuffer, sha256ArrayBuffer } from '../utils/blobIo';
 import { setProcessingPushLive, signalProcessing } from '../services/processingProgress';
-import { shouldSuppressLeaseWarning } from '../utils/processingLease';
 import { BackgroundKeepAlive } from '../services/backgroundKeepAlive';
-import { getUnattendedConcurrencyBonus, reportBrowserProcessingOutcome } from '../services/unattendedProcessingScaler';
 import { showToast } from '../services/toast';
 import { setNotificationSink } from '../services/notificationSink';
 import {
@@ -136,25 +127,17 @@ const PROCESSING_WATCH_MS = 3 * 60 * 60 * 1000;
 const CLUSTER_FLUSH_QUIET_MS = 40000;
 
 // Same "steady trickle shouldn't look like starting/stopping" reasoning as
-// CLUSTER_FLUSH_QUIET_MS: ipwork runs one job row per photo, so a 'both'-mode
-// or 'backend'-mode batch has real gaps between individual job completions.
+// CLUSTER_FLUSH_QUIET_MS: ipwork runs one job row per photo, so a batch has
+// real gaps between individual job completions.
 // Debounce the "finished" transition on the standalone server-processing
 // notification (see ipworkProcessingNotificationIdRef) by this long before
 // declaring it done, so it doesn't flap started/finished/started across a
 // single upload's worth of per-photo jobs.
 const IPWORK_PROCESSING_FINALIZE_QUIET_MS = 40000;
 
-// A freshly-opened tab can fail the browser AI model load once even though
-// nothing is actually broken -- WASM/manifest fetches racing the rest of page
-// load, a momentary network blip. Retry a couple of times behind a visible
-// "retrying" message rather than surfacing "unavailable" after one bad attempt.
-const BROWSER_AI_LOAD_MAX_RETRIES = 2;
-const browserAiLoadRetryDelayMs = (attempt: number) => Math.min(1500 * attempt, 4000);
-
-type BrowserProcessingRuntime = typeof import('./browserProcessingRuntime');
 type BlockBlobClientCtor = typeof import('@azure/storage-blob')['BlockBlobClient'];
 
-let browserProcessingRuntimePromise: Promise<typeof import('./browserProcessingRuntime')> | null = null;
+let browserThumbnailPromise: Promise<typeof import('./browserThumbnail')> | null = null;
 let blockBlobClientCtorPromise: Promise<BlockBlobClientCtor> | null = null;
 
 // After a deploy the content-hashed chunks of the previous build are gone, so a page
@@ -166,14 +149,14 @@ const isStaleChunkError = (error: unknown) => /dynamically imported module|Impor
     .test(String((error as Error)?.message || error || ''));
 const toStaleBuildError = (error: unknown) => (isStaleChunkError(error) ? new Error(STALE_BUILD_MESSAGE) : error);
 
-const loadBrowserProcessingRuntime = () => {
-    if (!browserProcessingRuntimePromise) {
-        browserProcessingRuntimePromise = import('./browserProcessingRuntime').catch((error) => {
-            browserProcessingRuntimePromise = null;
+const loadBrowserThumbnail = () => {
+    if (!browserThumbnailPromise) {
+        browserThumbnailPromise = import('./browserThumbnail').catch((error) => {
+            browserThumbnailPromise = null;
             throw toStaleBuildError(error);
         });
     }
-    return browserProcessingRuntimePromise;
+    return browserThumbnailPromise;
 };
 
 const loadBlockBlobClient = () => {
@@ -186,12 +169,6 @@ const loadBlockBlobClient = () => {
     return blockBlobClientCtorPromise;
 };
 
-const withBrowserProcessingRuntime = async <T,>(select: (runtime: BrowserProcessingRuntime) => Promise<T> | T): Promise<T> => (
-    select(await loadBrowserProcessingRuntime())
-);
-
-const dataUrlToBlob = (dataUrl: string) => withBrowserProcessingRuntime((runtime) => runtime.dataUrlToBlob(dataUrl));
-const idbDelete = (key: string) => withBrowserProcessingRuntime((runtime) => runtime.idbDelete(key));
 // Mobile browsers give an origin a small, shared quota (iOS Safari especially),
 // so on constrained devices never claim more than half of what is left --
 // blobs that don't fit just skip resume caching instead of failing writes.
@@ -205,82 +182,13 @@ const getResumeCacheBudgetBytes = async (): Promise<number> => {
     }
     return CONSTRAINED_DEVICE_CACHE_BUDGET_BYTES;
 };
-const idbSweepOrphans = (keep: (key: string) => boolean) => withBrowserProcessingRuntime((runtime) => runtime.idbSweepOrphans(keep));
-const idbGet = (key: string) => withBrowserProcessingRuntime((runtime) => runtime.idbGet(key));
-const idbPut = (key: string, value: Blob | File | FileSystemFileHandle) => withBrowserProcessingRuntime((runtime) => runtime.idbPut(key, value));
-const readBlobArrayBuffer = (blob: Blob | File) => withBrowserProcessingRuntime((runtime) => runtime.readBlobArrayBuffer(blob));
-const runBrowserProcessing = (...args: Parameters<BrowserProcessingRuntime['runBrowserProcessing']>) => (
-    withBrowserProcessingRuntime((runtime) => runtime.runBrowserProcessing(...args))
+const createBrowserThumbnail = async (source: Blob | File, rotationDegrees?: number) => (
+    (await loadBrowserThumbnail()).createBrowserThumbnail(source, rotationDegrees)
 );
-const sha256ArrayBuffer = (buffer: ArrayBuffer) => withBrowserProcessingRuntime((runtime) => runtime.sha256ArrayBuffer(buffer));
-const acquireBrowserAiModel = (onProgress?: (stage: BrowserAiLoadStage) => void) => withBrowserProcessingRuntime(
-    (runtime) => runtime.acquireBrowserAiModel(onProgress) as Promise<SharedBrowserAiModelState>,
-);
-const createBrowserThumbnail = (source: Blob | File, rotationDegrees?: number) => (
-    withBrowserProcessingRuntime((runtime) => runtime.createBrowserThumbnail(source, rotationDegrees))
-);
-const preloadNativeFaceModels = () => withBrowserProcessingRuntime((runtime) => runtime.preloadNativeFaceModels());
-const createPersistentBrowserAiWorker = () => withBrowserProcessingRuntime((runtime) => runtime.createPersistentBrowserAiWorker());
-type BrowserAiWorkerHandle = ReturnType<BrowserProcessingRuntime['createPersistentBrowserAiWorker']>;
-
-const fetchProcessingBlob = async (url: string): Promise<Blob> => {
-    const resolvedUrl = resolveApiUrl(url);
-    const headers: Record<string, string> = {};
-    const shouldAttachAuth = !/^https?:\/\//i.test(url);
-    if (shouldAttachAuth) {
-        const passwordToken = typeof window !== 'undefined'
-            ? window.localStorage.getItem('photostore.passwordAuthToken') || ''
-            : '';
-        if (passwordToken) {
-            headers.Authorization = `Bearer ${passwordToken}`;
-        } else if (isAuthEnabled()) {
-            const token = await getAccessToken();
-            if (token) {
-                headers.Authorization = `Bearer ${token}`;
-            }
-        }
-    }
-    const response = await fetch(resolvedUrl, {
-        headers,
-        credentials: /^https?:\/\//i.test(resolvedUrl) ? 'omit' : 'include',
-    });
-    if (!response.ok) {
-        throw new Error(`Failed to fetch processing image: ${response.status}`);
-    }
-    return response.blob();
-};
-
-// RAW/HEIC files have no reliable orientation in their own embedded preview (the browser-side
-// byte-scan fallback in resolveBrowserVisionSource/extractEmbeddedJpegPreview finds the same
-// embedded JPEG a RAW container carries but can't correct its orientation the way the backend's
-// extract_raw_preview_bytes does), so always prefer this backend-converted preview for them.
-// Falls back to undefined (letting the caller fall through to the client-side extraction) on any
-// failure -- this must not block thumbnail generation just because the preview endpoint hiccuped.
-const fetchConvertedRawPreview = async (filename: string): Promise<Blob | undefined> => {
-    if (!requiresBackendPreview(filename)) {
-        return undefined;
-    }
-    try {
-        const previewAccess = await get(`/api/photos/access/preview/${encodeURIComponent(filename)}`);
-        const previewUrl = String(previewAccess?.url || '');
-        if (!previewUrl) {
-            return undefined;
-        }
-        const previewBlob = await fetchProcessingBlob(previewUrl);
-        if (/^image\/jpe?g$/i.test(previewBlob.type || '') || previewBlob.size > 0) {
-            return previewBlob;
-        }
-        return undefined;
-    } catch (previewErr) {
-        console.warn(`Converted JPEG preview was not available for ${filename}; falling back to embedded RAW preview.`, previewErr);
-        return undefined;
-    }
-};
 
 // Whether we can currently produce an Authorization header. When auth is
 // enabled (password or entra mode) but the user has not logged in yet, there is
-// no token, so automatic background calls like the browser-processing scheduler
-// must not fire — otherwise they hit the backend and get a 401 before login.
+// no token, so automatic background calls must not fire — otherwise they hit the backend and get a 401 before login.
 const canAuthenticateRequests = async (): Promise<boolean> => {
     if (!isAuthEnabled()) {
         return true;
@@ -297,18 +205,6 @@ interface PendingUploadSummary {
     failedCount: number;
 }
 
-interface BrowserProcessingNotificationState {
-    id: string;
-    totalCount: number;
-    processedCount: number;
-    failedCount: number;
-    // Items that turned out to need no work this pass (e.g. already fully
-    // processed/duplicate by the time this batch ran). Counted as "done" for
-    // display purposes since totalCount already includes them but the normal
-    // processedCount/failedCount increments never fire for them.
-    skippedCount: number;
-}
-
 interface AppServicesContextValue {
     notifications: AppNotification[];
     unreadCount: number;
@@ -318,12 +214,6 @@ interface AppServicesContextValue {
     markAllNotificationsRead: () => void;
     /** Sends the invite behind an "Invite … ends tomorrow" notification again. */
     resendInvite: (notificationId: string) => Promise<void>;
-    browserAiModelState: SharedBrowserAiModelState;
-    browserAiLoadProgress: BrowserAiLoadStage | null;
-    browserAiButtonDisabled: boolean;
-    browserAiButtonLabel: string;
-    browserAiButtonClass: string;
-    loadBrowserAiModel: () => Promise<SharedBrowserAiModelState>;
     uploading: boolean;
     /** A Retry is checking cached files or reopening the upload; further clicks are ignored. */
     retryingUpload: boolean;
@@ -355,8 +245,6 @@ interface AppServicesContextValue {
     registerDataRefreshHandler: (handler: () => void | Promise<void>) => () => void;
     registerUploadErrorHandler: (handler: (message: string | null) => void) => () => void;
     releaseKnownHashesForFilenames: (filenames: string[]) => void;
-    startBrowserProcessing: (options?: BrowserProcessingStartOptions) => Promise<number>;
-    browserProcessingActive: boolean;
     // In-flight background jobs observed while Tools is open. Cleared on leaving
     // Tools so other views do not retain stale activity indicators.
     activeJobs: JobStatusRecord[];
@@ -370,17 +258,6 @@ interface AppServicesContextValue {
     pickerWaitNotice: boolean;
 }
 
-export type BrowserProcessingAction = 'preview' | 'thumbnails' | 'exif' | 'ocr' | 'vision' | 'map' | 'faces';
-
-interface BrowserProcessingStartOptions {
-    actions?: BrowserProcessingAction[];
-    filenames?: string[];
-    items?: Array<{
-        filename: string;
-        rotation?: number;
-    }>;
-    force?: boolean;
-}
 
 const AppServicesContext = createContext<AppServicesContextValue | null>(null);
 
@@ -752,53 +629,6 @@ const AUTO_RETRY_DELAY_MS = 1500;
 // show by name, just without a thumbnail.
 const MAX_FAILED_FILE_PREVIEWS = 50;
 
-// ---- Turbo mode --------------------------------------------------------------
-// On-device processing normally drains one photo at a time to keep resource use
-// gentle. Turbo trades that for throughput: it processes several photos at once,
-// each running its own AI worker, so a multi-core machine finishes a backlog far
-// faster at the cost of higher CPU/GPU/memory use. Opt-in and persisted.
-const BROWSER_PROCESSING_TURBO_KEY = 'keepsake.browserProcessingTurbo';
-
-const isBrowserProcessingTurboEnabled = (): boolean => {
-    try {
-        return window.localStorage.getItem(BROWSER_PROCESSING_TURBO_KEY) === '1';
-    } catch {
-        return false;
-    }
-};
-
-
-// How many photos to process concurrently. Capped by both core count and device
-// memory so a low-end device can't spawn enough concurrent model instances to
-// crash the tab. Returns 1 (the original serial behaviour) when turbo is off.
-//
-// On top of that interactive-safe baseline, an unattended ramp (see
-// unattendedProcessingScaler) adds more workers once the tab has been
-// hidden/idle long enough that there's no interactive workload sharing the
-// machine -- useful for draining a large backlog overnight. The ramp is
-// capped separately (and lower on low-memory devices) and backs itself off
-// if it turns out to be too aggressive for this specific machine.
-const getBrowserProcessingConcurrency = (): number => {
-    if (!isBrowserProcessingTurboEnabled()) {
-        return 1;
-    }
-    const nav = navigator as Navigator & { deviceMemory?: number };
-    const cores = typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency > 0
-        ? navigator.hardwareConcurrency
-        : 4;
-    const memoryGb = typeof nav.deviceMemory === 'number' && nav.deviceMemory > 0 ? nav.deviceMemory : 4;
-    const byCores = Math.min(Math.max(cores - 1, 2), 6);
-    const byMemory = memoryGb <= 4 ? 2 : (memoryGb <= 8 ? 4 : 6);
-    const baseline = Math.max(1, Math.min(byCores, byMemory));
-    const unattendedCeiling = memoryGb <= 4 ? 3 : (memoryGb <= 8 ? 8 : 12);
-    return Math.max(1, Math.min(baseline + getUnattendedConcurrencyBonus(), unattendedCeiling));
-};
-
-// How many pending photos to claim in one /upload/processing/pending round
-// trip. Deliberately decoupled from lane count (concurrency) -- this is about
-// minimizing repeat fetches and keeping each lane's persistent AI worker fed
-// across a real batch, not about how many photos process at once.
-const PENDING_PROCESSING_BATCH_SIZE = 40;
 
 const WARMUP_POLL_INTERVAL_MS = 5000;
 // Ceiling on how long the pre-picker upload warm-up (pollUntilWarm(warmUpload,
@@ -840,66 +670,7 @@ const BACKEND_KEEPALIVE_INTERVAL_MS = 30000;
 const RTT_CACHE_MAX_AGE_MS = 45000;
 // While a batch is draining, the keep-alive heartbeat worker drives the loop at
 // this cadence so it keeps running at full speed in a hidden/minimized tab.
-const BROWSER_PROCESSING_HEARTBEAT_INTERVAL_MS = 1000;
-// Same storm as clustering (see CLUSTER_FLUSH_QUIET_MS): startBrowserProcessing
-// drains in small batches and calls itself again only while there's continued
-// progress, so the queue can look "empty" for a beat between individual photos
-// (each detect+align+embed cycle takes real seconds) even mid-batch. Finalizing
-// to "Processing photos finished" and clearing the notification the instant
-// that happens produced a fresh "started" toast for every subsequent photo.
-// Debounced the same way: only finalize after a real quiet period with no new
-// completions.
-const BROWSER_PROCESSING_FINALIZE_QUIET_MS = 15000;
-const browserProcessingActionSteps: Record<BrowserProcessingAction, string[]> = {
-    preview: ['preview'],
-    thumbnails: ['thumbnail'],
-    exif: ['exif'],
-    ocr: ['ocr'],
-    vision: ['ai_vision'],
-    map: ['map_detection'],
-    faces: ['face'],
-};
-
-// On-device AI steps that require the user to have loaded browser AI. Until then
-// only baseline steps (thumbnail, exif, map geocode) run; these stay pending so
-// they can be backfilled once the model is loaded.
-const BROWSER_AI_GATED_STEPS = new Set(['ocr', 'ai_vision', 'face']);
-const ALL_BROWSER_PROCESSING_STEPS = ['preview', 'thumbnail', 'exif', 'ocr', 'ai_vision', 'map_detection', 'face'];
-
-// Restrict the steps a processing pass may run to what the current model state allows.
-// When browser AI is available this is a no-op (returns the request unchanged, where
-// null means "all steps"). When it isn't loaded, gated (on-device AI) steps are dropped
-// so only baseline steps run; the gated steps stay pending for backfill once loaded.
-const restrictStepsForModel = (requestedSteps: Set<string> | null, modelAvailable: boolean): Set<string> | null => {
-    if (modelAvailable) {
-        return requestedSteps;
-    }
-    const base = requestedSteps ? Array.from(requestedSteps) : ALL_BROWSER_PROCESSING_STEPS;
-    return new Set(base.filter((step) => !BROWSER_AI_GATED_STEPS.has(step)));
-};
-
-// thumbnail/exif aren't on-device-AI-gated (no model dependency), but
-// 'backend' mode still hands them to ipworker exclusively (see the matching
-// processingMode checks inside runBrowserProcessing, PhotoGallery.tsx).
-// Filtered out here too so this queue-picker doesn't download a photo (a
-// real bandwidth cost -- see fetchProcessingBlob below) just to discover
-// there's nothing left the browser can actually do with it.
-const BACKEND_MODE_OWNED_STEPS = new Set(['preview', 'thumbnail', 'exif']);
-const restrictStepsForProcessingMode = (requestedSteps: Set<string> | null, processingMode: string): Set<string> | null => {
-    if (processingMode !== 'backend') {
-        return requestedSteps;
-    }
-    const base = requestedSteps ? Array.from(requestedSteps) : ALL_BROWSER_PROCESSING_STEPS;
-    return new Set(base.filter((step) => !BACKEND_MODE_OWNED_STEPS.has(step)));
-};
-
-const normalizeRotationDegrees = (value: unknown): number => {
-    const rotation = Number(value || 0);
-    if (!Number.isFinite(rotation)) {
-        return 0;
-    }
-    return ((rotation % 360) + 360) % 360;
-};
+const BACKGROUND_KEEP_ALIVE_INTERVAL_MS = 1000;
 
 const waitForOnline = () => new Promise<void>((resolve) => {
     if (navigator.onLine) {
@@ -926,158 +697,6 @@ const isRetriableUploadError = (err: unknown): boolean => {
 const isAbortUploadError = (err: unknown): boolean => {
     const anyErr = err as any;
     return anyErr?.name === 'AbortError';
-};
-
-const buildRequestedBrowserProcessingSteps = (actions?: BrowserProcessingAction[]): Set<string> | null => {
-    if (!actions || actions.length === 0) {
-        return null;
-    }
-    const steps = new Set<string>();
-    actions.forEach((action) => {
-        browserProcessingActionSteps[action]?.forEach((step) => steps.add(step));
-    });
-    return steps.size > 0 ? steps : null;
-};
-
-const filterBrowserProcessingResult = (result: any, requestedSteps: Set<string> | null) => {
-    if (!requestedSteps) {
-        return result;
-    }
-    return {
-        ...result,
-        clientProcessing: Object.fromEntries(
-            Object.entries(result?.clientProcessing || {}).filter(([step]) => requestedSteps.has(step)),
-        ),
-        clientProcessingReport: Array.isArray(result?.clientProcessingReport)
-            ? result.clientProcessingReport.filter((item: any) => requestedSteps.has(String(item?.step || '')))
-            : [],
-    };
-};
-
-const uploadBrowserThumbnailDirectly = async (
-    filename: string,
-    result: any,
-    thumbnailUploadUrl?: string,
-    signal?: AbortSignal,
-): Promise<boolean> => {
-    const thumbnailPayload = result?.clientProcessing?.thumbnail;
-    const thumbnailData = typeof thumbnailPayload?.data === 'string' ? thumbnailPayload.data : '';
-    if (!thumbnailData) {
-        return false;
-    }
-    if (!thumbnailUploadUrl) {
-        throw new Error(`Thumbnail upload URL was not returned for ${filename}.`);
-    }
-    const thumbnailBlob = await dataUrlToBlob(thumbnailData);
-    const BlockBlobClient = await loadBlockBlobClient();
-    const thumbnailClient = new BlockBlobClient(thumbnailUploadUrl);
-    await thumbnailClient.uploadData(thumbnailBlob, {
-        abortSignal: signal,
-        blobHTTPHeaders: {
-            blobContentType: thumbnailBlob.type || 'image/jpeg',
-        },
-    });
-    return true;
-};
-
-const browserProcessingTerminalStatuses = new Set(['done', 'no_data', 'deleted', 'skipped', 'unsupported', 'failed', 'timeout']);
-const browserFaceRetryStatuses = new Set(['no_data', 'failed']);
-
-const browserProcessingPayloadKey = (step: string): string => (
-    step === 'ai_vision'
-        ? 'aiVision'
-        : step === 'map_detection'
-            ? 'mapDetection'
-            : step
-);
-
-const hasRunnableBrowserStep = (statuses: Record<string, unknown>, requestedSteps: Set<string> | null): boolean => {
-    const steps = requestedSteps ? Array.from(requestedSteps) : ['thumbnail', 'exif', 'ocr', 'ai_vision', 'map_detection', 'face'];
-    return steps.some((step) => {
-        const status = String(statuses?.[browserProcessingPayloadKey(step)] || '').toLowerCase();
-        if (step === 'face' && browserFaceRetryStatuses.has(status) && shouldRetryBrowserFaceProcessing(statuses)) {
-            return true;
-        }
-        return !status || !browserProcessingTerminalStatuses.has(status);
-    });
-};
-
-const buildBrowserProcessingFailureReport = (
-    filename: string,
-    statuses: Record<string, unknown>,
-    requestedSteps: Set<string> | null,
-    startedAt: number,
-) => {
-    const steps = requestedSteps ? Array.from(requestedSteps) : ['thumbnail', 'exif', 'ocr', 'ai_vision', 'map_detection', 'face'];
-    return steps
-        .filter((step) => {
-            const status = String(statuses?.[browserProcessingPayloadKey(step)] || '').toLowerCase();
-            return !status || !browserProcessingTerminalStatuses.has(status);
-        })
-        .map((step) => ({
-            clientAssetId: `browser-${filename}`,
-            step,
-            status: 'failed',
-            reason: 'unknown_error',
-            durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-            runtime: 'browser-processing-scheduler',
-        }));
-};
-
-const shouldRetryBrowserFaceProcessing = (statuses: Record<string, unknown>): boolean => {
-    const faceStatus = String(statuses?.face || statuses?.face_status || '').trim().toLowerCase();
-    const faceDeferredReason = String(statuses?.faceDeferredReason || statuses?.clientFaceDeferredReason || '').trim().toLowerCase();
-    if (faceDeferredReason === 'background_throttled') {
-        return true;
-    }
-    if (!browserFaceRetryStatuses.has(faceStatus)) {
-        return false;
-    }
-    const rawFaceCount = Number(statuses?.rawFaceCount ?? statuses?.faceRawCount ?? 0);
-    const faceCount = Number(statuses?.faceCount ?? 0);
-    return rawFaceCount > 0 || faceCount > 0;
-};
-
-// Face outcomes that mean "retry later" rather than "failed": the tab was
-// background-throttled, or a detector/embedder model wasn't ready in time
-// (cold-cache load timeout / still downloading). These are queued for retry
-// when the tab regains focus or the browser AI model becomes available.
-const DEFERRABLE_FACE_REASONS = new Set(['background_throttled', 'browser_ai_not_loaded', 'inference_timeout']);
-const DEFERRABLE_FACE_FAILURE_STAGES = new Set(['background_throttled', 'timeout', 'model_load_failed', 'embedding_model_load_failed', 'face_api_load_failed']);
-
-const isDeferrableFaceResult = (result: any): boolean => {
-    const facePayload = result?.clientProcessing?.face;
-    if (facePayload && typeof facePayload === 'object') {
-        if (DEFERRABLE_FACE_REASONS.has(String(facePayload.deferredReason || '').toLowerCase())
-            || DEFERRABLE_FACE_FAILURE_STAGES.has(String(facePayload.faceFailureStage || '').toLowerCase())) {
-            return true;
-        }
-    }
-    return Array.isArray(result?.clientProcessingReport)
-        && result.clientProcessingReport.some((item: any) => {
-            if (String(item?.step || '') !== 'face') {
-                return false;
-            }
-            return DEFERRABLE_FACE_REASONS.has(String(item?.reason || '').toLowerCase())
-                || DEFERRABLE_FACE_FAILURE_STAGES.has(String(item?.faceFailureStage || '').toLowerCase());
-        });
-};
-
-const formatBrowserProcessingNotificationDetails = (
-    processedCount: number,
-    totalCount: number,
-    failedCount: number,
-    status?: string,
-) => {
-    const details: string[] = [];
-    if (status) {
-        details.push(status.endsWith('.') ? status : `${status}.`);
-    }
-    details.push(`Processed ${processedCount}/${plural(totalCount, 'photo')}.`);
-    if (failedCount > 0) {
-        details.push(`Failed ${failedCount}.`);
-    }
-    return details.join(' ');
 };
 
 export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -1113,16 +732,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         pendingUploadSessionRef.current = session;
         setPendingUploadSession(session);
     }, []);
-    const [browserAiModelState, setBrowserAiModelState] = useState<SharedBrowserAiModelState>({
-        status: 'checking',
-        modelAvailability: 'skipped',
-        modelCacheStatus: 'miss',
-        runtime: 'browser-ai-worker',
-    });
-    // Only meaningful while browserAiModelState.status === 'loading'; tracks how far a
-    // cold (uncached) download+warm-up has gotten so the UI can show real progress
-    // instead of an indeterminate spinner for up to ~90s.
-    const [browserAiLoadProgress, setBrowserAiLoadProgress] = useState<BrowserAiLoadStage | null>(null);
     // True once the one-time "has this account's derived index ever been
     // built" check is back; starts null ("not checked yet") -- NOT true --
     // so Shell holds off mounting Gallery/Explore/People/Albums (StoreProvider's
@@ -1291,7 +900,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     // CPU (see 2026-08-30 investigation). Each filename is removed after its
     // first skip, so any later genuine reprocessing (stale-version requeue,
     // manual repair) tries the backend preview normally.
-    const freshlyUploadedFilenamesRef = useRef<Set<string>>(new Set());
     const uploadSessionRef = useRef<PersistedUploadSession | null>(null);
     const uploadSessionStoreRef = useRef<UploadSessionStore | null>(null);
     if (!uploadSessionStoreRef.current) {
@@ -1436,29 +1044,16 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     // other. See RTT_CACHE_MAX_AGE_MS above for how this gets reused.
     const lastWarmProbeRef = useRef<{ ms: number; at: number } | null>(null);
     const autoResumeAttemptedRef = useRef<boolean>(false);
-    const browserAiModelStateRef = useRef<SharedBrowserAiModelState>(browserAiModelState);
-    const browserAiLoadInFlightRef = useRef<boolean>(false);
     const uploadCompletionHandlersRef = useRef<Set<() => void | Promise<void>>>(new Set());
     const dataRefreshHandlersRef = useRef<Set<() => void | Promise<void>>>(new Set());
     const dataRefreshTimerRef = useRef<number | null>(null);
     const uploadErrorHandlerRef = useRef<((message: string | null) => void) | null>(null);
-    const browserProcessingStartInFlightRef = useRef<boolean>(false);
-    const browserProcessingCancelRef = useRef<boolean>(false);
-    const browserProcessingTimerRef = useRef<number | null>(null);
-    const browserProcessingPollDelayRef = useRef<number>(30000);
-    const browserProcessingDeferredRef = useRef<Map<string, number>>(new Map());
-    const browserProcessingNotificationRef = useRef<BrowserProcessingNotificationState | null>(null);
-    // Pending debounced "finished" finalize (see BROWSER_PROCESSING_FINALIZE_QUIET_MS).
-    const browserProcessingFinalizeTimerRef = useRef<number | null>(null);
     const keepAliveRef = useRef<BackgroundKeepAlive | null>(null);
-    const pumpBrowserProcessingRef = useRef<(() => void) | null>(null);
-    // True while a browser-processing batch has actual pending work to drain
-    // and on-device AI is available. Driven by the BackgroundKeepAlive instance
-    // (see keepAliveRef) via onStateChange; used to keep the backend warm during
-    // a batch, show a "Processing in background" status, and gate the heartbeat
-    // worker + screen wake lock that keep the batch draining in a hidden/
-    // minimized tab.
-    const [browserProcessingActive, setBrowserProcessingActive] = useState<boolean>(false);
+    // True while the BackgroundKeepAlive instance (see keepAliveRef) is held,
+    // i.e. an upload is transferring: keeps the backend warm and gates the
+    // heartbeat worker + screen wake lock that keep the transfer running in a
+    // hidden/minimized tab.
+    const [backgroundKeepAliveActive, setBackgroundKeepAliveActive] = useState<boolean>(false);
 
     const addNotification = useCallback((title: string, details: string, progress?: UploadProgress, group?: string) => {
         const id = group ? `group:${group}` : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -1558,17 +1153,12 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     // scheduleClusterFlush).
     const pendingClusterCompletionsRef = useRef<Array<{ title: string; detail: string; failed: boolean }>>([]);
     const clusterFlushTimerRef = useRef<number | null>(null);
-    // Whether the latest poll saw an ipwork (backend/both processing mode)
-    // job still queued/running -- see scheduleClusterFlush below. This is the
-    // backend-mode equivalent of browserProcessingNotificationRef: as long as
-    // ipworker still has photos left to process, more per-photo clustering
-    // completions are likely still coming.
+    // Whether the latest poll saw an ipwork job still queued/running -- see
+    // scheduleClusterFlush below. As long as ipworker still has photos left to
+    // process, more per-photo clustering completions are likely still coming.
     const ipworkJobsInFlightRef = useRef<boolean>(false);
-    // Id of the standalone "server processing" bell notification, distinct from
-    // browserProcessingNotificationRef -- surfaces backend/ipworker activity on
-    // its own even when the browser is concurrently processing the same batch
-    // (processingMode 'both'), instead of folding it into the browser
-    // notification's text. There is no reliable total/remaining count for
+    // Id of the standalone "server processing" bell notification. There is no
+    // reliable total/remaining count for
     // ipwork jobs (see ipworkActivityLabel's comment: /api/jobs/status caps at
     // 50 rows), so this is presence-only -- started/finished, no progress bar.
     const ipworkProcessingNotificationIdRef = useRef<string | null>(null);
@@ -1643,8 +1233,8 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     // stretch (spamming one toast per job -- what CLUSTER_FLUSH_QUIET_MS=40s
     // alone still did) or is so long it delays a genuinely isolated action's
     // toast unacceptably. Instead of guessing from elapsed time, defer to
-    // browser processing's own (already-debounced) notification lifecycle as
-    // the authoritative "is there more coming" signal: clustering is always a
+    // the server-processing job state as the authoritative "is there more
+    // coming" signal: clustering is always a
     // downstream consequence of photo processing, so if processing is still
     // considered active, just check again later rather than flushing yet.
     // Processing-unrelated clustering (Repair people clusters, Find more
@@ -1656,7 +1246,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         }
         clusterFlushTimerRef.current = window.setTimeout(() => {
             clusterFlushTimerRef.current = null;
-            if (browserProcessingNotificationRef.current !== null || ipworkJobsInFlightRef.current) {
+            if (ipworkJobsInFlightRef.current) {
                 scheduleClusterFlush();
                 return;
             }
@@ -1903,90 +1493,12 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                 window.clearTimeout(clusterFlushTimerRef.current);
                 clusterFlushTimerRef.current = null;
             }
-            if (browserProcessingFinalizeTimerRef.current !== null) {
-                window.clearTimeout(browserProcessingFinalizeTimerRef.current);
-                browserProcessingFinalizeTimerRef.current = null;
-            }
             if (ipworkProcessingFinalizeTimerRef.current !== null) {
                 window.clearTimeout(ipworkProcessingFinalizeTimerRef.current);
                 ipworkProcessingFinalizeTimerRef.current = null;
             }
         };
     }, [startJobPolling, stopJobPolling, pollJobStatusesOnce]);
-
-    // `pendingRemaining` is a live "not yet processed" count re-queried from the
-    // server on every poll -- it shrinks as work completes and can look small at
-    // any single instant even while more work keeps trickling in (e.g. uploads
-    // still landing). It is NOT the total size of the job, so it must never be
-    // used as the notification's totalCount directly (that previously let
-    // processedCount race past totalCount, e.g. "Processed 127/102"). The true
-    // total-to-date is always processed + failed + whatever's still remaining.
-    const ensureBrowserProcessingNotification = useCallback((pendingRemaining: number) => {
-        // Real activity is happening (or about to) -- cancel any debounced
-        // "finished" finalize from a prior quiet-looking beat so it doesn't fire
-        // out from under this notification (see BROWSER_PROCESSING_FINALIZE_QUIET_MS).
-        if (browserProcessingFinalizeTimerRef.current !== null) {
-            window.clearTimeout(browserProcessingFinalizeTimerRef.current);
-            browserProcessingFinalizeTimerRef.current = null;
-        }
-        const current = browserProcessingNotificationRef.current;
-        if (current) {
-            current.totalCount = current.processedCount + current.failedCount + pendingRemaining;
-            return current;
-        }
-        // This notification only ever tracks the browser's own claim-and-process
-        // loop (see the processingMode/model-availability guards above it never
-        // starts under 'backend' mode), so it is always genuinely local work.
-        // Under 'both' mode the backend's ipworker is racing to claim and process
-        // the same photos server-side at the same time (whichever lands first
-        // wins) -- that gets its own standalone notification driven off ipwork
-        // job presence (see ipworkProcessingNotificationIdRef in
-        // pollJobStatusesOnce) rather than a note folded into this one.
-        const next: BrowserProcessingNotificationState = {
-            id: addNotification(
-                'Processing photos started',
-                `Preparing ${pendingRemaining} photo${pendingRemaining === 1 ? '' : 's'} for processing in this browser.`,
-                {
-                    uploadedCount: 0,
-                    totalCount: pendingRemaining,
-                    failedCount: 0,
-                    skippedDuplicateCount: 0,
-                },
-            ),
-            totalCount: pendingRemaining,
-            processedCount: 0,
-            failedCount: 0,
-            skippedCount: 0,
-        };
-        browserProcessingNotificationRef.current = next;
-        return next;
-    }, [addNotification]);
-
-    const syncBrowserProcessingNotification = useCallback((
-        state: BrowserProcessingNotificationState,
-        status?: string,
-        title = 'Processing photos',
-    ) => {
-        // Skipped (already-done) items required no work but still count against
-        // totalCount, so fold them into the displayed "processed" figure -- see
-        // BrowserProcessingNotificationState.skippedCount.
-        const displayProcessedCount = state.processedCount + state.skippedCount;
-        updateNotification(state.id, {
-            title,
-            details: formatBrowserProcessingNotificationDetails(
-                displayProcessedCount,
-                state.totalCount,
-                state.failedCount,
-                status,
-            ),
-            progress: {
-                uploadedCount: displayProcessedCount,
-                totalCount: state.totalCount,
-                failedCount: state.failedCount,
-                skippedDuplicateCount: state.skippedCount,
-            },
-        });
-    }, [updateNotification]);
 
     const clearNotifications = useCallback(() => {
         notifications.forEach(notification => {
@@ -2542,46 +2054,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         attemptOnce(0);
     });
 
-    // Purely caps how many /upload/client-processing calls run at once via
-    // the shared uploadDispatchGateRef -- deliberately NOT
-    // runGatedRequestWithRetry: that helper also adds retry/backoff and
-    // checks uploadStopRequestedRef, which governs the raw blob-transfer
-    // phase, not background AI-processing reporting (callers here already
-    // own their own cancellation via browserProcessingCancelRef and their
-    // own error handling/retry policy). This wrapper changes only
-    // concurrency; every other behavior (errors, resolution) is identical
-    // to calling postUpload directly.
-    const postClientProcessingGated = (payload: any): Promise<any> => new Promise((resolve, reject) => {
-        uploadDispatchGateRef.current.run(async () => {
-            try {
-                resolve(await postUpload('/upload/client-processing', payload));
-            } catch (err) {
-                reject(err);
-            }
-        });
-    });
-
-    // 2026-08-30: /upload/processing/claim and /upload/processing/heartbeat
-    // were the only upload-path calls never routed through
-    // uploadDispatchGateRef -- each browser-processing lane fired its own
-    // claim/heartbeat unrestricted, on top of whatever the gate already had
-    // in flight. A live HAR capture during the 50GB benchmark run caught the
-    // effect directly: claim calls were bimodal, usually under a second but
-    // occasionally 4-30s when they landed on an already-saturated replica
-    // fighting the same GUNICORN_THREADS pool as gated calls. Routing them
-    // through the same gate makes total upload-related concurrency actually
-    // bounded by one number again, instead of UPLOAD_DISPATCH_CONCURRENCY
-    // plus an unbounded extra stream.
-    const runGatedProcessingCall = <T,>(fn: () => Promise<T>): Promise<T> => new Promise((resolve, reject) => {
-        uploadDispatchGateRef.current.run(async () => {
-            try {
-                resolve(await fn());
-            } catch (err) {
-                reject(err);
-            }
-        });
-    });
-
     // Fresh (non-resumed) uploads register in chunks via /upload/init-batch
     // instead of one /upload/init HTTP round trip per file -- each of the
     // (up to ~20) concurrent upload lanes calls requestBatchedInit for its own
@@ -2858,599 +2330,14 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         })
     );
 
-    const startBrowserProcessing = useCallback(async (options: BrowserProcessingStartOptions = {}) => {
-        if (browserProcessingStartInFlightRef.current) {
-            return 0;
-        }
-        // Don't pull pending work before the user is authenticated; the request
-        // would 401 and the scheduler would log a spurious failure on every tick.
-        if (!(await canAuthenticateRequests())) {
-            return 0;
-        }
-        browserProcessingStartInFlightRef.current = true;
-        browserProcessingCancelRef.current = false;
-        let processedCount = 0;
-        let isAutomaticPull = false;
-        try {
-            const requestedItems = Array.isArray(options.items) && options.items.length > 0
-                ? Array.from(new Map(options.items
-                    .map((item) => ({
-                        filename: String(item?.filename || '').trim(),
-                        rotation: normalizeRotationDegrees(item?.rotation || 0),
-                    }))
-                    .filter((item) => Boolean(item.filename))
-                    .map((item) => [item.filename, item] as const)).values())
-                : Array.isArray(options.filenames)
-                    ? Array.from(new Map(options.filenames
-                        .map((filename) => String(filename || '').trim())
-                        .filter(Boolean)
-                        .map((filename) => [filename, { filename, rotation: 0 }] as const)).values())
-                    : [];
-            const requestedFilenames = requestedItems.map((item) => item.filename);
-            const requestedSteps = buildRequestedBrowserProcessingSteps(options.actions);
-            isAutomaticPull = requestedFilenames.length === 0;
-            // Turbo processes several photos at once; pull enough pending work to
-            // keep every concurrent slot fed. Off (concurrency 1) preserves the
-            // original one-at-a-time drain exactly.
-            const concurrency = getBrowserProcessingConcurrency();
-            // Fetch a decent-sized batch up front, independent of lane count --
-            // otherwise a low concurrency (e.g. 1-2 lanes, the common case with
-            // turbo off) means re-polling /upload/processing/pending after almost
-            // every photo. A bigger batch also gives each lane's persistent AI
-            // worker (see runDrainWorker below) more photos to stay warm across
-            // before the batch drains and it has to fetch again.
-            const pendingBatchSize = Math.max(concurrency, PENDING_PROCESSING_BATCH_SIZE);
-            // Defer the automatic background pull while an upload session is
-            // actively transferring files: running CPU-heavy detection/embedding
-            // work (WASM) concurrently with in-flight uploads was making the app
-            // sluggish. runUploadSession explicitly recomputes keep-alive state
-            // once it finishes, so nothing is lost -- this just sequences the two
-            // phases instead of interleaving them. Leave the keep-alive alone
-            // here: the upload owns it for the duration of the transfer, and a
-            // heartbeat tick landing mid-upload must not release the wake lock.
-            // Explicit, user-initiated requests (isAutomaticPull false) still run
-            // immediately regardless.
-            if (isAutomaticPull && uploadingRef.current) {
-                return 0;
-            }
-            // Backend-only deployments never load browser AI (see the processingMode
-            // guard in loadBrowserAiModel), so browserAiModelStateRef should already
-            // never read 'available' here -- this check is a direct, explicit guard
-            // against automatically claiming/downloading photos for in-browser work
-            // in that mode, rather than relying solely on that indirect side effect.
-            if (isAutomaticPull && getRuntimeConfig().processingMode === 'backend') {
-                keepAliveRef.current?.stop();
-                return 0;
-            }
-            // Explicit workbench runs can also contain only backend-owned or
-            // model-gated steps. Do not create a browser progress notification
-            // (or claim leases) when this browser cannot run any of them.
-            const initialSteps = restrictStepsForModel(
-                restrictStepsForProcessingMode(requestedSteps, getRuntimeConfig().processingMode || 'browser'),
-                browserAiModelStateRef.current.status === 'available',
-            );
-            if (initialSteps && initialSteps.size === 0) {
-                return 0;
-            }
-            // Note: automatic pulls used to also bail out entirely here whenever the
-            // AI model wasn't loaded/available, on the theory that it'd just download
-            // pending images to run baseline (thumbnail/EXIF/geocode) steps that don't
-            // need the model. But loadBrowserAiModel is only ever triggered by an
-            // explicit user click (never automatically), so a normal session that
-            // never touches that button left preview/exif/geocode stuck at 'pending'
-            // forever -- not just OCR/face/vision, which genuinely do need the model.
-            // restrictStepsForModel below already limits what a pass claims/runs to
-            // baseline-only steps while the model isn't available, so baseline work
-            // now proceeds unconditionally; AI-gated steps still wait for the model.
-            const pendingResponse = requestedFilenames.length > 0
-                ? { pending: requestedItems.map((item) => ({ ...item, statuses: {} })) }
-                : await getUpload(`/upload/processing/pending?limit=${pendingBatchSize}`);
-            const pending = Array.isArray(pendingResponse?.pending) ? pendingResponse.pending : [];
-            if (pending.length === 0) {
-                // Queue drained: release the background keep-alive so the tab stops
-                // holding a wake lock / heartbeat worker while idle. Any faces that
-                // were deferred (a rare genuine throttle/failure) are retried when
-                // the tab next becomes visible.
-                keepAliveRef.current?.stop();
-                return 0;
-            }
-            // There is work to drain: keep the tab processing at full speed even
-            // when it is hidden/minimized, and keep the device from sleeping/
-            // locking. Only meaningful once on-device AI is on.
-            if (browserAiModelStateRef.current.status === 'available') {
-                keepAliveRef.current?.start();
-            }
-            const pendingTotal = Number(pendingResponse?.totalPending);
-            const pendingRemaining = isAutomaticPull && Number.isFinite(pendingTotal)
-                ? Math.max(pending.length, pendingTotal)
-                : pending.length;
-            const browserProcessingNotification = ensureBrowserProcessingNotification(pendingRemaining);
-            const processOnePendingItem = async (
-                item: any,
-                aiWorkerHandle?: BrowserAiWorkerHandle,
-                preClaimed?: { claimed?: boolean; leaseId?: string; processingRevision?: string; processingFence?: string; thumbnailUploadUrl?: string; reason?: string },
-            ): Promise<void> => {
-                if (browserProcessingCancelRef.current) {
-                    return;
-                }
-                const filename = String(item?.filename || '');
-                const itemRotation = normalizeRotationDegrees(item?.rotation || 0);
-                if (!filename) {
-                    return;
-                }
-                // Only run the steps the current model state / deploy-time processing
-                // mode allow. When browser AI isn't loaded, on-device AI steps are
-                // dropped and left pending; in 'backend' mode, thumbnail/exif are also
-                // dropped (ipworker owns them there). A null result means "all steps"
-                // (browser AI available, non-backend mode); an empty set means nothing
-                // runnable right now (only gated/owned steps were requested).
-                const effectiveSteps = restrictStepsForModel(
-                    restrictStepsForProcessingMode(requestedSteps, getRuntimeConfig().processingMode || 'browser'),
-                    browserAiModelStateRef.current.status === 'available',
-                );
-                if (effectiveSteps && effectiveSteps.size === 0) {
-                    return;
-                }
-                if (!options.force) {
-                    const statuses = item?.statuses || {};
-                    if (!hasRunnableBrowserStep(statuses, effectiveSteps) && requestedFilenames.length === 0) {
-                        // All requested steps are already terminal (duplicate/already
-                        // processed by the time this batch ran) -- nothing left to do,
-                        // so count it as done rather than leaving it stuck at 0/N.
-                        browserProcessingNotification.skippedCount += 1;
-                        syncBrowserProcessingNotification(browserProcessingNotification);
-                        return;
-                    }
-                }
-                let claim: { claimed?: boolean; leaseId?: string; processingRevision?: string; processingFence?: string; thumbnailUploadUrl?: string } | null = null;
-                if (preClaimed) {
-                    // Already claimed in the batch call runDrainWorker made for this
-                    // lane's first item -- skip the redundant per-item network call.
-                    claim = preClaimed;
-                } else {
-                    try {
-                        claim = await runGatedProcessingCall(() => postUpload('/upload/processing/claim', {
-                            filename,
-                            steps: effectiveSteps ? Array.from(effectiveSteps) : undefined,
-                        }));
-                    } catch (err) {
-                        if (shouldSuppressLeaseWarning(err)) {
-                            return;
-                        }
-                        throw err;
-                    }
-                }
-                if (!claim?.claimed) {
-                    return;
-                }
-                const processingStartedAt = performance.now();
-                // /upload/client-processing already clears the lease server-side once
-                // it succeeds (apply_client_processing_results_for_file) -- so once
-                // that call has gone through, the explicit /release below in `finally`
-                // has nothing left to do. Skip it then and save the round trip; only
-                // fall back to it when no report was ever sent (e.g. every requested
-                // step was already terminal before this attempt started).
-                let leaseReleasedByReport = false;
-                try {
-                    syncBrowserProcessingNotification(browserProcessingNotification, `Processing ${filename}`);
-                    let imageUrl = String(item?.sourceUrl || '');
-                    if (!imageUrl) {
-                        const access = await get(`/api/photos/access/image/${encodeURIComponent(filename)}`);
-                        imageUrl = String(access?.url || '');
-                    }
-                    if (!imageUrl) {
-                        throw new Error('Image access URL was not returned.');
-                    }
-                    const blob = await fetchProcessingBlob(imageUrl);
-                    const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
-                    // Skip the one guaranteed-to-fail attempt right after this
-                    // tab's own upload finalized this file (see
-                    // freshlyUploadedFilenamesRef's comment) -- any later pass
-                    // for the same filename (stale-version requeue, manual
-                    // repair) tries the backend preview normally.
-                    const wasFreshlyUploaded = freshlyUploadedFilenamesRef.current.delete(filename);
-                    // See shouldSkipConvertedRawPreview: confirmed live making Tools > Force
-                    // re-run a permanent no-op for RAW files (IMG_9206.DNG/IMG_9209.DNG, 2026-09-15).
-                    const skipConvertedPreview = wasFreshlyUploaded
-                        || shouldSkipConvertedRawPreview(Boolean(options.force), effectiveSteps);
-                    const convertedPreview = skipConvertedPreview ? undefined : await fetchConvertedRawPreview(filename);
-                    await runGatedProcessingCall(() => postUpload('/upload/processing/heartbeat', { filename, leaseId: claim?.leaseId || '', processingFence: claim?.processingFence })).catch(() => undefined);
-                    const result = await runBrowserProcessing(
-                        file,
-                        `browser-${filename}`,
-                        performance.now(),
-                        browserAiModelStateRef.current as Parameters<BrowserProcessingRuntime['runBrowserProcessing']>[3],
-                        {
-                            clientProcessing: {},
-                            clientProcessingReport: [],
-                        },
-                        {
-                            faceRotationDegrees: itemRotation,
-                            thumbnailRotationDegrees: itemRotation,
-                            convertedPreview,
-                            aiWorkerHandle,
-                            requestedSteps: effectiveSteps,
-                        },
-                    );
-                    const filteredResult = filterBrowserProcessingResult(result, effectiveSteps);
-                    const faceDeferred = effectiveSteps?.has('face') && isDeferrableFaceResult(filteredResult);
-                    let thumbnailAlreadyUploaded = false;
-                    if (filteredResult?.clientProcessing?.thumbnail) {
-                        try {
-                            thumbnailAlreadyUploaded = await uploadBrowserThumbnailDirectly(
-                                filename,
-                                filteredResult,
-                                String(claim?.thumbnailUploadUrl || item?.thumbnailUploadUrl || ''),
-                            );
-                        } catch (thumbnailErr) {
-                            console.warn(`Direct thumbnail upload failed for ${filename}.`, thumbnailErr);
-                            delete filteredResult.clientProcessing.thumbnail;
-                            filteredResult.clientProcessingReport = [
-                                ...(Array.isArray(filteredResult.clientProcessingReport) ? filteredResult.clientProcessingReport : []),
-                                {
-                                    clientAssetId: `browser-${filename}`,
-                                    step: 'thumbnail',
-                                    status: 'failed',
-                                    reason: 'direct_thumbnail_upload_failed',
-                                    durationMs: Math.max(0, Math.round(performance.now() - processingStartedAt)),
-                                    runtime: 'browser-processing-scheduler',
-                                },
-                            ];
-                        }
-                    }
-                    await postClientProcessingGated({
-                        filename,
-                        processingRevision: claim?.processingRevision, processingFence: claim?.processingFence, leaseId: claim?.leaseId,
-                        clientProcessingSchemaVersion: CLIENT_PROCESSING_SCHEMA_VERSION,
-                        clientProcessing: filteredResult.clientProcessing,
-                        clientProcessingReport: filteredResult.clientProcessingReport,
-                        clientAssetId: `browser-${filename}`,
-                        uploadId: `browser-${filename}`,
-                        thumbnailAlreadyUploaded,
-                        // null (no explicit action filter -- the common automatic-pull
-                        // case) means this pass covered every step, matching the
-                        // backend's default full-sweep assumption when claimedSteps is
-                        // omitted; a narrower Tools-page action (e.g. "retry OCR only")
-                        // sends its exact scope so other steps aren't touched.
-                        ...(effectiveSteps ? { claimedSteps: Array.from(effectiveSteps) } : {}),
-                    });
-                    leaseReleasedByReport = true;
-                    reportBrowserProcessingOutcome(true);
-                    if (faceDeferred) {
-                        browserProcessingDeferredRef.current.set(filename, itemRotation);
-                        syncBrowserProcessingNotification(browserProcessingNotification, `Deferred ${filename} for later face retry`);
-                        return;
-                    }
-                    processedCount += 1;
-                    browserProcessingNotification.processedCount += 1;
-                    syncBrowserProcessingNotification(browserProcessingNotification);
-                } catch (err) {
-                    const errorName = String((err as Error)?.name || '');
-                    const errorMessage = String((err as Error)?.message || '');
-                    if (
-                        errorName === 'FaceModelDeferredError'
-                        || errorMessage.includes('face_model_unavailable')
-                        || errorMessage.includes('background_throttled')
-                    ) {
-                        browserProcessingDeferredRef.current.set(filename, itemRotation);
-                        updatePersistedFile(filename, { status: 'pending', error: undefined });
-                        syncBrowserProcessingNotification(browserProcessingNotification, `Deferred ${filename} for later face retry`);
-                        return;
-                    }
-                    browserProcessingNotification.failedCount += 1;
-                    reportBrowserProcessingOutcome(false);
-                    const statuses = item?.statuses || {};
-                    const failureReport = buildBrowserProcessingFailureReport(filename, statuses, effectiveSteps, processingStartedAt);
-                    if (failureReport.length > 0) {
-                        try {
-                            await postClientProcessingGated({
-                                filename,
-                                processingRevision: claim?.processingRevision, processingFence: claim?.processingFence, leaseId: claim?.leaseId,
-                                clientProcessingSchemaVersion: CLIENT_PROCESSING_SCHEMA_VERSION,
-                                clientProcessing: {},
-                                clientProcessingReport: failureReport,
-                                clientAssetId: `browser-${filename}`,
-                                uploadId: `browser-${filename}`,
-                            });
-                            leaseReleasedByReport = true;
-                        } catch (postErr) {
-                            console.warn(`Browser processing failure report was not accepted for ${filename}.`, postErr);
-                        }
-                    }
-                    console.warn(`Browser processing failed for ${filename}.`, err);
-                    syncBrowserProcessingNotification(browserProcessingNotification, `Failed ${filename}`);
-                } finally {
-                    if (!leaseReleasedByReport) {
-                        await postUpload('/upload/processing/release', { filename, leaseId: claim?.leaseId || '', processingFence: claim?.processingFence }).catch(() => undefined);
-                    }
-                }
-            };
-            // Drain `pending` with up to `concurrency` items in flight at once. Each
-            // lane pulls the next index and processes it; with concurrency 1 this is
-            // exactly the original serial drain. Items are independent (each holds its
-            // own server-side lease), so distinct filenames never collide.
-            //
-            // Each lane is its own "conveyor belt": one persistent AI worker created
-            // once per lane and reused for every photo that lane pulls, instead of a
-            // fresh Worker (and a from-scratch CLIP/vocabulary reload) per photo --
-            // see createPersistentBrowserAiWorker. Skipped entirely when this batch
-            // can't use it anyway (model not loaded, or backend-owns-AI mode), so an
-            // idle/ineligible drain never pays for a worker it won't use.
-            const shouldUseAiWorker = browserAiModelStateRef.current.status === 'available'
-                && (getRuntimeConfig().processingMode || 'browser') !== 'backend';
-            const workerCount = Math.max(1, Math.min(concurrency, pending.length));
-            // Batch-claim only the first `workerCount` items -- as many as are
-            // about to start being worked on right now (every lane begins
-            // pulling from index 0 simultaneously via Promise.all below), not
-            // the whole fetched batch: claiming further ahead than a lane is
-            // about to reach would hold leases on photos nobody's processing
-            // yet, risking the 120s lease expiring before a lane gets there.
-            // Skipped at concurrency 1 (the default, Turbo off) -- there's
-            // only one lane and one first item, so there's nothing to batch.
-            // Falls back to each lane's own per-item claim call (unchanged)
-            // if this fails or a filename isn't in the response.
-            const preClaimedByFilename = new Map<string, { claimed?: boolean; leaseId?: string; processingRevision?: string; processingFence?: string; thumbnailUploadUrl?: string; reason?: string }>();
-            if (workerCount > 1) {
-                const firstWaveSteps = restrictStepsForModel(
-                    restrictStepsForProcessingMode(requestedSteps, getRuntimeConfig().processingMode || 'browser'),
-                    browserAiModelStateRef.current.status === 'available',
-                );
-                try {
-                    const batchResponse = await postUpload('/upload/processing/claim-batch', {
-                        items: pending.slice(0, workerCount).map((item: any) => ({
-                            filename: String(item?.filename || ''),
-                            steps: firstWaveSteps ? Array.from(firstWaveSteps) : undefined,
-                        })),
-                    });
-                    const results = Array.isArray(batchResponse?.results) ? batchResponse.results : [];
-                    for (const result of results) {
-                        const filename = String(result?.filename || '');
-                        if (filename) {
-                            preClaimedByFilename.set(filename, result);
-                        }
-                    }
-                } catch {
-                    // Fall back to each lane claiming its own first item individually.
-                }
-            }
-            let nextIndex = 0;
-            const runDrainWorker = async (): Promise<void> => {
-                const aiWorkerHandle = shouldUseAiWorker ? await createPersistentBrowserAiWorker() : undefined;
-                try {
-                    while (!browserProcessingCancelRef.current) {
-                        const index = nextIndex;
-                        nextIndex += 1;
-                        if (index >= pending.length) {
-                            return;
-                        }
-                        const filename = String(pending[index]?.filename || '');
-                        const preClaimed = preClaimedByFilename.get(filename);
-                        preClaimedByFilename.delete(filename);
-                        await processOnePendingItem(pending[index], aiWorkerHandle, preClaimed);
-                    }
-                } finally {
-                    aiWorkerHandle?.dispose();
-                }
-            };
-            await Promise.all(Array.from({ length: workerCount }, () => runDrainWorker()));
-            // Posting face-detection results enqueues a clustering job server-side;
-            // wake the job poller so the "Grouping people…" indicator can show.
-            if (browserProcessingNotification.processedCount > 0) {
-                requestJobPoll();
-            }
-            const hasDeferredWork = browserProcessingDeferredRef.current.size > 0;
-            const reconciledCount = browserProcessingNotification.processedCount
-                + browserProcessingNotification.failedCount
-                + browserProcessingNotification.skippedCount;
-            const hasObservedWork = reconciledCount > 0 || hasDeferredWork;
-            const shouldKeepNotification = hasDeferredWork
-                || (isAutomaticPull
-                    && hasObservedWork
-                    && reconciledCount < browserProcessingNotification.totalCount);
-            if (shouldKeepNotification) {
-                syncBrowserProcessingNotification(
-                    browserProcessingNotification,
-                    hasDeferredWork ? 'Waiting for deferred face retries' : 'Continuing browser processing',
-                );
-            } else {
-                // Looks done as of this batch, but don't finalize yet -- the next
-                // photo (upload trickling in, or the next drain cycle) may still be
-                // moments away. Debounce: only actually finalize after a real quiet
-                // period with no further activity on this notification.
-                if (browserProcessingFinalizeTimerRef.current !== null) {
-                    window.clearTimeout(browserProcessingFinalizeTimerRef.current);
-                }
-                const notificationToFinalize = browserProcessingNotification;
-                browserProcessingFinalizeTimerRef.current = window.setTimeout(() => {
-                    browserProcessingFinalizeTimerRef.current = null;
-                    // Some items can go quiet without ever being reconciled (lease lost
-                    // to another tab, no runnable step for the current model state,
-                    // etc.) -- clamp totalCount down to what was actually accounted for
-                    // so "finished" never renders a stuck/empty bar like "0/1". Any
-                    // truly still-pending work resurfaces via the next pending poll.
-                    const finalReconciledCount = notificationToFinalize.processedCount
-                        + notificationToFinalize.failedCount
-                        + notificationToFinalize.skippedCount;
-                    if (finalReconciledCount === 0) {
-                        // A lost lease or eligibility change is not successful
-                        // processing. Keep the result visible without a fake 0/0 bar.
-                        updateNotification(notificationToFinalize.id, {
-                            title: 'No photos processed',
-                            details: 'No photos were processed in this browser. Another processor may hold the work, or the selected steps may not be available here. Check processing status before retrying.',
-                            progress: undefined,
-                        });
-                    } else {
-                        if (finalReconciledCount < notificationToFinalize.totalCount) {
-                            notificationToFinalize.totalCount = finalReconciledCount;
-                        }
-                        syncBrowserProcessingNotification(
-                            notificationToFinalize,
-                            undefined,
-                            'Processing photos finished',
-                        );
-                    }
-                    if (browserProcessingNotificationRef.current === notificationToFinalize) {
-                        browserProcessingNotificationRef.current = null;
-                    }
-                }, BROWSER_PROCESSING_FINALIZE_QUIET_MS);
-            }
-        } catch (err) {
-            console.warn('Browser processing scheduler failed.', err);
-        } finally {
-            browserProcessingStartInFlightRef.current = false;
-            if (isAutomaticPull && processedCount > 0 && !browserProcessingCancelRef.current) {
-                window.setTimeout(() => {
-                    void startBrowserProcessing();
-                }, 0);
-            }
-        }
-        return processedCount;
-    }, [
-        ensureBrowserProcessingNotification,
-        syncBrowserProcessingNotification,
-        updateNotification,
-    ]);
-
-    useEffect(() => {
-        browserAiModelStateRef.current = browserAiModelState;
-    }, [browserAiModelState]);
-
-
-    useEffect(() => {
-        const refreshLightweightBrowserAiState = () => {
-            const unsupportedDetail = getBrowserAiUnsupportedReason();
-            if (unsupportedDetail) {
-                setBrowserAiModelState(browserAiUnsupportedState(unsupportedDetail));
-                return;
-            }
-            setBrowserAiModelState((current: SharedBrowserAiModelState) => (
-                current.status === 'checking' || current.status === 'unsupported'
-                    ? browserAiIdleState()
-                    : current
-            ));
-        };
-        refreshLightweightBrowserAiState();
-        const connection = (navigator as Navigator & { connection?: EventTarget }).connection;
-        window.addEventListener('online', refreshLightweightBrowserAiState);
-        window.addEventListener('offline', refreshLightweightBrowserAiState);
-        connection?.addEventListener?.('change', refreshLightweightBrowserAiState);
-        return () => {
-            window.removeEventListener('online', refreshLightweightBrowserAiState);
-            window.removeEventListener('offline', refreshLightweightBrowserAiState);
-            connection?.removeEventListener?.('change', refreshLightweightBrowserAiState);
-        };
-    }, []);
-
-    const loadBrowserAiModel = useCallback(async (): Promise<SharedBrowserAiModelState> => {
-        const current = browserAiModelStateRef.current;
-        if (browserAiLoadInFlightRef.current || current.status === 'loading' || current.status === 'checking' || current.status === 'available' || current.status === 'unsupported') {
-            return current;
-        }
-        if (getRuntimeConfig().processingMode === 'backend') {
-            // Deployment is configured to process everything server-side (ipworker);
-            // never download the onnx/wasm/CLIP assets on the client at all --
-            // that's the whole point of this mode for weak/low-power devices.
-            const unsupported = browserAiUnsupportedState('Browser AI is disabled by this deployment (server-side processing mode).');
-            setBrowserAiModelState(unsupported);
-            return unsupported;
-        }
-        browserAiLoadInFlightRef.current = true;
-        setBrowserAiModelState(browserAiLoadingState(current));
-        setBrowserAiLoadProgress(null);
-        // Warm the native face models (BlazeFace/ArcFace) alongside the vision worker
-        // so all on-device AI is ready together once the user opts in.
-        preloadNativeFaceModels();
-        const notificationId = addNotification('Loading browser AI', 'Checking model manifest, cache, runtime, and warm-up.');
-        const onProgress = (stage: BrowserAiLoadStage) => {
-            setBrowserAiLoadProgress(stage);
-            updateNotification(notificationId, { details: `${stage.label}… (${stage.index}/${stage.total})` });
-        };
-        try {
-            let result: SharedBrowserAiModelState = current;
-            for (let attempt = 1; attempt <= BROWSER_AI_LOAD_MAX_RETRIES + 1; attempt += 1) {
-                try {
-                    result = await acquireBrowserAiModel(onProgress);
-                } catch (err) {
-                    const detail = err instanceof Error ? err.message : 'unknown_error';
-                    result = {
-                        status: 'unavailable',
-                        reason: 'unknown_error',
-                        detail,
-                        modelAvailability: 'unavailable',
-                        modelCacheStatus: 'failed',
-                        runtime: 'browser-ai-worker',
-                        modelAcquisitionMs: 0,
-                    };
-                }
-                // Only retry failures that look transient (a cold-tab race, a load that
-                // simply broke). Network-gated reasons (offline/poor-network/save-data)
-                // and unsupported-runtime are excluded -- retrying blindly won't fix
-                // those, and the online/connection-change listener above already
-                // re-arms the button once conditions actually change.
-                const canRetry = result.status === 'unavailable' && !isBrowserAiNetworkRetryReason(result.reason);
-                if (!canRetry || attempt > BROWSER_AI_LOAD_MAX_RETRIES) {
-                    break;
-                }
-                updateNotification(notificationId, {
-                    details: `${formatBrowserAiReason(result)} — retrying (${attempt}/${BROWSER_AI_LOAD_MAX_RETRIES})…`,
-                });
-                await new Promise((resolve) => window.setTimeout(resolve, browserAiLoadRetryDelayMs(attempt)));
-            }
-            setBrowserAiModelState(result);
-            if (result.status === 'available') {
-                updateNotification(notificationId, {
-                    title: 'Browser AI ready',
-                    details: `Model loaded${result.modelVersion ? ` (${result.modelVersion})` : ''}.`,
-                });
-                // Dynamically import tesseract.js so OCR becomes available when
-                // the user loads Browser AI. Await the import so the initial
-                // backfill run can include OCR; if import fails, still proceed
-                // to start processing.
-                try {
-                    if (typeof window !== 'undefined' && !(window as any).Tesseract) {
-                        const mod = await import('tesseract.js');
-                        (window as any).Tesseract = (mod as any).default || mod;
-                        updateNotification(notificationId, {
-                            title: 'Browser AI ready (OCR available)',
-                            details: `Model loaded${result.modelVersion ? ` (${result.modelVersion})` : ''}. OCR engine ready.`,
-                        });
-                    }
-                } catch {
-                    // Ignore failures; proceed to start processing without OCR.
-                }
-                // Drain any photos that were uploaded while AI was off (backfill).
-                window.setTimeout(() => { void startBrowserProcessing(); }, 0);
-            } else {
-                updateNotification(notificationId, {
-                    title: result.status === 'unsupported' ? 'Browser AI unsupported' : 'Browser AI unavailable',
-                    details: String(formatBrowserAiReason(result)),
-                });
-            }
-        } finally {
-            browserAiLoadInFlightRef.current = false;
-            setBrowserAiLoadProgress(null);
-        }
-        return browserAiModelStateRef.current;
-    }, [addNotification, updateNotification, startBrowserProcessing]);
-
-    // Driven by the keep-alive heartbeat worker on every tick. startBrowserProcessing
-    // self-guards against overlapping runs, so a no-op tick is cheap.
-    const pumpBrowserProcessing = useCallback(() => {
-        void startBrowserProcessing();
-    }, [startBrowserProcessing]);
-
-    useEffect(() => {
-        pumpBrowserProcessingRef.current = pumpBrowserProcessing;
-    }, [pumpBrowserProcessing]);
-
-    // Own a single keep-alive controller for the lifetime of the provider. It is
-    // started/stopped from startBrowserProcessing as the queue gains/loses work.
+    // Own a single keep-alive controller for the lifetime of the provider; an
+    // upload starts/stops it so the tab keeps transferring while hidden.
     useEffect(() => {
         const keepAlive = new BackgroundKeepAlive({
-            onTick: () => pumpBrowserProcessingRef.current?.(),
-            intervalMs: BROWSER_PROCESSING_HEARTBEAT_INTERVAL_MS,
+            onTick: () => undefined,
+            intervalMs: BACKGROUND_KEEP_ALIVE_INTERVAL_MS,
             onStateChange: (active) => {
-                setBrowserProcessingActive(active);
+                setBackgroundKeepAliveActive(active);
             },
         });
         keepAliveRef.current = keepAlive;
@@ -3459,44 +2346,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             keepAliveRef.current = null;
         };
     }, []);
-
-    useEffect(() => {
-        if (browserAiModelState.status !== 'available' || browserProcessingDeferredRef.current.size === 0) {
-            return;
-        }
-        const items = Array.from(browserProcessingDeferredRef.current.entries()).map(([filename, rotation]) => ({
-            filename,
-            rotation,
-        }));
-        browserProcessingDeferredRef.current.clear();
-        void startBrowserProcessing({ actions: ['faces'], items, force: true });
-    }, [browserAiModelState.status, startBrowserProcessing]);
-
-    useEffect(() => {
-        // Flush faces that were deferred (e.g. background-throttled) when the tab
-        // regains focus. Only runs when browser AI is already loaded; we never
-        // auto-load the model here — that stays a manual, user-initiated action.
-        const retryDeferredBrowserFaces = () => {
-            if (document.visibilityState !== 'visible' || browserProcessingDeferredRef.current.size === 0) {
-                return;
-            }
-            if (browserAiModelStateRef.current.status !== 'available') {
-                return;
-            }
-            const items = Array.from(browserProcessingDeferredRef.current.entries()).map(([filename, rotation]) => ({
-                filename,
-                rotation,
-            }));
-            browserProcessingDeferredRef.current.clear();
-            void startBrowserProcessing({ actions: ['faces'], items, force: true });
-        };
-        window.addEventListener('visibilitychange', retryDeferredBrowserFaces);
-        window.addEventListener('focus', retryDeferredBrowserFaces);
-        return () => {
-            window.removeEventListener('visibilitychange', retryDeferredBrowserFaces);
-            window.removeEventListener('focus', retryDeferredBrowserFaces);
-        };
-    }, [startBrowserProcessing]);
 
     const uploadFileInChunks = useCallback(async (
         file: File,
@@ -4129,8 +2978,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             let laneReevaluationDone = pendingFiles.length <= activeLaneCount;
             const currentBlockConcurrency = () => Math.max(1, Math.round(TARGET_CONCURRENT_UPLOAD_BLOCKS / laneBudget));
 
-            const parallelThumbnailTasks = new Set<Promise<void>>();
-
             const refillWaveAdmission = (consumedThrough: number) => {
                 if (!waveLiveEnabled() || requestedAdmissionCount >= pendingFiles.length
                     // Count what is already requested, not only what has
@@ -4158,127 +3005,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                         requestedAdmissionCount = Math.min(requestedAdmissionCount, start);
                     }
                 });
-            };
-
-            const kickOffThumbnailForFile = (file: File, filename: string, blobName?: string) => {
-                if (isVideoFilename(filename)) return;
-                if (getRuntimeConfig().processingMode === 'backend') {
-                    // ipworker owns thumbnails entirely in this mode (queued
-                    // automatically by the upload finalize call, same as its
-                    // other steps) -- don't claim the lease client-side just to
-                    // no-op, which would otherwise leave it held (and ipworker
-                    // locked out) until it naturally expires.
-                    return;
-                }
-                const task: Promise<void> = (async () => {
-                    let claim: { claimed?: boolean; leaseId?: string; processingRevision?: string; processingFence?: string; thumbnailUploadUrl?: string } | null;
-                    try {
-                        // blobName: the blob THIS file's bytes actually landed on
-                        // (from its own /upload/init response), echoed the same way
-                        // finalize does -- see the matching comment there. Without
-                        // it, the backend re-derives the thumbnail-upload blob from
-                        // the shared (user, filename) row, which a same-named file
-                        // uploaded around the same time can have already moved on,
-                        // pointing this direct thumbnail PUT at a different photo's
-                        // (already correct) thumbnail blob and silently corrupting it.
-                        claim = await runGatedProcessingCall(() => postUpload('/upload/processing/claim', { filename, steps: ['thumbnail'], blobName }));
-                    } catch {
-                        return;
-                    }
-                    if (!claim?.claimed) return;
-                    const processingStartedAt = performance.now();
-                    // Same reasoning as the drain-loop path above: a successful
-                    // /upload/client-processing call already releases the lease
-                    // server-side, so the explicit /release in `finally` below is
-                    // only needed when that report never went out.
-                    let leaseReleasedByReport = false;
-                    try {
-                        // Unlike the drain-loop path above, this always runs on a
-                        // file finalizeUploadedFile just uploaded moments ago --
-                        // the backend cannot have a cached converted preview yet,
-                        // so skip straight to runBrowserProcessing's own
-                        // client-side embedded-preview fallback instead of a
-                        // guaranteed-to-fail round trip (see
-                        // freshlyUploadedFilenamesRef's comment).
-                        const convertedPreview: Blob | undefined = undefined;
-                        // requestedSteps restricts this call to actually computing just
-                        // 'thumbnail' -- this claim only ever asked for 'thumbnail'
-                        // (see /upload/processing/claim above), so there is no point
-                        // running (and discarding) OCR/face/ai_vision/exif/map here;
-                        // the drain loop's own pass picks those up later for real. This
-                        // used to run the full pipeline and filter the result down to
-                        // 'thumbnail' afterward, which both wasted real inference time
-                        // (tesseract/CLIP/face models, tens of seconds combined) and
-                        // fed the bug described where the resulting thumbnail-only
-                        // report made the backend think every other step had been
-                        // checked and found nothing (see claimedSteps below).
-                        const kickoffRequestedSteps = new Set(['thumbnail']);
-                        const result = await runBrowserProcessing(
-                            file,
-                            `browser-${filename}`,
-                            processingStartedAt,
-                            browserAiModelStateRef.current as Parameters<BrowserProcessingRuntime['runBrowserProcessing']>[3],
-                            { clientProcessing: {}, clientProcessingReport: [] },
-                            { thumbnailRotationDegrees: 0, faceRotationDegrees: 0, convertedPreview, requestedSteps: kickoffRequestedSteps },
-                        );
-                        const filteredResult = filterBrowserProcessingResult(result, kickoffRequestedSteps);
-                        let thumbnailAlreadyUploaded = false;
-                        if (filteredResult?.clientProcessing?.thumbnail) {
-                            try {
-                                thumbnailAlreadyUploaded = await uploadBrowserThumbnailDirectly(
-                                    filename,
-                                    filteredResult,
-                                    String(claim?.thumbnailUploadUrl || ''),
-                                );
-                            } catch (thumbnailErr) {
-                                console.warn(`Direct thumbnail upload failed for ${filename}.`, thumbnailErr);
-                                delete filteredResult.clientProcessing.thumbnail;
-                                // Without this, clientProcessingReport still carries the
-                                // canvas-render step's earlier 'done' entry (that step did
-                                // succeed -- only the network upload failed), so the backend
-                                // would trust a stale "done" and never learn the blob never
-                                // landed. See the sibling report-correction above.
-                                filteredResult.clientProcessingReport = [
-                                    ...(Array.isArray(filteredResult.clientProcessingReport) ? filteredResult.clientProcessingReport : []),
-                                    {
-                                        clientAssetId: `browser-${filename}`,
-                                        step: 'thumbnail',
-                                        status: 'failed',
-                                        reason: 'direct_thumbnail_upload_failed',
-                                        durationMs: Math.max(0, Math.round(performance.now() - processingStartedAt)),
-                                        runtime: 'browser-processing-scheduler',
-                                    },
-                                ];
-                            }
-                        }
-                        await postClientProcessingGated({
-                            filename,
-                            processingRevision: claim?.processingRevision, processingFence: claim?.processingFence, leaseId: claim?.leaseId,
-                            clientProcessingSchemaVersion: CLIENT_PROCESSING_SCHEMA_VERSION,
-                            clientProcessing: filteredResult.clientProcessing,
-                            clientProcessingReport: filteredResult.clientProcessingReport,
-                            clientAssetId: `browser-${filename}`,
-                            uploadId: `browser-${filename}`,
-                            thumbnailAlreadyUploaded,
-                            // Tells the backend this report only ever covered 'thumbnail'
-                            // -- without this it can't distinguish "we checked every
-                            // other step and found nothing" from "we only checked
-                            // thumbnail," and used to permanently mark every other step
-                            // no_data the moment this landed (see
-                            // _apply_client_report_statuses in storage_utils.py).
-                            claimedSteps: Array.from(kickoffRequestedSteps),
-                        });
-                        leaseReleasedByReport = true;
-                    } catch (err) {
-                        console.warn(`Parallel thumbnail generation failed for ${filename}.`, err);
-                    } finally {
-                        if (!leaseReleasedByReport) {
-                            await postUpload('/upload/processing/release', { filename, leaseId: claim?.leaseId || '', processingFence: claim?.processingFence }).catch(() => undefined);
-                        }
-                    }
-                })();
-                parallelThumbnailTasks.add(task);
-                void task.finally(() => parallelThumbnailTasks.delete(task));
             };
 
             let failedPreviewCount = 0;
@@ -4399,7 +3125,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                     const skippedDuplicate = Array.isArray(completeResponse?.duplicates) && completeResponse.duplicates.length > 0;
                     await settleStoredFile(skippedDuplicate, completeResponse?.filename || fileMeta.name, {
                         waveResolution: completeResponse?.waveResolution,
-                        kickThumbnail: !prepared.clientProcessing?.thumbnail,
                         thumbnail: preparedThumbnail(prepared),
                     });
                 } catch (err) {
@@ -4440,9 +3165,9 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                 // finalize reply was lost (alreadyResolved: the report itself
                 // resolved the wave item).
                 async function settleStoredFile(skippedDuplicate: boolean, waveAcceptedFilename: string,
-                    { waveResolution, alreadyResolved = false, kickThumbnail = false, thumbnail }: {
+                    { waveResolution, alreadyResolved = false, thumbnail }: {
                         waveResolution?: { sessionId: string; itemId: string; manifestRevision: string; state: string };
-                        alreadyResolved?: boolean; kickThumbnail?: boolean; thumbnail?: Blob;
+                        alreadyResolved?: boolean; thumbnail?: Blob;
                     } = {}): Promise<void> {
                     totalUploaded += 1;
                     if (skippedDuplicate) {
@@ -4469,9 +3194,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                     }
                     if (!skippedDuplicate) {
                         if (stripPhotos.length < 6) stripPhotos.push(waveAcceptedFilename);
-                        freshlyUploadedFilenamesRef.current.add(fileMeta.name);
                         showJustUploaded(waveAcceptedFilename, file, thumbnail);
-                        if (kickThumbnail) kickOffThumbnailForFile(file, fileMeta.name, fileMeta.blobName);
                     }
                     // Source bytes must outlive the checkpoint that marks them
                     // done (see releaseCachedUploadFile), so this checkpoint
@@ -4874,23 +3597,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                 await Promise.all(Array.from(pendingFinalizeTasks));
             }
 
-            // Deliberately NOT awaited: parallelThumbnailTasks (the browser-side
-            // thumbnail claim/generate/report dance kicked off per-file above)
-            // used to gate "Upload complete" and clearing the persisted session
-            // on every file's client-processing report finishing -- observed at
-            // 33-37s each in production, so a batch of even a handful of files
-            // could leave the UI showing "uploading" long after every byte had
-            // actually transferred and been finalized. Each task already cleans
-            // up after itself (self-removes from the Set, releases its own
-            // processing lease in a finally) and reports failures gracefully, so
-            // there's nothing here that needs harvesting -- they keep running in
-            // the background exactly as before, just without blocking the
-            // upload-complete UI state on their completion. If a claimed lease is
-            // still in flight when the tab closes, it expires naturally and
-            // ipworker's already-queued fallback (see _queue_upload_processing)
-            // picks up that file's thumbnail instead -- the same fallback path
-            // that already handles any client-side thumbnail failure.
-
             // Discard owns checkpoint retirement. A late callback from this
             // generation must not clear its checkpoint or a replacement upload.
             if (uploadRunGenerationRef.current !== uploadRunGeneration
@@ -5087,11 +3793,9 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
                 uploadStopRequestedRef.current = false;
                 uploadDrainRequestedRef.current = false;
                 setPausingUpload(false);
-                // Recompute keep-alive state now that the transfer has ended (on
-                // every exit path -- success, stopped, or errored): resumes the
-                // background processing pull, and releases the wake lock if there
-                // is nothing left to protect.
-                void startBrowserProcessing();
+                // The transfer has ended (on every exit path -- success, stopped,
+                // or errored): release the wake lock.
+                keepAliveRef.current?.stop();
             }
         }
     }, [
@@ -6351,71 +5055,18 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         }
     }, [addNotification, cleanupUnfinishedUploadArtifacts, clearPersistedSession, loadPersistedSession, persistSession, setPendingUploadSessionLive]);
 
-    // Keep the backend warm only for browser-side processing, not for uploads.
-    // Uploads are already direct-to-blob (see uploadFileInChunks) -- the backend
-    // is only touched briefly per file (init + finalize, both batched across
-    // several files per call -- see requestBatchedInit/requestBatchedFinalize),
-    // and those batch calls retry through a cold start (postUploadWithRetry),
-    // so there's no need to pay to keep a replica warm for the whole transfer.
-    // Pinging /health every 30s for the duration of a large batch (which can run
-    // for a long time, especially backgrounded via BackgroundKeepAlive) was
-    // billing the backend as continuously active even though it does almost no
-    // work during the transfer itself -- the single biggest lever in the backend
-    // cost complaint this was built to address. Pinging /health around the clock
-    // kept the scaled-to-zero backend billing 24/7 whenever a tab stayed open;
-    // idle browsing wakes it on demand and the cold-start handling covers the rest.
+    // Keep the backend warm while the tab holds the background keep-alive (an
+    // active upload). Idle browsing wakes the scaled-to-zero backend on demand
+    // and the cold-start handling covers the rest, so nothing pings /health
+    // outside an upload.
     useEffect(() => {
-        if (!browserProcessingActive) {
+        if (!backgroundKeepAliveActive) {
             stopBackendKeepalive();
             return undefined;
         }
         startBackendKeepalive();
         return () => stopBackendKeepalive();
-    }, [browserProcessingActive, startBackendKeepalive, stopBackendKeepalive]);
-
-    useEffect(() => {
-        void startBrowserProcessing();
-    }, [startBrowserProcessing]);
-
-    // Safety-net poll for pending browser-processing work that the explicit
-    // trigger sites (upload completion, notifications, keep-alive ticks, deep
-    // links) might have missed -- those already self-reschedule immediately
-    // while there's real work (see the setTimeout(0) re-arm inside
-    // startBrowserProcessing above), so this loop only matters once things go
-    // quiet. It used to run a flat 30s setInterval forever, which meant any
-    // tab that had ever loaded on-device AI kept waking a scaled-to-zero
-    // backend every 30s indefinitely, even long after the queue drained.
-    // Backing off (capped at 5 minutes) keeps the safety net -- pending work
-    // is still picked up eventually -- without paying for it at full
-    // frequency while genuinely idle.
-    useEffect(() => {
-        const BASE_DELAY_MS = 30000;
-        const MAX_DELAY_MS = 5 * 60 * 1000;
-        let cancelled = false;
-        const schedule = (delayMs: number) => {
-            browserProcessingTimerRef.current = window.setTimeout(tick, delayMs);
-        };
-        const tick = () => {
-            if (!hasForegroundDemand()) { schedule(MAX_DELAY_MS); return; }
-            void startBrowserProcessing().then((processedCount) => {
-                if (cancelled) {
-                    return;
-                }
-                browserProcessingPollDelayRef.current = processedCount > 0
-                    ? BASE_DELAY_MS
-                    : Math.min(browserProcessingPollDelayRef.current * 2, MAX_DELAY_MS);
-                schedule(browserProcessingPollDelayRef.current);
-            });
-        };
-        schedule(browserProcessingPollDelayRef.current);
-        return () => {
-            cancelled = true;
-            if (browserProcessingTimerRef.current !== null) {
-                window.clearTimeout(browserProcessingTimerRef.current);
-                browserProcessingTimerRef.current = null;
-            }
-        };
-    }, [startBrowserProcessing]);
+    }, [backgroundKeepAliveActive, startBackendKeepalive, stopBackendKeepalive]);
 
     useEffect(() => {
         // backgroundUploadTailActive included: closing the tab while finalize
@@ -6445,21 +5096,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         return () => window.removeEventListener('beforeunload', handleBeforeUnload);
     }, [uploading, backgroundUploadTailActive]);
 
-    const browserAiReasonText = formatBrowserAiReason(browserAiModelState);
-    const browserAiButtonDisabled = browserAiModelState.status === 'checking'
-        || browserAiModelState.status === 'loading'
-        || browserAiModelState.status === 'available'
-        || browserAiModelState.status === 'unsupported';
-    const browserAiButtonLabel = browserAiModelState.status === 'available'
-        ? (browserProcessingActive ? 'Processing in background' : 'Browser AI ready')
-        : browserAiModelState.status === 'loading' || browserAiModelState.status === 'checking'
-            ? 'Loading browser AI'
-            : browserAiModelState.status === 'unsupported'
-                ? 'Browser AI not supported'
-                : browserAiModelState.status === 'unavailable'
-                    ? `Retry browser AI: ${browserAiReasonText}`
-                    : 'Browser AI not loaded. Click to load';
-    const browserAiButtonClass = `btn btn-soft icon-btn browser-ai-model-btn browser-ai-model-${browserAiModelState.status}`;
 
     const clusteringStatusLabel = useMemo(() => clusteringActivityLabel(activeJobs), [activeJobs]);
     const clusteringActive = clusteringStatusLabel !== '';
@@ -6474,12 +5110,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         clearNotifications,
         markAllNotificationsRead,
         resendInvite,
-        browserAiModelState,
-        browserAiLoadProgress,
-        browserAiButtonDisabled,
-        browserAiButtonLabel,
-        browserAiButtonClass,
-        loadBrowserAiModel,
         uploading,
         retryingUpload,
         uploadActive: uploading || backgroundUploadTailActive,
@@ -6501,8 +5131,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         registerDataRefreshHandler,
         registerUploadErrorHandler,
         releaseKnownHashesForFilenames,
-        startBrowserProcessing,
-        browserProcessingActive,
         activeJobs,
         registerToolsPageJobPolling,
         clusteringActive,
@@ -6519,12 +5147,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         clearNotifications,
         markAllNotificationsRead,
         resendInvite,
-        browserAiModelState,
-        browserAiLoadProgress,
-        browserAiButtonDisabled,
-        browserAiButtonLabel,
-        browserAiButtonClass,
-        loadBrowserAiModel,
         uploading,
         retryingUpload,
         backgroundUploadTailActive,
@@ -6546,8 +5168,6 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         registerDataRefreshHandler,
         registerUploadErrorHandler,
         releaseKnownHashesForFilenames,
-        startBrowserProcessing,
-        browserProcessingActive,
         activeJobs,
         registerToolsPageJobPolling,
         clusteringActive,

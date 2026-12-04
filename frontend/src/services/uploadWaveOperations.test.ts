@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { PersistedUploadSession } from '../types/browserProcessing';
+import type { PersistedUploadSession } from '../types/uploadTypes';
 const mocks = vi.hoisted(() => ({ scope: 'library-a', wire: vi.fn(), renew: vi.fn(), discard: vi.fn(), open: vi.fn(), register: vi.fn(), resolve: vi.fn(), close: vi.fn() }));
 vi.mock('./sessionScope', () => ({ sessionScope: () => mocks.scope }));
 vi.mock('./uploadWaveClient', () => ({ waveShadowEnabled: () => true, waveLiveEnabled: () => true,

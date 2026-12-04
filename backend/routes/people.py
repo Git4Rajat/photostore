@@ -1186,7 +1186,6 @@ def people_diagnostic():
 
         # Check configuration
         clustering_available = app.clustering_queue_client is not None
-        browser_only = app.BROWSER_ONLY_PROCESSING
 
         return app.jsonify({
             'totalFaces': total_faces,
@@ -1200,7 +1199,6 @@ def people_diagnostic():
             'confirmedFaces': confirmed_faces,
             'totalPeople': len(people),
             'clusteringConfiguration': {
-                'browserOnlyProcessing': browser_only,
                 'clusteringQueueAvailable': clustering_available,
                 'activeClusteringJob': active_job,
                 'allowedEmbeddingVersions': list(allowed_versions),
@@ -1212,7 +1210,7 @@ def people_diagnostic():
                 else _no_faces_accepted_reason(
                     rejected_faces, suspicious_faces, stale_embedding_version_faces, no_embedding_faces,
                 ) if accepted_faces == 0
-                else 'Clustering queue not available; check BROWSER_ONLY_PROCESSING.' if not clustering_available
+                else 'Clustering queue not available; check the clustering queue configuration.' if not clustering_available
                 else 'Trigger clustering with POST /api/people/assign-unclustered.' if unassigned_faces > 0 or len(people) == 0
                 else f'All {accepted_faces} faces already assigned to people.'
             ),
