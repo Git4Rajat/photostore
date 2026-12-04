@@ -314,8 +314,8 @@ def test_access_url_download_flag_asks_for_an_attachment_sas(blobs, monkeypatch)
         photo_access_url('image', 'photo.jpg')
     with app.app.test_request_context('/api/photos/access/image/photo.jpg'):
         photo_access_url('image', 'photo.jpg')
-    assert seen[0] == {'download_filename': 'photo.jpg', 'attachment': True}
-    assert seen[1] == {'download_filename': 'photo.jpg'}
+    assert seen[0] == {'download_filename': 'photo.jpg', 'attachment': True, 'content_type': 'image/jpeg'}
+    assert seen[1] == {'download_filename': 'photo.jpg', 'content_type': 'image/jpeg'}
 
 
 def test_download_content_disposition_attachment_keeps_filename():

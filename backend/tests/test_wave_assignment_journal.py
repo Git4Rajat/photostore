@@ -3,13 +3,14 @@ from copy import deepcopy
 import json
 
 import pytest
+from azure.core.exceptions import ResourceModifiedError
 pytest.importorskip('faiss')
 
 import faiss_assignment as assignment
 import wave_assignment as wave
 from clustering_reference_oracle import assignment_snapshot, run_single_pass_reference
 from test_clustering_reference_oracle import seeded, assert_fixture_semantics
-from test_index_work import EtagTable
+from test_index_work import EtagTable, Entity
 from test_upload_waves import AtomicTable, close, finish_scan
 from execution_lease import ExecutionLeases, execution_scope, OwnershipLost
 from upload_waves import ShadowWaves
@@ -27,7 +28,7 @@ class Rows(EtagTable):
         library = query.split("'")[1].replace("''", "'")
         for key in sorted(self.rows):
             if key[0] == library:
-                yield dict(self.rows[key])
+                yield Entity(self.rows[key], self.versions[key])  # Real SDK entities carry their ETag.
 
     def update_entity(self, row, **options):
         super().update_entity(row, **options)
@@ -108,6 +109,42 @@ def test_streamed_journaled_assignments_equal_the_single_pass_oracle(page_size):
     assert len(receipt) == 64
     assert journal.get('complete')['faceCount'] == len(snapshots)
     assert all(journal.decision(i) for i in range(len(snapshots)))
+
+
+@pytest.mark.parametrize('enabled', ['true', 'false'])
+def test_live_face_prefetch_replaces_per_face_point_reads_without_changing_assignments(enabled, monkeypatch):
+    monkeypatch.setenv('WAVE_CLUSTER_LIVE_FACE_PREFETCH_ENABLED', enabled)
+    expected = oracle()
+    h, snapshots, store, frozen, leases = setup()
+    reads = []
+    original = h.faces.get_entity
+    def get_entity(partition_key, row_key):
+        reads.append(row_key)
+        return original(partition_key, row_key)
+    monkeypatch.setattr(h.faces, 'get_entity', get_entity)
+    execute(h, snapshots, store, frozen, leases, page_size=128)
+    assert comparable(assignment_snapshot(h)) == expected
+    faces = {snapshot['RowKey'] for snapshot in snapshots}
+    if enabled == 'true':
+        # One batched query per page serves every face's curation check and write.
+        assert not faces & set(reads)
+    else:
+        assert faces <= set(reads)
+
+
+def test_prefetched_face_edit_still_rejects_the_conditional_write(monkeypatch):
+    h, snapshots, store, frozen, leases = setup()
+    target = snapshots[0]['RowKey']
+    original = wave._prefetch_live_faces
+    def prefetch(*args, **kwargs):
+        live = original(*args, **kwargs)
+        # A foreground edit lands after the page was read and before its write.
+        row = dict(h.faces.rows['u', target], reviewStatus='edited-after-read')
+        h.faces.upsert_entity(row)
+        return live
+    monkeypatch.setattr(wave, '_prefetch_live_faces', prefetch)
+    with pytest.raises(ResourceModifiedError):
+        execute(h, snapshots, store, frozen, leases, page_size=128)
 
 
 @pytest.mark.parametrize('failure', ['person','member','face','decision','applied'])

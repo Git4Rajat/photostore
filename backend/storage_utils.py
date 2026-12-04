@@ -5417,6 +5417,104 @@ def _dirty_set_too_large_to_merge(user_id: str, dirty_count: int) -> bool:
     return merge_ms >= scan_ms
 
 
+# Upload waves used to force a full table scan for the sort/access artifacts because wave-owned
+# writes leave no dirty marks. With this on, the wave records its member filenames as dirty during
+# prepare and publishes through the existing merge path (previous artifact streamed through, only
+# the dirty rows re-read). Every WAVE_INCREMENTAL_MAX_STREAK-th publish is still a full scan, which
+# bounds drift from any write a wave made without marking it (e.g. an abandoned earlier wave).
+WAVE_INCREMENTAL_PUBLISH = os.getenv('WAVE_INCREMENTAL_PUBLISH', 'false').strip().lower() in ('1', 'true', 'yes')
+WAVE_INCREMENTAL_MAX_STREAK = max(1, int(os.getenv('WAVE_INCREMENTAL_MAX_STREAK', '10')))
+
+
+def wave_rows_index_force_full(user_id: str, kind: str) -> bool:
+    """Whether a wave publish of the sort/access artifact must take the full scan.
+
+    False only when incremental wave publishing is enabled, a compatible previous
+    artifact exists, the dirty set is readable and non-empty (an empty set would commit
+    nothing, which the wave guard rejects), and the streak of merges since the last full
+    scan is below the cap. Size crossover and fetch failures still fall back to a scan
+    inside _refresh_rows_index_on_disk."""
+    if not WAVE_INCREMENTAL_PUBLISH or kind not in ('sort', 'access'):
+        return True
+    if kind == 'sort' and sort_index_skipped(user_id):
+        return True
+    schema = _SORT_INDEX_SCHEMA_VERSION if kind == 'sort' else _ACCESS_INDEX_SCHEMA_VERSION
+    manifest = (_load_sort_index_manifest if kind == 'sort' else _load_access_index_manifest)(user_id)
+    if not manifest.get('sourceVersion') or manifest.get('schemaVersion') != schema:
+        return True
+    try:
+        streak = int(manifest.get('incrementalStreak') or 0)
+    except (TypeError, ValueError):
+        return True
+    if streak >= WAVE_INCREMENTAL_MAX_STREAK:
+        return True
+    dirty = _get_dirty_search_index_filenames(user_id, kind)
+    return not dirty
+
+
+def mark_wave_members_dirty(user_id: str, filenames) -> None:
+    """Durably record a wave's member filenames for the sort/access merge.
+
+    Wave writes are exempt from the normal dirty marking, so the wave does it itself,
+    once per page, and flushes so the marks survive a restart before the stage
+    checkpoint advances. A no-op unless incremental wave publishing is enabled."""
+    if not WAVE_INCREMENTAL_PUBLISH or not filenames:
+        return
+    kinds = ('lexical', 'sort', 'access') if not sort_index_skipped(user_id) else ('lexical', 'access')
+    _mark_search_index_dirty_filenames(user_id, filenames, kinds=kinds)
+    for kind in kinds:
+        _flush_dirty_filename_buffer(user_id, kind)
+
+
+# Registered by app.py: republishes the Explore/Timeline summaries from the search database.
+SEARCH_SUMMARY_REFRESH_HOOK: Optional[Callable[..., object]] = None
+
+
+def wave_search_delta_plan(user_id: str) -> Optional[Dict[str, object]]:
+    """Plan an incremental (delta) search publish for a wave, or None for the full build.
+
+    Incremental only when enabled, the library has a compatible, fully built search
+    database, the wave's recorded dirty names fit ONE delta within the remaining delta
+    capacity (compaction is the full build, which is the existing fallback), and the
+    summary hook is registered. The plan declares every blob the publish may write so
+    the wave's BuildGuard can enforce it: the next delta, the database manifest and the
+    two summaries. The base database and the legacy listing are not touched."""
+    if not WAVE_INCREMENTAL_PUBLISH or SEARCH_SUMMARY_REFRESH_HOOK is None:
+        return None
+    import search_db
+    try:
+        search_db.invalidate_manifest_cache(user_id)
+        manifest = search_db.load_manifest(user_id)
+    except Exception:
+        return None
+    if (not manifest.get('sourceVersion') or manifest.get('schemaVersion') != search_db.SCHEMA_VERSION
+            or manifest.get('building')):
+        return None
+    from index_work import read_bounded_dirty
+    dirty = read_bounded_dirty(_get_dirty_search_index_filenames, user_id, 'lexical',
+                               max_rows=SEARCH_DB_DELTA_CHUNK)
+    if not dirty or getattr(dirty, 'has_more', False) or getattr(dirty, 'truncated', False):
+        return None
+    if len(dirty) > search_db.available_delta_row_capacity(manifest, SEARCH_DB_DELTA_CHUNK):
+        return None
+    container = _lexical_index_container_name()
+    key = _vector_index_blob_key(user_id)
+    delta = search_db._delta_blob_name(user_id, int(manifest.get('deltaSeq') or 0) + 1)
+    manifest_name = search_db._blob_names(user_id)[1]
+    names = [delta, manifest_name, key + '-explore.json', key + '-timeline.json']
+    return {'names': len(dirty), 'aliases': [(container, name) for name in names],
+            'required': {(container, delta), (container, manifest_name)}}
+
+
+def wave_search_delta_publish(user_id: str, plan: Dict[str, object]) -> Dict[str, object]:
+    """Publish the planned delta, then refresh the summaries from the updated database."""
+    outcome = refresh_user_search_db_incremental(user_id, max_names=SEARCH_DB_DELTA_CHUNK)
+    if outcome.get('status') != 'delta' or int(outcome.get('published') or 0) != 1:
+        raise RuntimeError(f"Incremental wave search publish did not produce one delta: {outcome.get('status')}")
+    SEARCH_SUMMARY_REFRESH_HOOK(user_id)
+    return outcome
+
+
 def sort_index_skipped(user_id: str) -> bool:
     return SORT_INDEX_MAX_ROWS > 0 and _library_row_count(user_id) > SORT_INDEX_MAX_ROWS
 
@@ -6535,6 +6633,7 @@ def _refresh_rows_index_on_disk(
         header = {'userId': key, 'sourceVersion': source_version, 'schemaVersion': schema_version, 'updatedAt': source_version}
         previous = os.path.join(workdir, f'{kind}-previous.json.gz')
         merge = False
+        previous_streak = 0
         if dirty is not None and _dirty_set_too_large_to_merge(key, len(dirty)):
             # More rows changed than it's worth point-reading one at a time:
             # a single bulk re-scan is cheaper (see _dirty_set_too_large_to_merge).
@@ -6546,6 +6645,12 @@ def _refresh_rows_index_on_disk(
             try:
                 previous_header = index_files.read_header(previous)
                 merge = previous_header.get('schemaVersion') == schema_version
+                if merge:
+                    try:
+                        previous_streak = int((_load_sort_index_manifest if kind == 'sort'
+                                               else _load_access_index_manifest)(key).get('incrementalStreak') or 0)
+                    except (TypeError, ValueError):
+                        previous_streak = 0
                 if incremental_only:
                     current = (_load_sort_index_manifest if kind == 'sort' else _load_access_index_manifest)(key)
                     # Legacy sort/access touches advance sourceVersion and
@@ -6640,6 +6745,8 @@ def _refresh_rows_index_on_disk(
             'userId': key, 'sourceVersion': source_version, 'schemaVersion': schema_version,
             'rowCount': count, 'dirty': False, 'updatedAt': source_version,
         }
+        if merge:
+            manifest['incrementalStreak'] = previous_streak + 1
         manifest_client = _get_blob_client(container_name, manifest_blob_name)
         if manifest_client is not None:
             try:

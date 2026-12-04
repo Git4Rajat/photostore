@@ -192,7 +192,7 @@ export const AlbumsPage: React.FC = () => {
 
     // One rename pattern app-wide: a prompt dialog (matches the library rename on
     // the Sharing page), instead of the old double-click-title / inline-input.
-    const renameAlbumPrompt = async (targetId: string = album?.id ?? '', currentName: string = album?.name ?? '') => {
+    const renameAlbumPrompt = async (targetId: string = album?.id ?? '', currentName: string = albumDisplayName(album?.name)) => {
         if (!targetId) return;
         const next = await promptDialog({
             title: 'Rename album',

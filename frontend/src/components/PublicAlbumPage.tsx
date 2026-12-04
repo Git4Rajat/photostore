@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { albumDisplayName } from '../utils/albumName';
 import { Check as CheckIcon, Download as DownloadIcon, Link2Off as LinkOffIcon, Lock as LockIcon, Image as PhotoIcon, Video as VideoMarkIcon } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 // public_bp moved to the dedicated `extras` container app (2026-09-17, see
@@ -664,14 +665,14 @@ const PublicAlbumPage: React.FC<{ fullAlbumUrl?: string }> = ({ fullAlbumUrl }) 
                                             {/* The banner is phone-wide, so the grid image alone when there is one. */}
                                             <img {...heroImage} alt="" />
                                             <div className="pt-public-hero-text">
-                                                <h1 className="pt-public-title">{album ? album.name : 'Shared album'}</h1>
+                                                <h1 className="pt-public-title">{album ? albumDisplayName(album.name) : 'Shared album'}</h1>
                                                 <p>{metaLine}</p>
                                             </div>
                                         </div>
                                     )}
                                     <div className="pt-toolbar pt-public-toolbar">
                                         <div className="pt-public-head">
-                                            <h1 className="pt-public-title">{album ? album.name : 'Shared album'}</h1>
+                                            <h1 className="pt-public-title">{album ? albumDisplayName(album.name) : 'Shared album'}</h1>
                                             <p className="pt-page-sub">{metaLine}</p>
                                         </div>
                                         <div className="pt-toolbar-actions">

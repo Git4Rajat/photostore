@@ -432,6 +432,9 @@ def consume(payload,*,deadline=None,progress=None):
                     with coalesced_source_reservations():
                         map_members([member for member in members if member['outcome'] in ('settled','failed_exhausted')],
                                     project,int(os.getenv('WAVE_PREPARE_CONCURRENCY','4')))
+                    # Wave writes bypass the normal dirty marking; record every member (not only the
+                    # projected ones) so the sort/access publish can merge instead of re-scanning.
+                    storage.mark_wave_members_dirty(library,[member['filename'] for member in members])
                     return (members[-1]['RowKey'] if members else after),len(members)<MAX_PAGE
                 from index_publication import catalog_serialization
                 with catalog_serialization(store.table,library,app.blob_service_client,app.BLOB_LEXICAL_INDEX_CONTAINER):

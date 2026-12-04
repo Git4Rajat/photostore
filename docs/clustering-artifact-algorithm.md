@@ -94,7 +94,7 @@ def consume_cluster_wave(message):
     )
 ```
 
-Inside `run_cluster_release`, retain `claim_release`, `execution_scope`, `_execution_check`, execution keepalive, and `AssignmentYield` handling. Default slice budget stays the current 120 seconds, checked at safe page boundaries. No new standing coordinator, periodic worker or additional per-photo queue is introduced.
+Inside `run_cluster_release`, retain `claim_release`, `execution_scope`, `_execution_check`, execution keepalive, and `AssignmentYield` handling. Default slice budget is 300 seconds (`WAVE_CLUSTER_SLICE_SECONDS`; was 120, which re-paid journal open, restore and snapshot setup on every slice), checked at safe page boundaries. No new standing coordinator, periodic worker or additional per-photo queue is introduced.
 
 A zero-face outcome must come from qualified processing evidence and the current no-work machinery. A missing receipt, failed fetch or incomplete probe is never evidence of no faces.
 

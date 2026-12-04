@@ -112,6 +112,9 @@ param galleryPagesFromDb bool = false
 @description('Provision managed WebSocket notifications when library indexes are published.')
 param enableIndexPush bool = true
 
+@description('Publish the sort, access and search catalogs for an upload wave by merging only the wave\'s photos into the previous artifacts instead of rebuilding them from a full library scan. Every tenth sort/access publish and any search publish that cannot fit one delta stay full. Off by default; applies to the index worker.')
+param waveIncrementalPublish bool = false
+
 @description('Custom domain (e.g. example.com). Empty keeps the Azure-provided addresses. When set, the apps are served at app., api., upload., indexer., recovery. and archive. under it.')
 param customDomain string = ''
 @description('Custom-domain deployment phase. false: add the hostnames unbound and create the free managed certificates (the DNS records must already exist). true: bind the certificates. Deploy once with false, then again with true.')
@@ -172,6 +175,7 @@ module app 'resources.bicep' = {
     dedicatedIndexWorker: dedicatedIndexWorker
     separateIndexWorker: separateIndexWorker
     enableIndexPush: enableIndexPush
+    waveIncrementalPublish: waveIncrementalPublish
     uploadConcurrentRequests: uploadConcurrentRequests
     visionModelThreads: visionModelThreads
     libraryRevisionUnownedFaceWritesExempt: libraryRevisionUnownedFaceWritesExempt
