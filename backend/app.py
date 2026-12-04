@@ -10370,6 +10370,7 @@ def _streaming_lexical_build(user_id: str, source_version: Optional[str] = None)
 
 
 storage_utils_module.LEXICAL_BUILD_HOOK = _streaming_lexical_build
+storage_utils_module.SEARCH_SUMMARY_REFRESH_HOOK = _refresh_library_summaries
 import library_build as _library_build_module
 _library_build_module.FINALIZE_HOOK = _finalize_library_summaries
 def _request_scoped_index_build(user_id: str, kind: Optional[str] = None):
