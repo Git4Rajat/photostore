@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { albumDisplayName } from '../../../utils/albumName';
 import { createPortal } from 'react-dom';
 import { CheckGlyph as CheckIcon } from './RedesignIcons';
 import { useStore } from '../store';
@@ -45,10 +46,10 @@ export const AddPhotosPicker: React.FC<{ album: Album; open: boolean; onClose: (
     const alreadyCount = photos.filter((p) => inAlbum.has(p.id)).length;
 
     return createPortal(
-        <div className="pt-picker" role="dialog" aria-modal="true" aria-label={`Add photos to ${album.name}`}>
+        <div className="pt-picker" role="dialog" aria-modal="true" aria-label={`Add photos to ${albumDisplayName(album.name)}`}>
             <div className="pt-picker-head">
                 <button type="button" className="pt-linkish" onClick={onClose}>Cancel</button>
-                <b>Add to “{album.name}”</b>
+                <b>Add to “{albumDisplayName(album.name)}”</b>
                 <button type="button" className="pt-linkish strong" disabled={!picked.length} onClick={add}>{addLabel}</button>
             </div>
             <div className="pt-picker-body">
