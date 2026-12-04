@@ -100,6 +100,9 @@ param waveClusterEmbeddingPrefetchEnabled bool = true
 @description('Record and compare the carry-forward baseline in shadow mode (telemetry only, no behaviour change) (WAVE_CLUSTER_BASELINE_SHADOW_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
 param waveClusterBaselineShadowEnabled bool = false
 
+@description('Read the face and embedding partitions on a background thread during the cluster cold scan so SDK paging overlaps the consumer (PEOPLE_FAISS_COLD_READAHEAD_ENABLED). Default true: matches the code default, so a template deploy changes nothing.')
+param peopleFaissColdReadaheadEnabled bool = true
+
 @description('Upload app: maximum replicas. Live QA value after the 2026-11-22 portal change.')
 @minValue(1)
 @maxValue(30)
@@ -618,6 +621,7 @@ resource indexPush 'Microsoft.SignalRService/webPubSub@2024-03-01' = if (enableI
 var backendEnv = [
   { name: 'WAVE_CLUSTER_LIVE_FACE_PREFETCH_ENABLED', value: waveClusterLiveFacePrefetchEnabled ? 'true' : 'false' }
   { name: 'WAVE_CLUSTER_EMBEDDING_PREFETCH_ENABLED', value: waveClusterEmbeddingPrefetchEnabled ? 'true' : 'false' }
+  { name: 'PEOPLE_FAISS_COLD_READAHEAD_ENABLED', value: peopleFaissColdReadaheadEnabled ? 'true' : 'false' }
   { name: 'WAVE_CLUSTER_BASELINE_SHADOW_ENABLED', value: waveClusterBaselineShadowEnabled ? 'true' : 'false' }
   { name: 'LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT', value: libraryRevisionUnownedFaceWritesExempt ? 'true' : 'false' }
   { name: 'INVITEE_LIBRARY_ACTIVE', value: inviteeLibraryActive ? 'true' : 'false' }
