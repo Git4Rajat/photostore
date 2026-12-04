@@ -50,7 +50,7 @@ MODEL_PRETRAINED = os.getenv('OPENCLIP_PRETRAINED', 'openai')
 HYPOTHESIS_TEMPLATE = 'a photo of a {}'
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VOCAB_JSON_PATH = os.path.join(_ROOT, '..', 'frontend', 'public', 'models', 'browser-ai', 'vocab', 'tag-vocabulary.v1.json')
+VOCAB_JSON_PATH = os.path.join(_ROOT, 'data', 'tag-vocabulary.v1.json')
 NPZ_OUTPUT_PATH = os.path.join(_ROOT, 'data', 'tag_vocabulary_embeddings.npz')
 BIN_OUTPUT_PATH = os.path.join(_ROOT, '..', 'frontend', 'public', 'models', 'browser-ai', 'vocab', 'tag-vocabulary-embeddings.v1.bin')
 

@@ -87,7 +87,6 @@ RUN mkdir -p /app/models/yolo-face /app/models/adaface && \
         https://github.com/Git4Rajat/photostore/releases/download/model-weights-lfs-workaround/adaface-model.onnx && \
     curl -fsSL -o /app/models/yolo-face/model.onnx \
         https://github.com/Git4Rajat/photostore/releases/download/model-weights-lfs-workaround/yolo-face-model.onnx
-COPY frontend/public/models/browser-ai/vocab/tag-vocabulary.v1.json /app/vocab/tag-vocabulary.v1.json
 
 # MediaPipe's Tasks API (mediapipe>=1.0 removed the old solutions.face_mesh,
 # which bundled its own weights) needs this asset explicitly -- Google's

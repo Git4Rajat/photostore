@@ -91,7 +91,7 @@ OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
 MPLCONFIGDIR=/tmp/photostore-stage-benchmark/mpl \
 TESSDATA_PREFIX=/opt/homebrew/share/tessdata \
 IPWORKER_MODELS_DIR="$PWD/frontend/public/models/browser-ai/models" \
-IPWORKER_VOCAB_PATH="$PWD/frontend/public/models/browser-ai/vocab/tag-vocabulary.v1.json" \
+IPWORKER_VOCAB_PATH="$PWD/backend/data/tag-vocabulary.v1.json" \
 OPENCLIP_PRETRAINED=/tmp/photostore-vision-benchmark/clip.safetensors \
 PYTHONPATH=backend .venv-photostore-tools/bin/python \
   backend/scripts/benchmark_vision_stages.py \
