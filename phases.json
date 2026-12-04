@@ -1,0 +1,106 @@
+[
+  {
+    "TableName": "PrimaryResult",
+    "avg_ms": "53752.907171769235",
+    "mx": "105628.268227",
+    "n": "78",
+    "phase": "publish:search",
+    "tot_ms": "4192726.7593980003"
+  },
+  {
+    "TableName": "PrimaryResult",
+    "avg_ms": "28357.284651628204",
+    "mx": "68798.924481",
+    "n": "78",
+    "phase": "publish:sort",
+    "tot_ms": "2211868.202827"
+  },
+  {
+    "TableName": "PrimaryResult",
+    "avg_ms": "14125.15352521795",
+    "mx": "31737.873052",
+    "n": "78",
+    "phase": "publish:access",
+    "tot_ms": "1101761.974967"
+  },
+  {
+    "TableName": "PrimaryResult",
+    "avg_ms": "12401.587084589743",
+    "mx": "16497.170334",
+    "n": "78",
+    "phase": "prepare",
+    "tot_ms": "967323.7925979999"
+  },
+  {
+    "TableName": "PrimaryResult",
+    "avg_ms": "3321.862668837399",
+    "mx": "6886.550129",
+    "n": "123",
+    "phase": "eligibility_check",
+    "tot_ms": "408589.10826700006"
+  },
+  {
+    "TableName": "PrimaryResult",
+    "avg_ms": "3432.036401397436",
+    "mx": "6169.421279",
+    "n": "78",
+    "phase": "publish:dedup",
+    "tot_ms": "267698.839309"
+  },
+  {
+    "TableName": "PrimaryResult",
+    "avg_ms": "1213.4487036829266",
+    "mx": "2620.759367",
+    "n": "123",
+    "phase": "guard_ownership_read",
+    "tot_ms": "149254.19055299996"
+  },
+  {
+    "TableName": "PrimaryResult",
+    "avg_ms": "1817.021142320513",
+    "mx": "4897.718127",
+    "n": "78",
+    "phase": "publish:people",
+    "tot_ms": "141727.64910100002"
+  },
+  {
+    "TableName": "PrimaryResult",
+    "avg_ms": "1638.3436045128208",
+    "mx": "2657.859616",
+    "n": "78",
+    "phase": "publish:people_embedding",
+    "tot_ms": "127790.80115200003"
+  },
+  {
+    "TableName": "PrimaryResult",
+    "avg_ms": "851.2775998943091",
+    "mx": "1829.710957",
+    "n": "123",
+    "phase": "guard_wave_read",
+    "tot_ms": "104707.14478700003"
+  },
+  {
+    "TableName": "PrimaryResult",
+    "avg_ms": "802.0075178211383",
+    "mx": "1658.840415",
+    "n": "123",
+    "phase": "guard_policy_read",
+    "tot_ms": "98646.92469200002"
+  },
+  {
+    "TableName": "PrimaryResult",
+    "avg_ms": "801.6286453414633",
+    "mx": "1755.612519",
+    "n": "123",
+    "phase": "guard_dispatch_read",
+    "tot_ms": "98600.323377"
+  },
+  {
+    "TableName": "PrimaryResult",
+    "avg_ms": "275.0098122307692",
+    "mx": "612.04809",
+    "n": "78",
+    "phase": "publish:albums",
+    "tot_ms": "21450.765354"
+  }
+]
