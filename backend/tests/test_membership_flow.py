@@ -234,3 +234,18 @@ def test_clean_request_send_throttle_caps_rate():
     assert s.clean_request_send_allowed(owner) is True
     # Immediately retrying is blocked by the minimum-interval throttle.
     assert s.clean_request_send_allowed(owner) is False
+
+
+def test_joiner_own_library_starts_stopped_until_resumed():
+    s = make_store()
+    owner = _seed_owner(s)
+    bob = library_utils.new_user_id()
+    s.create_user(email='bob@x.com', user_id=bob, password_hash='h')
+    s.ensure_personal_library(bob, name='bob@x.com')
+    s.set_suspended(bob, by_user_id=bob, reason=library_utils.INVITEE_LIBRARY_PAUSED_REASON)
+    s.add_membership(bob, owner, is_owner=False)
+
+    assert library_utils.suspension_snapshot(s.get_library(bob))['reason'] == 'Not activated yet'
+    assert library_utils.suspension_snapshot(s.get_library(owner)) is None
+    s.clear_suspended(bob, by_user_id='admin')
+    assert library_utils.suspension_snapshot(s.get_library(bob)) is None

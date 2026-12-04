@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import secrets
 import time
 import uuid
@@ -58,6 +59,11 @@ from azure.data.tables import UpdateMode
 # The cap on how many members a single library may have, counting the owner and
 # any outstanding (pending) invites. Settled with the product owner.
 MAX_LIBRARY_MEMBERS = 15
+# An account created by accepting a "join" invite also gets a library of its own.
+# It starts stopped (view-only) until the platform admin resumes it; set
+# INVITEE_LIBRARY_ACTIVE to create it already active.
+INVITEE_LIBRARY_ACTIVE = os.environ.get('INVITEE_LIBRARY_ACTIVE', '').strip().lower() in ('1', 'true', 'yes', 'on')
+INVITEE_LIBRARY_PAUSED_REASON = 'Not activated yet'
 
 # Invited accounts / memberships expire if the link is not used within 72h.
 INVITE_TTL_SECONDS = 72 * 3600
