@@ -1062,9 +1062,10 @@ class _SharedMark:
         self.started = 0.0
         self.holders = 0
         self.failed = False
+        self.uncertain = True
 
 
-def _join_shared(store, user, kind, *, deleted, operation):
+def _join_shared(store, user, kind, *, deleted, operation, uncertain=True):
     key = (id(store.table), user, kind)
     with _SHARED_LOCK:
         mark = _SHARED.get(key)
@@ -1078,10 +1079,15 @@ def _join_shared(store, user, kind, *, deleted, operation):
         with mark.lock:
             if mark.reservation is None:
                 mark.reservation = store.begin(
-                    user, kind, [], uncertain=True, deleted=deleted,
+                    user, kind, [], uncertain=uncertain, deleted=deleted,
                     owner=os.getenv('CONTAINER_APP_NAME') or os.getenv('HOSTNAME') or 'source_writer',
                     operation=operation)
+                mark.uncertain = bool(uncertain)
                 mark.started = time.monotonic()
+            elif uncertain and not mark.uncertain:
+                # The mark began with exact IDs; this write has none to give.
+                store._change(user, kind, lambda row: row.update(fullRequired=True))
+                mark.uncertain = True
     except BaseException:
         _leave_shared(store, user, kind, key, mark, failed=True)
         raise
@@ -1118,13 +1124,33 @@ class _CoalescedReservations:
         self.checked = set()
         # Metadata rows this scope read or wrote, by (user, key); see _CachedRow.
         self.rows = {}
+        # Exact IDs for kinds whose wave writes stay incremental-safe; flushed
+        # into the control partition before the reservation finishes.
+        self.ids = {}
 
-    def reserve(self, user, kind, *, deleted, operation):
+    def reserve(self, user, kind, *, deleted, operation, ids=None):
+        # ids is None: the write is uncertain (IDs dropped, fullRequired).
         with self.lock:
-            if (user, kind) in self.held:
+            if ids is not None:
+                self.ids.setdefault((user, kind), set()).update(ids)
+            held = self.held.get((user, kind))
+            if held is not None:
+                if ids is None and not held[1].uncertain:
+                    configured_store()._change(user, kind, lambda row: row.update(fullRequired=True))
+                    held[1].uncertain = True
                 return
             self.held[(user, kind)] = _join_shared(configured_store(), user, kind,
-                                                   deleted=deleted, operation=operation)
+                                                   deleted=deleted, operation=operation,
+                                                   uncertain=ids is None)
+
+    def flush_ids(self, store, user, kind):
+        ids = sorted(self.ids.pop((user, kind), ()))
+        if not ids:
+            return
+        if len(ids) > KIND_ID_CAPS.get(kind, 512):
+            store._change(user, kind, lambda row: row.update(fullRequired=True))
+        else:
+            store._change(user, kind, lambda row: None, ids)
 
     def fail(self, keys):
         with self.lock:
@@ -1186,6 +1212,8 @@ def coalesced_source_reservations():
             store = configured_store()
             for (user, kind), (key, mark) in list(scope.held.items()):
                 try:
+                    if body_error is None and (user, kind) not in scope.failed:
+                        scope.flush_ids(store, user, kind)
                     _leave_shared(store, user, kind, key, mark,
                                   failed=body_error is not None or (user, kind) in scope.failed)
                 except BaseException as error:
@@ -1306,8 +1334,12 @@ class SourceTable:
                 wave = wave_owned(user)
                 for kind, ids in kinds.items():
                     pair = (user, kind)
-                    targets.setdefault(pair, set()).update(() if wave else ids)
-                    uncertain[pair] = uncertain.get(pair, False) or unsafe or wave
+                    # A wave writes only its declared members, so under
+                    # incremental publish their lexical IDs are exact.
+                    exact = (wave and kind == 'lexical_artifact' and not unsafe and not gone
+                             and su.WAVE_INCREMENTAL_PUBLISH)
+                    targets.setdefault(pair, set()).update(() if wave and not exact else ids)
+                    uncertain[pair] = uncertain.get(pair, False) or unsafe or (wave and not exact)
                     deleted[pair] = deleted.get(pair, False) or gone
             if not targets:
                 return method(*args, **kwargs)
@@ -1334,7 +1366,8 @@ class SourceTable:
                         schedule(user, kind)
                     elif coalesced is not None:
                         coalesced.reserve(user, kind, deleted=deleted[user, kind],
-                                          operation=f'{self.source}.{name}')
+                                          operation=f'{self.source}.{name}',
+                                          ids=None if uncertain[user, kind] else targets[user, kind])
                         coalesced_keys.append((user, kind))
                         continue
                     res_id = store.begin(user, kind, ids, uncertain=uncertain[user, kind],
