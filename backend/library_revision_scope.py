@@ -41,6 +41,19 @@ def unowned_write():
         _ACTIVE.reset(token)
 
 
+def legacy_exempt(method, row):
+    """The wrapper's rule for `upsert_entity`/`create_entity` when no writer proved ownership.
+
+    A create can never overwrite a row, so an unowned create is always safe. An upsert can land on an
+    existing assigned face (a REPLACE upsert of an unowned-looking row would unassign it; a partial
+    payload could change its tier or version), and the wrapper cannot see the replaced row. With the
+    exemption flag on, upserts therefore need the writer's proof (`active()`); with it off the old
+    rule is unchanged."""
+    if not unowned_face(row):
+        return False
+    return method == 'create_entity' or not enabled()
+
+
 def scope_for(previous, row):
     """`unowned_write()` when this exact write needs no revision, else a no-op context."""
     return unowned_write() if write_is_unowned(previous, row) else nullcontext()

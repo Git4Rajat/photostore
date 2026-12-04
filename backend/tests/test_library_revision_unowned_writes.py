@@ -16,7 +16,7 @@ class Recorder:
 
     def __getattr__(self, name):
         attr = getattr(self.table, name)
-        if name not in ('update_entity', 'create_entity', 'submit_transaction'):
+        if name not in ('update_entity', 'create_entity', 'upsert_entity', 'submit_transaction'):
             return attr
         def call(*args, **kwargs):
             self.seen.append((name, scope.active()))
@@ -88,3 +88,58 @@ def test_wrapper_skips_publication_inside_the_writer_scope_for_face_writes_only(
     assert publishes == ['lib', 'lib']
     faces.update_entity(dict(row), etag='x')  # The scope does not leak past its block.
     assert publishes == ['lib'] * 4
+
+
+@pytest.fixture
+def wrapped(monkeypatch):
+    publishes = []
+    monkeypatch.setattr(clustering_lease, 'mark_library_changed', lambda *args: publishes.append(args[2]))
+    monkeypatch.setattr(app, 'PEOPLE_ASSIGNMENT_ENGINE', 'faiss')
+    monkeypatch.setattr(app, 'blob_service_client', object())
+    client = app._InvalidatingTableClient(_Table(), lambda partition: None)
+    monkeypatch.setattr(app, 'face_table_client', client)
+    return client, publishes
+
+
+ROW = {'PartitionKey': 'lib', 'RowKey': 'f1', 'filename': 'a.jpg'}
+
+
+@pytest.mark.parametrize('enabled, call, expected', [
+    # Flag off: today's rule, unchanged (including REPLACE upserts).
+    (False, lambda c: c.upsert_entity(dict(ROW)), 0),
+    (False, lambda c: c.upsert_entity(dict(ROW), mode='Replace'), 0),
+    (False, lambda c: c.create_entity(dict(ROW)), 0),
+    # Flag on: a create cannot overwrite anything; an upsert needs the writer's proof.
+    (True, lambda c: c.create_entity(dict(ROW)), 0),
+    (True, lambda c: c.upsert_entity(dict(ROW)), 2),
+    (True, lambda c: c.upsert_entity(dict(ROW), mode='Replace'), 2),
+    (True, lambda c: c.create_entity(dict(ROW, personId='p1')), 2),
+])
+def test_upsert_exemption_needs_the_writers_proof_when_the_flag_is_on(wrapped, monkeypatch, enabled, call, expected):
+    monkeypatch.setenv('LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT', 'true' if enabled else 'false')
+    client, publishes = wrapped
+    call(client)
+    assert publishes == ['lib'] * expected
+
+
+def test_proven_upsert_is_exempt_even_with_the_flag_on(wrapped, monkeypatch):
+    monkeypatch.setenv('LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT', 'true')
+    client, publishes = wrapped
+    with scope.unowned_write():
+        client.upsert_entity(dict(ROW))
+    assert publishes == []
+
+
+@pytest.mark.parametrize('previous, previous_known, expected', [
+    (None, True, True),                       # new face: nothing owned is replaced
+    ({'personId': 'p1'}, True, False),        # existing assigned face
+    ({'rejected': True}, True, False),        # existing curated face
+    (None, False, False),                     # previous row never read: no proof
+])
+def test_unfenced_write_artifact_upsert_proves_ownership_from_the_row_it_read(world, monkeypatch, previous,
+                                                                              previous_known, expected):
+    monkeypatch.setenv('LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT', 'true')
+    table = Recorder(world[1])
+    previous_row = None if previous is None else face('f', **previous)
+    write_artifact(table, face('f'), previous=previous_row, previous_known=previous_known)
+    assert table.seen == [('upsert_entity', expected)]

@@ -1416,12 +1416,13 @@ class _InvalidatingTableClient:
             # New unowned upload faces aren't in the live index yet. Do not
             # force a million-face rebuild for every such insertion.
             unowned_insert = False
-            if self is face_table_client and name in ('upsert_entity', 'create_entity'):
-                entity = args[0] if args else kwargs.get('entity', {})
-                unowned_insert = library_revision_scope.unowned_face(entity)
-            elif self is face_table_client and library_revision_scope.active():
-                # The writer proved the replaced row and the new row are both unowned.
-                unowned_insert = True
+            if self is face_table_client:
+                if library_revision_scope.active():
+                    # The writer proved the replaced row and the new row are both unowned.
+                    unowned_insert = True
+                elif name in ('upsert_entity', 'create_entity'):
+                    entity = args[0] if args else kwargs.get('entity', {})
+                    unowned_insert = library_revision_scope.legacy_exempt(name, entity)
             revision_required = (PEOPLE_ASSIGNMENT_ENGINE == 'faiss' and partition
                                  and blob_service_client is not None and not unowned_insert)
             if revision_required:
