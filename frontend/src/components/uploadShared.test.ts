@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MB, getAdaptiveUploadProfile } from './browserAiShared';
+import { MB, getAdaptiveUploadProfile } from './uploadShared';
 
 const setConnection = (connection: Record<string, unknown> | undefined) => {
     Object.defineProperty(navigator, 'connection', { value: connection, configurable: true });

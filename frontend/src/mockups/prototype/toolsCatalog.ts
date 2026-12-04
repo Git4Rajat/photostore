@@ -1,19 +1,6 @@
-import type { BrowserProcessingAction } from '../../components/AppServicesProvider';
-
 /** The five jobs Tools is split into: tabs on a desktop, a list of pages on a phone. */
 export const TOOLS_SECTIONS = ['Health', 'Workbench', 'Repair', 'History', 'Diagnostics'] as const;
 export type ToolsSection = typeof TOOLS_SECTIONS[number];
-
-/** Plain step names -> the browser-processing actions AppServicesProvider runs, in pipeline order. */
-export const STEP_ACTIONS: Record<string, BrowserProcessingAction> = {
-    Preview: 'preview',
-    Thumbnails: 'thumbnails',
-    'Date & camera': 'exif',
-    'Text in photos': 'ocr',
-    Tags: 'vision',
-    Places: 'map',
-    Faces: 'faces',
-};
 
 export const INDEX_KINDS: Array<{ kind: string; title: string; note: string }> = [
     { kind: 'sort', title: 'Photo order', note: 'Sorting by date' },

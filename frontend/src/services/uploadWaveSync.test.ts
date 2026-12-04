@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PersistedUploadSession } from '../types/browserProcessing';
+import type { PersistedUploadSession } from '../types/uploadTypes';
 
 const mocks = vi.hoisted(() => ({
     open: vi.fn(),

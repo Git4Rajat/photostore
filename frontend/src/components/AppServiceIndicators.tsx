@@ -5,12 +5,12 @@
 // of the (much larger) provider component itself.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell as BellIcon, ChevronLeft as BackIcon, CloudUpload as UploadIcon, Link as LinkIcon, Mail as MailIcon, Pause as PauseIcon, RotateCw as RetryIcon, TriangleAlert as AlertIcon, Users as PeopleIcon } from 'lucide-react';
-import { formatMegabytesPerSecond } from './browserAiShared';
+import { formatMegabytesPerSecond } from './uploadShared';
 import { formatNotificationClock, formatNotificationTime } from '../services/notificationTime';
 import { getCachedSortThumb } from '../services/localSortIndex';
 import { thumbnailUrlForBlob } from '../services/mediaToken';
 import { resolveThumbnailAccessUrls } from '../services/thumbnailAccessCache';
-import type { AppNotification, NotificationKind } from '../types/browserProcessing';
+import type { AppNotification, NotificationKind } from '../types/uploadTypes';
 import { useAppServices } from './AppServicesProvider';
 import { useSwipeDismiss } from '../services/swipeDismiss';
 

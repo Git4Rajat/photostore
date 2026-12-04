@@ -1,7 +1,7 @@
 import { perf } from './perf';
 import { waveParentFor, recordWaveItemResolved, waveParentResolved, waveSelectionSession, waveFileBelongs, loadWaveOperation, retireWaveOperation, type Operation } from './uploadWaveOperations';
 import { sessionScope } from './sessionScope';
-import type { PersistedUploadFile, PersistedUploadSession } from '../types/browserProcessing';
+import type { PersistedUploadFile, PersistedUploadSession } from '../types/uploadTypes';
 import {
     abandonWaveShadowSession,
     discardWaveSession,

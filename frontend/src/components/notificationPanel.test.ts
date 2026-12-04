@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { groupByDay, latestProgressOnly, notificationKind } from './AppServiceIndicators';
-import type { AppNotification } from '../types/browserProcessing';
+import type { AppNotification } from '../types/uploadTypes';
 
 const note = (id: string, timestamp: number, extra: Partial<AppNotification> = {}): AppNotification => ({
     id, title: id, details: '', timestamp, unread: true, ...extra,

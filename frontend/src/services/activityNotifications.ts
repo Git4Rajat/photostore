@@ -1,5 +1,5 @@
 import { get, post } from './apiClient';
-import type { AppNotification } from '../types/browserProcessing';
+import type { AppNotification } from '../types/uploadTypes';
 
 // What the bell learns from the server (backend/routes/activity.py and
 // /api/upload-sessions/<id>/processing): shared albums someone opened, invites

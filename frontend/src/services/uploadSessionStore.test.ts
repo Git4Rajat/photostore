@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PersistedUploadSession } from '../types/browserProcessing';
+import type { PersistedUploadSession } from '../types/uploadTypes';
 import { UploadSessionStore, UPLOAD_CHECKPOINT_INTERVAL_MS } from './uploadSessionStore';
 
 const KEY = 'photostore.upload.session.v1';

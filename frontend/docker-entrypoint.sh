@@ -18,9 +18,6 @@ AZURE_AD_TENANT_ID="${APP_CONFIG_AZURE_AD_TENANT_ID:-}"
 AZURE_AD_CLIENT_ID="${APP_CONFIG_AZURE_AD_CLIENT_ID:-}"
 AZURE_AD_API_SCOPE="${APP_CONFIG_AZURE_AD_API_SCOPE:-}"
 AUTH_MODE="${APP_CONFIG_AUTH_MODE:-entra}"
-ARC_FACE_MODEL_URL="${APP_CONFIG_ARC_FACE_MODEL_URL:-/models/browser-ai/models/adaface/model.onnx}"
-ARC_FACE_WASM_PATH="${APP_CONFIG_ARC_FACE_WASM_PATH:-/models/browser-ai/runtime/}"
-PROCESSING_MODE="${APP_CONFIG_PROCESSING_MODE:-browser}"
 WAVE_EXECUTION=false
 if [ "${APP_CONFIG_UPLOAD_WAVE_EXECUTION_ENABLED:-false}" = "true" ]; then
   WAVE_EXECUTION=true
@@ -57,10 +54,7 @@ window.__APP_CONFIG__ = {
   azureAdClientId: "${AZURE_AD_CLIENT_ID}",
   azureAdApiScope: "${AZURE_AD_API_SCOPE}",
   authMode: "${AUTH_MODE}",
-  arcFaceModelUrl: "${ARC_FACE_MODEL_URL}",
-  arcFaceWasmPath: "${ARC_FACE_WASM_PATH}",
   buildTimestamp: "${BUILD_TS}",
-  processingMode: "${PROCESSING_MODE}",
   uploadWaveExecutionEnabled: ${WAVE_EXECUTION},
   browserUploadPreparation: ${UPLOAD_PREPARATION},
   uploadPreparationParallel: ${UPLOAD_PREPARATION_PARALLEL}
@@ -70,23 +64,12 @@ EOF
 # connect-src needs the real per-deployment backend origin -- API_BASE_URL
 # varies by environment (prod vs. test sandbox both use random Container Apps
 # FQDNs), so this is regenerated here rather than baked in at image build
-# time, same reasoning as env.js above. See csp.conf for the directives this
-# was verified against in a real browser (and for why script-src also needs
-# unpkg.com, and connect-src needs the data: scheme --
-# tesseract-core.wasm.js fetches its embedded wasm binary as a data: URI --
-# added alongside this).
+# time, same reasoning as env.js above.
 #
-# huggingface.co + *.hf.co: the manifest sets allowLocalModels: false for the
-# CLIP model (unlike AdaFace/YOLO, it isn't bundled under
-# /models/browser-ai/models/), so @xenova/transformers fetches it live from
-# HF's default remoteHost (huggingface.co) every time the Tools page's image
-# tagging/search warms up. Without both origins here that fetch is
-# CSP-blocked outright (confirmed via a live browser console capture). The
-# small JSON config/tokenizer files redirect same-origin
-# (huggingface.co/api/resolve-cache/...), but the large .onnx weight file
-# redirects off to HF's CDN on a *.hf.co subdomain (e.g. us.aws.cdn.hf.co) --
-# confirmed via `curl -I .../resolve/main/model_quantized.onnx` -- hence the
-# wildcard rather than just huggingface.co.
+# The page is sealed from the internet: no model, script, font or other asset
+# is fetched from a third-party origin, and no image data is sent to one. Only
+# this deployment's own backends and its own Azure storage are allowed. Never
+# add a CDN or model hub here; ship the asset in the image instead.
 # Scope Azure Blob Storage to this deployment's account when it is known
 # (STORAGE_ACCOUNT_NAME); the wildcard lets script exfiltrate to any account.
 if [ -n "${STORAGE_ACCOUNT_NAME:-}" ]; then
@@ -94,10 +77,7 @@ if [ -n "${STORAGE_ACCOUNT_NAME:-}" ]; then
 else
   BLOB_HOST="https://*.blob.core.windows.net"
 fi
-# unpkg.com serves any npm package, so only allow the exact pinned tesseract
-# paths (keep in sync with the tesseract.js / tesseract.js-core versions).
-UNPKG_SRC="https://unpkg.com/tesseract.js@v2.1.5/ https://unpkg.com/tesseract.js-core@v2.2.0/"
-CONNECT_SRC="wss://*.webpubsub.azure.com 'self' ${BLOB_HOST:-https://*.blob.core.windows.net} ${UNPKG_SRC:-https://unpkg.com/tesseract.js@v2.1.5/ https://unpkg.com/tesseract.js-core@v2.2.0/} https://tessdata.projectnaptha.com https://huggingface.co https://*.hf.co data: blob:"
+CONNECT_SRC="wss://*.webpubsub.azure.com 'self' ${BLOB_HOST:-https://*.blob.core.windows.net} data: blob:"
 if [ -n "$API_BASE_URL" ]; then
   CONNECT_SRC="${CONNECT_SRC} ${API_BASE_URL}"
 fi
@@ -140,7 +120,7 @@ if [ -n "$ARCHIVE_API_BASE_URL" ] && [ "$ARCHIVE_API_BASE_URL" != "$API_BASE_URL
 fi
 
 cat > /etc/nginx/csp.conf <<EOF
-add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' ${UNPKG_SRC}; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src ${IMG_SRC}; media-src 'self' blob: ${BLOB_HOST}; connect-src ${CONNECT_SRC}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'" always;
+add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src ${IMG_SRC}; media-src 'self' blob: ${BLOB_HOST}; connect-src ${CONNECT_SRC}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'" always;
 EOF
 
 # Refuse requests that did not come through Cloudflare, when a shared secret is

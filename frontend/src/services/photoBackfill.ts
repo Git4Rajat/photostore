@@ -10,7 +10,6 @@ export interface PhotoBackfillProgress {
 interface PhotoBackfillBatch extends PhotoBackfillProgress {
     complete: boolean;
     continuation: string | null;
-    processingMode?: 'browser' | 'backend' | 'both';
 }
 
 // Sequential, bounded requests keep a library-sized operation below HTTP
@@ -18,7 +17,7 @@ interface PhotoBackfillBatch extends PhotoBackfillProgress {
 export async function queuePhotoBackfill(
     steps: string[] | undefined,
     onProgress: (progress: PhotoBackfillProgress) => void,
-): Promise<PhotoBackfillProgress & { processingMode?: PhotoBackfillBatch['processingMode'] }> {
+): Promise<PhotoBackfillProgress> {
     const progress = { queued: 0, skipped: 0, failed: 0 };
     let continuation: string | null = null;
     try {
@@ -34,7 +33,7 @@ export async function queuePhotoBackfill(
             progress.failed += Number(batch.failed || 0);
             onProgress({ ...progress });
             // Older servers return a single full-library result.
-            if (batch.complete !== false) return { ...progress, processingMode: batch.processingMode };
+            if (batch.complete !== false) return { ...progress };
             if (!batch.continuation || batch.continuation === continuation) {
                 throw new Error('Backfill did not return an advancing continuation cursor');
             }

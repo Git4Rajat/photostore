@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
     toast: vi.fn(), navigate: vi.fn(), confirm: vi.fn(), getTools: vi.fn(), postTools: vi.fn(), postAdmin: vi.fn(), get: vi.fn(),
     route: { page: 'tools', params: {} as Record<string, string> },
-    start: vi.fn(),
 }));
 vi.mock('../store', () => ({
     useStore: () => ({ toast: mocks.toast, route: mocks.route, navigate: mocks.navigate, totalPhotos: 9000, libraryName: 'Verma family' }),
@@ -13,11 +12,9 @@ vi.mock('../store', () => ({
 vi.mock('../../../components/AppServicesProvider', () => ({
     useAppServices: () => ({
         activeJobs: [], clusteringActive: false, clusteringStatusLabel: '', ipworkActive: true, ipworkStatusLabel: 'Running · 214 left',
-        startBrowserProcessing: mocks.start, browserProcessingActive: false, browserAiModelState: { status: 'available' }, loadBrowserAiModel: vi.fn(),
     }),
 }));
 vi.mock('../../../services/apiClient', () => ({ get: mocks.get, getTools: mocks.getTools, postTools: mocks.postTools, postAdmin: mocks.postAdmin }));
-vi.mock('../../../config/appConfig', () => ({ getRuntimeConfig: () => ({ processingMode: 'backend' }) }));
 vi.mock('../../../components/shared/dialogs', () => ({ confirmDialog: mocks.confirm }));
 vi.mock('../components/WorkbenchGrid', () => ({
     default: ({ selection, onToggleSelect }: { selection: string[]; onToggleSelect: (id: string) => void }) => (
@@ -68,20 +65,19 @@ describe('Tools on a desktop', () => {
         expect(mocks.postTools).toHaveBeenCalledWith('/api/tools/indexes/rebuild/albums', {});
     });
 
-    it('switches tabs and disables the workbench button until something is selected', async () => {
+    it('shows the workbench grid with no browser re-run controls', () => {
         render(<ToolsPage />);
         fireEvent.click(screen.getByRole('tab', { name: 'Workbench' }));
-        const run = screen.getByRole('button', { name: /Re-run 2 steps on 0 photos/ }) as HTMLButtonElement;
-        expect(run.disabled).toBe(true);
-        fireEvent.click(screen.getByText(/photo a/));
-        expect((screen.getByRole('button', { name: 'Re-run 2 steps on 1 photo' }) as HTMLButtonElement).disabled).toBe(false);
+        expect(screen.getByText(/photo a/)).toBeTruthy();
+        expect(screen.queryByRole('button', { name: /Re-run/ })).toBeNull();
+        expect(screen.queryByText(/in this browser/i)).toBeNull();
     });
 
     it('opens the Workbench for a deep link', () => {
         mocks.route.params = { filenames: 'a.jpg,b.jpg' };
         render(<ToolsPage />);
         expect(screen.getByRole('tab', { name: 'Workbench' }).getAttribute('aria-selected')).toBe('true');
-        expect(screen.getByText('2 selected')).toBeTruthy();
+        expect(screen.getByText(/photo a \(2\)/)).toBeTruthy();
     });
 
     it('asks before a repair, says it cannot be stopped, and repeats the action on the confirm button', async () => {

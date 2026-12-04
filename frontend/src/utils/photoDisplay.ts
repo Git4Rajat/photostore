@@ -91,21 +91,6 @@ export const requiresBackendPreview = (filename: string): boolean => (
     BACKEND_PREVIEW_EXTENSIONS.has(getFileExtension(filename))
 );
 
-// A forced re-run of preview/thumbnail exists to replace a bad stored
-// preview/thumbnail blob (e.g. Tools > Force re-run after a RAW-preview bug
-// fix). Fetching "the current converted preview" mid-force-rerun fetches
-// exactly the bad blob being replaced -- in 'both' processing mode, that
-// fetch+resubmit finishes before ipworker's real (slower) regeneration, so it
-// re-locks the step to 'done' with the identical bad bytes and silently
-// discards the real fix. Skip that fetch whenever this pass is force-running
-// preview or thumbnail, so the real backend result is free to win.
-export const shouldSkipConvertedRawPreview = (
-    force: boolean,
-    effectiveSteps: Set<string> | null,
-): boolean => (
-    force && (!effectiveSteps || effectiveSteps.has('preview') || effectiveSteps.has('thumbnail'))
-);
-
 export const getMediaKind = (filename: string): MediaKind => {
     if (isVideoFilename(filename)) {
         return 'VIDEO';

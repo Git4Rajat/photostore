@@ -20,16 +20,8 @@ export interface AppConfig {
     azureAdClientId?: string;
     azureAdApiScope?: string;
     authMode?: string;
-    arcFaceModelUrl?: string;
-    arcFaceWasmPath?: string;
     buildTimestamp?: string;
-    /** Deploy-time processing mode: 'browser' (default, today's behavior) runs
-     * OCR/face/vision/geo only client-side; 'backend' skips client-side AI
-     * entirely and relies on the vision container; 'both' does both and
-     * whichever result lands first wins (see storage_utils._step_locked_done
-     * and the processing-lease claim in app.py). */
-    processingMode?: 'browser' | 'backend' | 'both';
-    /** Default-off upload preparation, independent of browser AI processing. */
+    /** Default-off upload preparation (hashing, preview and thumbnail on the device before upload). */
     browserUploadPreparation?: boolean;
     /** Prepare several photos at once on desktop-class devices (default on; false restores the old limits). */
     uploadPreparationParallel?: boolean;

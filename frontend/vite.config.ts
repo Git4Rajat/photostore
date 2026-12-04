@@ -1,43 +1,13 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-
-const projectRoot = path.dirname(fileURLToPath(import.meta.url));
-const tfjsCoreEntry = path.resolve(projectRoot, 'node_modules/@tensorflow/tfjs-core/dist/index.js');
-const tfjsConverterEntry = path.resolve(projectRoot, 'node_modules/@tensorflow/tfjs-converter/dist/index.js');
-const tfjsBackendCpuEntry = path.resolve(projectRoot, 'node_modules/@tensorflow/tfjs-backend-cpu/dist/index.js');
-const tfjsBackendWebglEntry = path.resolve(projectRoot, 'node_modules/@tensorflow/tfjs-backend-webgl/dist/index.js');
 
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    dedupe: [
-      '@tensorflow/tfjs-core',
-      '@tensorflow/tfjs-converter',
-      '@tensorflow/tfjs-backend-cpu',
-      '@tensorflow/tfjs-backend-webgl',
-    ],
     alias: [
       {
         find: 'jszip',
         replacement: 'jszip/dist/jszip.min.js',
-      },
-      {
-        find: /^@tensorflow\/tfjs-core$/,
-        replacement: tfjsCoreEntry,
-      },
-      {
-        find: /^@tensorflow\/tfjs-converter$/,
-        replacement: tfjsConverterEntry,
-      },
-      {
-        find: /^@tensorflow\/tfjs-backend-cpu$/,
-        replacement: tfjsBackendCpuEntry,
-      },
-      {
-        find: /^@tensorflow\/tfjs-backend-webgl$/,
-        replacement: tfjsBackendWebglEntry,
       },
     ],
   },
