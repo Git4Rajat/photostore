@@ -216,3 +216,61 @@ def test_default_preserves_unsorted_fake_and_point_read_path():
 def test_stream_config_requires_actual_bool(value):
     with pytest.raises(ValueError, match='cold_stream_embeddings must be a bool'):
         AssignmentConfig(cold_stream_embeddings=value)
+
+def readahead_assigner(faces, embeddings):
+    base = assigner(faces, embeddings)
+    base.config = AssignmentConfig(cold_stream_embeddings=True, cold_readahead=True)
+    return base
+
+
+def test_readahead_returns_the_same_rows_in_order_with_one_query_each():
+    count = 3000
+    faces = StreamTable(lambda: (face(f'{i:06d}') for i in range(count)))
+    embeddings = StreamTable(lambda: (embedding(f'{i:06d}') for i in range(count)))
+    rows = list(readahead_assigner(faces, embeddings)._cold_rows('u'))
+    assert [row['faceId'] for row in rows] == [f'{i:06d}' for i in range(count)]
+    assert len(faces.queries) == len(embeddings.queries) == 1
+    assert not faces.reads and not embeddings.reads
+
+
+def test_readahead_buffer_is_bounded_while_the_consumer_waits():
+    import threading, time
+    from faiss_assignment import _readahead
+    pulled = []
+
+    def source():
+        for i in range(100000):
+            pulled.append(i)
+            yield i
+
+    stream = _readahead(source(), limit=50)
+    assert next(stream) == 0
+    time.sleep(0.5)
+    assert len(pulled) <= 50 + 3
+    stream.close()
+    time.sleep(0.5)
+    settled = len(pulled)
+    time.sleep(0.5)
+    assert len(pulled) == settled
+    assert not any(t.name == 'cold-readahead' and t.is_alive() for t in threading.enumerate())
+
+
+def test_readahead_reraises_source_errors_after_the_rows_before_them():
+    from faiss_assignment import _readahead
+
+    def source():
+        yield 1
+        yield 2
+        raise HttpResponseError('page failed')
+
+    stream = _readahead(source())
+    assert [next(stream), next(stream)] == [1, 2]
+    with pytest.raises(HttpResponseError):
+        next(stream)
+
+
+def test_readahead_does_not_scan_embeddings_for_an_empty_face_partition():
+    faces = StreamTable([])
+    embeddings = StreamTable(lambda: (embedding(f'{i:06d}') for i in range(10)))
+    assert list(readahead_assigner(faces, embeddings)._cold_rows('u')) == []
+    assert embeddings.queries == []
