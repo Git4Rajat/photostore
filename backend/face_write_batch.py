@@ -3,7 +3,7 @@
 Transactions are per table/partition, never cross-table atomic. Failure leaves
 the filename lookup unqualified; callers retain their normal recovery path.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 import os
 import time
@@ -34,7 +34,7 @@ def defers_writes(table):
 
 @contextmanager
 def face_write_batch(use, guard):
-    token = _ACTIVE.set({'tables': {}, 'guard': guard, 'pending': [],
+    token = _ACTIVE.set({'tables': {}, 'guard': guard, 'pending': [], 'owned': set(),
                          'consolidate_reads': read_consolidation_enabled()} if use else None)
     try:
         yield
@@ -67,6 +67,9 @@ def enqueue(table, entity, fence, previous, previous_known):
             raise StaleProcessingResult('Face batch requires genuine artifact ETags')
         operation = ('update', row, dict(mode=UpdateMode.REPLACE, etag=etag,
                                       match_condition=MatchConditions.IfNotModified))
+    import library_revision_scope
+    if not library_revision_scope.write_is_unowned(previous, row):
+        batch['owned'].add((id(table), row['RowKey']))
     bucket = batch['tables'].setdefault((id(table), row['PartitionKey']), [table, {}])[1]
     if row['RowKey'] in bucket:
         raise ValueError('Duplicate face artifact in one publication batch')
@@ -109,7 +112,13 @@ def flush():
             batch['guard']()  # Filename writer must still own its live lease.
             current_fence().check()
             started = time.monotonic()
-            try: table.submit_transaction(page)
+            # Unowned-only pages need no library revision (see library_revision_scope).
+            import library_revision_scope
+            exempt = library_revision_scope.enabled() and not any((id(table), op[1]['RowKey']) in batch['owned']
+                                                                   for op in page)
+            try:
+                with (library_revision_scope.unowned_write() if exempt else nullcontext()):
+                    table.submit_transaction(page)
             except Exception:
                 metrics.add(face_write_batch_errors=1)
                 raise

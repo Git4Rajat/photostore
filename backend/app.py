@@ -45,6 +45,7 @@ import password_auth
 import email_utils
 import library_utils
 from index_ownership import catalog_publisher
+import library_revision_scope
 import processing_diagnostics
 from index_publication import serialize_catalog
 import automatic_index_updates
@@ -1417,11 +1418,10 @@ class _InvalidatingTableClient:
             unowned_insert = False
             if self is face_table_client and name in ('upsert_entity', 'create_entity'):
                 entity = args[0] if args else kwargs.get('entity', {})
-                unowned_insert = (isinstance(entity, dict) and not entity.get('personId')
-                                  and not entity.get('rejected')
-                                  and str(entity.get('reviewStatus') or '').lower() in ('', 'suspicious')
-                                  and not entity.get('confirmedByUser')
-                                  and not entity.get('assignedByPropagation'))
+                unowned_insert = library_revision_scope.unowned_face(entity)
+            elif self is face_table_client and library_revision_scope.active():
+                # The writer proved the replaced row and the new row are both unowned.
+                unowned_insert = True
             revision_required = (PEOPLE_ASSIGNMENT_ENGINE == 'faiss' and partition
                                  and blob_service_client is not None and not unowned_insert)
             if revision_required:

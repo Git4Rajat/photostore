@@ -101,6 +101,9 @@ param uploadMaxReplicas int = 2
 @maxValue(16)
 param visionModelThreads int = 1
 
+@description('Skip the library source-revision publication for face writes whose replaced row and new row are both unowned (LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT). Today every upload face batch changes the revision, which invalidates the live FAISS checkpoint and any carried-forward wave baseline. Assigned, curated or rejected faces still publish. Default false: no behaviour change.')
+param libraryRevisionUnownedFaceWritesExempt bool = false
+
 @description('Enable qualified wave execution after certificate seeding; fresh installs use deploy/fresh_wave.py.')
 param enableWaveExecution bool = true
 @description('Enroll newly created empty libraries only. Existing libraries never change ownership.')
@@ -598,6 +601,7 @@ resource indexPush 'Microsoft.SignalRService/webPubSub@2024-03-01' = if (enableI
 
 // Shared backend/worker environment variables.
 var backendEnv = [
+  { name: 'LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT', value: libraryRevisionUnownedFaceWritesExempt ? 'true' : 'false' }
   { name: 'SEMANTIC_TEXT_EMBEDDING_ENABLED', value: semanticTextEmbeddingEnabled ? 'true' : 'false' }
   { name: 'UPLOAD_WAVE_BOOTSTRAP_PENDING', value: waveBootstrapPending ? 'true' : 'false' }
   { name: 'UPLOAD_WAVE_EXECUTION_ENABLED', value: enableWaveExecution ? 'true' : 'false' }
