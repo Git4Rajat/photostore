@@ -132,6 +132,34 @@ def test_live_face_prefetch_replaces_per_face_point_reads_without_changing_assig
         assert faces <= set(reads)
 
 
+def test_embedding_prefetch_replaces_side_table_point_reads_without_changing_assignments(monkeypatch):
+    expected = oracle()
+    counts, snapshots_by_mode = {}, {}
+    for enabled in ('false', 'true'):
+        monkeypatch.setenv('WAVE_CLUSTER_EMBEDDING_PREFETCH_ENABLED', enabled)
+        assignment.invalidate()
+        h, snapshots, store, frozen, leases = setup()
+        # Move every live embedding to the side table: the live row keeps none inline.
+        moved = 0
+        for (partition, key), row in list(h.faces.rows.items()):
+            if row.get('embedding') not in (None, '', [], '[]'):
+                h.embeddings.upsert_entity(dict(PartitionKey=partition, RowKey=key, embedding=row['embedding']))
+                h.faces.rows[partition, key] = dict(row, embedding='')
+                moved += 1
+        assert moved
+        reads = []
+        original = h.embeddings.get_entity
+        def get_entity(partition_key, row_key, original=original, reads=reads):
+            reads.append(row_key)
+            return original(partition_key, row_key)
+        monkeypatch.setattr(h.embeddings, 'get_entity', get_entity)
+        execute(h, snapshots, store, frozen, leases, page_size=128)
+        counts[enabled] = len(reads)
+        snapshots_by_mode[enabled] = comparable(assignment_snapshot(h))
+    assert counts['true'] < counts['false']
+    assert snapshots_by_mode['true'] == snapshots_by_mode['false']
+
+
 def test_prefetched_face_edit_still_rejects_the_conditional_write(monkeypatch):
     h, snapshots, store, frozen, leases = setup()
     target = snapshots[0]['RowKey']

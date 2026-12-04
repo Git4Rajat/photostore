@@ -435,6 +435,38 @@ def _prefetch_live_faces(assigner, library, journal, faces, guard):
     return live
 
 
+def _inline_embedding_missing(face):
+    value = face.get('embedding')
+    return value is None or value == '' or value == [] or value == '[]'
+
+
+@processing_diagnostics.wave_phase('curation_prefetch')
+def _prefetch_embeddings(assigner, library, live, guard):
+    """Batch-read the embedding rows that `_apply` would otherwise fetch one point read per face.
+
+    Only faces whose own row carries no inline embedding need the side table, exactly the case
+    `FaissAssigner._embedding` falls back on. Absent rows map to None, matching that fallback.
+    """
+    if (assigner.embedding_table is None
+            or os.getenv('WAVE_CLUSTER_EMBEDDING_PREFETCH_ENABLED', 'true').lower() not in ('true', '1', 'yes')):
+        return {}
+    keys = [key for key, row in live.items() if row is not None and _inline_embedding_missing(row)]
+    if len(keys) < 2:
+        return {}
+    guard.check()
+    rows = read_entities(assigner.embedding_table, library, keys, workers=4)
+    guard.check()
+    return {key: (row.get('embedding') if row is not None else None) for key, row in rows.items()}
+
+
+def _frozen_comparison_embedding(assigner, library, live, observed):
+    """The live face's embedding, from the page prefetch when it holds one."""
+    fetched = (observed or {}).get('embeddings')
+    if fetched is not None and live['RowKey'] in fetched and _inline_embedding_missing(live):
+        return assigner._embedding(library, dict(live, embedding=fetched[live['RowKey']]))
+    return assigner._embedding(library, live)
+
+
 @processing_diagnostics.wave_phase('assignment_persistence')
 @source_change
 def _apply(assigner, library, face, decision, decision_id, guard, wave_id, observed=None):
@@ -455,7 +487,7 @@ def _apply(assigner, library, face, decision, decision_id, guard, wave_id, obser
         if live.get(key) != face.get(key):
             raise ValueError('Frozen face source or curation changed')
     if decision['outcome']=='curated':
-        actual=assigner._embedding(library,live)
+        actual=_frozen_comparison_embedding(assigner,library,live,observed)
         frozen=_vector(face.get('embedding'))
         if actual is None or frozen is None or not (actual==frozen).all():
             raise ValueError('Frozen face embedding changed')
@@ -473,7 +505,7 @@ def _apply(assigner, library, face, decision, decision_id, guard, wave_id, obser
         if current != expected:
             raise ValueError('Preserved face ownership changed')
         return
-    actual = assigner._embedding(library, live)
+    actual = _frozen_comparison_embedding(assigner, library, live, observed)
     frozen = _vector(face.get('embedding'))
     if actual is None or frozen is None or not (actual == frozen).all():
         raise ValueError('Frozen face embedding changed')
@@ -629,6 +661,7 @@ def run_frozen_assignment(store, wave, assigner, inputs, check, *, page_size=128
                     workspace.db.commit()
                     page = list(page)
                     prefetched = _prefetch_live_faces(assigner, store.library, journal, page, guard)
+                    embeddings = _prefetch_embeddings(assigner, store.library, prefetched, guard)
                     with wave_assignment_coverage(store.library, assigner.face_table,
                             assigner.person_table, guard.check, max_faces=page_size):
                         for position, face in page:
@@ -645,6 +678,8 @@ def run_frozen_assignment(store, wave, assigner, inputs, check, *, page_size=128
                                     or decision.get('position') != position or decision.get('previousDigest') != chain):
                                 raise ValueError('Decision is bound to another frozen face')
                             observed = {'face': prefetched[face['RowKey']]} if face['RowKey'] in prefetched else {}
+                            if embeddings:
+                                observed['embeddings'] = embeddings
                             decision = _curation_override(journal,position,assigner,store.library,face,decision,guard,observed)
                             identity = digest(decision)
                             if not journal.applied(position, identity):
