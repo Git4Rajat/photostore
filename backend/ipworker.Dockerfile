@@ -59,6 +59,18 @@ COPY backend/requirements-ipworker.txt ./
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --require-hashes --no-deps --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-ipworker.txt
 
+# CLIP weights (open_clip, ~600 MB cache) baked into the image. Without this the
+# worker fetched them from huggingface.co on every scale-from-zero and did not
+# start polling ipwork until that finished: 393-2,280 s on forenklad2 on
+# 2026-12-04, during which the replica was billed as active. The second command
+# re-loads them with the hub offline, so a build that did not cache the exact
+# checkpoint fails here instead of at runtime (vision_utils._load_model swallows
+# load errors and silently falls back to hash embeddings). Keep the defaults in
+# step with OPENCLIP_MODEL / OPENCLIP_PRETRAINED in vision_utils.py.
+RUN python -c "import open_clip; open_clip.create_model_and_transforms('ViT-B-32-quickgelu', pretrained='openai'); open_clip.get_tokenizer('ViT-B-32-quickgelu')" && \
+    HF_HUB_OFFLINE=1 python -c "import open_clip; open_clip.create_model_and_transforms('ViT-B-32-quickgelu', pretrained='openai'); open_clip.get_tokenizer('ViT-B-32-quickgelu')"
+ENV HF_HUB_OFFLINE=1
+
 # Weight downloads sit above the source COPYs below so a code-only change
 # reuses these cached layers instead of re-fetching ~270 MB per build.
 # Same .onnx weights the frontend ships (frontend/public/models/browser-ai),
