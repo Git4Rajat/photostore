@@ -922,3 +922,76 @@ def test_sort_index_deltas_present_fails_open_when_storage_cannot_be_listed(monk
         def get_container_client(self, _): raise RuntimeError('down')
     monkeypatch.setitem(storage_utils._CTX, 'blob_service_client', _Broken())
     assert storage_utils.sort_index_deltas_present('lib-D', 3) is True
+
+
+# --- wave incremental publish (sort/access merge instead of full scan) --------
+
+def _stored_rows(kind, user):
+    load = storage_utils._load_sort_index_blob if kind == 'sort' else storage_utils._load_access_index_blob
+    return sorted(load(user).rows, key=lambda r: r['RowKey'])
+
+
+@pytest.mark.parametrize('kind', ['sort', 'access'])
+def test_wave_merge_equals_full_rebuild(sort_ctx, monkeypatch, kind):
+    table, dirty_table, _ = sort_ctx
+    monkeypatch.setattr(storage_utils, 'WAVE_INCREMENTAL_PUBLISH', True)
+    refresh = getattr(storage_utils, f'refresh_user_{kind}_index')
+    for name in ('a.jpg', 'b.jpg', 'c.jpg'):
+        _seed_row(table, 'lib-W', name, rating=1, thumbnail_status='done')
+    refresh('lib-W', source_version='v1', force_full=True)
+
+    # A wave writes without any dirty marking: change one row, add one, delete one.
+    _seed_row(table, 'lib-W', 'b.jpg', rating=7, thumbnail_status='done')
+    _seed_row(table, 'lib-W', 'd.jpg', rating=3, thumbnail_status='done')
+    _seed_row(table, 'lib-W', 'c.jpg', rating=1, processing_state='deleted')
+    storage_utils.mark_wave_members_dirty('lib-W', ['b.jpg', 'c.jpg', 'd.jpg'])
+
+    assert storage_utils.wave_rows_index_force_full('lib-W', kind) is False
+    fetched = []
+    real = table.get_entity
+    table.get_entity = lambda partition_key, row_key: (fetched.append(row_key), real(partition_key, row_key))[1]
+    refresh('lib-W', source_version='v2', force_full=False)
+    assert sorted(fetched) == ['b.jpg', 'c.jpg', 'd.jpg']  # a.jpg was carried over, not re-read
+    merged = _stored_rows(kind, 'lib-W')
+    manifest = (storage_utils._load_sort_index_manifest if kind == 'sort'
+                else storage_utils._load_access_index_manifest)('lib-W')
+    assert manifest['incrementalStreak'] == 1
+    assert not storage_utils._get_dirty_search_index_filenames('lib-W', kind)  # acknowledged
+
+    table.get_entity = real
+    refresh('lib-W', source_version='v3', force_full=True)
+    assert _stored_rows(kind, 'lib-W') == merged
+    full_manifest = (storage_utils._load_sort_index_manifest if kind == 'sort'
+                     else storage_utils._load_access_index_manifest)('lib-W')
+    assert 'incrementalStreak' not in full_manifest
+
+
+def test_wave_publish_stays_full_when_disabled_empty_or_streak_capped(sort_ctx, monkeypatch):
+    table, _, _ = sort_ctx
+    _seed_row(table, 'lib-W', 'a.jpg', rating=1)
+    storage_utils.refresh_user_sort_index('lib-W', source_version='v1', force_full=True)
+    storage_utils._mark_search_index_dirty_filenames('lib-W', ['a.jpg'], kinds=('sort',))
+
+    assert storage_utils.wave_rows_index_force_full('lib-W', 'sort') is True  # flag off by default
+    monkeypatch.setattr(storage_utils, 'WAVE_INCREMENTAL_PUBLISH', True)
+    assert storage_utils.wave_rows_index_force_full('lib-W', 'sort') is False
+    assert storage_utils.wave_rows_index_force_full('lib-W', 'access') is True  # no access artifact yet
+    assert storage_utils.wave_rows_index_force_full('lib-X', 'sort') is True  # no artifact / nothing dirty
+
+    monkeypatch.setattr(storage_utils, 'WAVE_INCREMENTAL_MAX_STREAK', 2)
+    for version in ('v2', 'v3'):
+        storage_utils._mark_search_index_dirty_filenames('lib-W', ['a.jpg'], kinds=('sort',))
+        assert storage_utils.wave_rows_index_force_full('lib-W', 'sort') is False
+        storage_utils.refresh_user_sort_index('lib-W', source_version=version, force_full=False)
+    storage_utils._mark_search_index_dirty_filenames('lib-W', ['a.jpg'], kinds=('sort',))
+    assert storage_utils.wave_rows_index_force_full('lib-W', 'sort') is True  # streak reached the cap
+
+
+def test_mark_wave_members_dirty_is_durable_and_off_by_default(sort_ctx, monkeypatch):
+    _, dirty_table, _ = sort_ctx
+    storage_utils.mark_wave_members_dirty('lib-W', ['a.jpg'])
+    assert not dirty_table.rows
+    monkeypatch.setattr(storage_utils, 'WAVE_INCREMENTAL_PUBLISH', True)
+    storage_utils.mark_wave_members_dirty('lib-W', ['a.jpg'])
+    assert storage_utils._get_dirty_search_index_filenames('lib-W', 'sort') == {'a.jpg'}
+    assert storage_utils._get_dirty_search_index_filenames('lib-W', 'access') == {'a.jpg'}

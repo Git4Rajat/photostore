@@ -155,21 +155,31 @@ class CatalogPublisher:
             aliases = [(su._lexical_index_container_name(),result['blobName'])]
             outputs = {pair:str(self.raw(*pair).get_blob_properties().etag) for pair in aliases}
         else:
-            aliases = self._aliases(scope)
+            plan = su.wave_search_delta_plan(library) if scope == 'search' else None
+            aliases = self._aliases(scope) if plan is None else plan['aliases']
             guard = BuildGuard(self.raw, aliases, self.check)
             with guarded_publication(guard):
-                if scope == 'search':
+                if scope == 'search' and plan is not None:
+                    # Incremental: one search-database delta plus summaries (see
+                    # storage_utils.wave_search_delta_plan); the full build is the fallback.
+                    result=su.wave_search_delta_publish(library,plan)
+                elif scope == 'search':
                     if su.LEXICAL_BUILD_HOOK is None:
                         raise RuntimeError('Streaming search publisher is not configured')
                     result=su.LEXICAL_BUILD_HOOK(library,source_version=obligation)
                 else:
                     options=dict(source_version=obligation)
-                    if scope in ('sort','access','people','vector'):
+                    if scope in ('sort','access'):
+                        # Merge the wave's recorded member filenames into the previous artifact
+                        # when safe (see storage_utils.wave_rows_index_force_full).
+                        options['force_full']=su.wave_rows_index_force_full(library,scope)
+                    elif scope in ('people','vector'):
                         options['force_full']=True
                     result=getattr(su,f'refresh_user_{scope}_index')(library,**options)
                 if result is None:
                     raise RuntimeError(f'Required publisher produced no artifact (scope={scope})')
-                if set(guard.outputs) != set(aliases):
+                required = plan['required'] if plan is not None else set(aliases)
+                if not required <= set(guard.outputs) or not set(guard.outputs) <= set(aliases):
                     raise RuntimeError('Publisher did not commit every required artifact')
             outputs = guard.outputs
         proof = dict(schemaVersion=1,libraryId=library,waveId=self.wave_id,scope=scope,
