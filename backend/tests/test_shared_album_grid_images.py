@@ -28,7 +28,7 @@ def test_album_payload_lists_a_grid_url_only_for_photos_that_have_one(share, mon
 
 
 def test_grid_urls_are_signed_like_thumbnails_with_a_proxy_fallback(monkeypatch):
-    def sign(container, blob, download_filename=None):
+    def sign(container, blob, download_filename=None, content_type=None):
         if blob.startswith('grid/') and container == 'broken':
             raise RuntimeError('no signing key')
         return f'https://sas/{container}/{blob}', None

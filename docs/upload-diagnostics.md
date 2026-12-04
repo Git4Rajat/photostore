@@ -128,6 +128,18 @@ time and may cross the requested period boundary. Upload and vision are separate
 stages, often handling the same source bytes; their volumes must not be added
 and called distinct uploaded data.
 
+### Baseline shadow check (diagnostic)
+
+With `WAVE_CLUSTER_BASELINE_SHADOW_ENABLED=true` (default off; needs the checkpoint share), a finished
+wave writes a fingerprint of its end-state baseline to `<share>/baseline-shadow/` with the library's
+lease revision token (`cluster_baseline_shadow_saved`: `faces`, `people`, `milliseconds`). The next
+wave still does its normal full capture, then emits `cluster_baseline_shadow` with `outcome`:
+`match`, `mismatch` (with `candidates_/people_` `only_recorded`, `only_captured`, `differing`
+counts), `token_changed` (expected after any foreground or assignment write), `no_record` or `error`.
+`match` on unchanged tokens is the evidence the carry-forward baseline design needs; any `mismatch`
+means a library change that publishes no revision. It adds O(library) CPU per wave, so use it on
+test environments only. See docs/clustering-carry-forward-baseline-design.md.
+
 ### Wave clustering cost attribution
 
 `run_cluster_release` emits one `cluster_wave_summary` and bounded

@@ -20,6 +20,7 @@ import tempfile
 
 import processing_diagnostics
 import processing_metrics
+import wave_baseline_shadow
 
 from azure.core import MatchConditions
 from azure.core.exceptions import ResourceNotFoundError, ResourceExistsError
@@ -643,6 +644,8 @@ def run_frozen_assignment(store, wave, assigner, inputs, check, *, page_size=128
                     processing_metrics.add(cluster_resume_misses=1)
                     header = journal.prepare(workspace, inputs, assigner, binding,
                         getattr(library_guard, 'checkpoint_revision', None))
+                    wave_baseline_shadow.check_capture(config, store.library, wave['waveId'],
+                                                       library_guard, workspace)
                     guard.check()
                     runtime = LiveFaceIndex(directory + '/runtime', config=config.index_config,
                         candidates=config.candidates, nprobe=config.nprobe,
@@ -710,6 +713,8 @@ def run_frozen_assignment(store, wave, assigner, inputs, check, *, page_size=128
                         raise AssignmentYield('Cluster assignment checkpointed for continuation')
                     materialized = False
                 guard.check()
+                wave_baseline_shadow.record_end_state(config, store.library, wave['waveId'],
+                                                      library_guard, workspace)
                 return journal.finish(header, chain)
             finally:
                 if runtime is not None:

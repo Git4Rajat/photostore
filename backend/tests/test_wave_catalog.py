@@ -37,7 +37,7 @@ class Blobs:
                 props=self.get_blob_properties()
                 if kw.get('etag') and kw['etag']!=props.etag:raise ResourceModifiedError('changed')
                 data=service.rows[container,blob][0]
-                return SimpleNamespace(readall=lambda:data,chunks=lambda:iter([data]))
+                return SimpleNamespace(readall=lambda:data,chunks=lambda:iter([data]),readinto=lambda handle:handle.write(data))
         return Blob()
 
 
@@ -420,3 +420,37 @@ def test_full_embedding_build_preserves_original_guarded_upload_error(full_embed
             getattr(su, f'refresh_user_{scope}_index')('u', source_version='failed')
     assert caught.value is error
     assert aliases[1] not in guard.outputs
+
+
+def test_incremental_search_publishes_one_delta_and_matches_a_full_build(world,monkeypatch):
+    import app,search_db
+    from test_wave_recovery import RuntimeTable
+    store,wave,leases,owner,blobs,check=world
+    metadata,dirty=RuntimeTable(),FakeTable()
+    monkeypatch.setitem(su._CTX,'metadata_table_client',metadata)
+    monkeypatch.setitem(su._CTX,'search_index_dirty_table_client',dirty)
+    monkeypatch.setattr(su,'LEXICAL_BUILD_HOOK',app._streaming_lexical_build)
+    monkeypatch.setattr(su,'SEARCH_SUMMARY_REFRESH_HOOK',app._refresh_library_summaries)
+    def photo(name,**extra):
+        return dict(PartitionKey='u',RowKey=name,uploadDate='2026-12-01T10:00:00+00:00',processing_state='complete',
+                    anonymousImageId=name*3,**extra)
+    for name in ('a.jpg','b.jpg'):metadata.create_entity(photo(name,tags='["sky"]'))
+    publisher=CatalogPublisher(store,wave['waveId'],su,check)
+    with execution_scope(leases,owner,store,check):
+        assert publisher.publish('search','b'*64)  # first publish: no base yet, so the full build
+        full_outputs=len(json.loads(store._get(f"publication!{wave['waveId']}!"+'b'*64)['payload'])['outputs'])
+        monkeypatch.setattr(su,'WAVE_INCREMENTAL_PUBLISH',True)
+        metadata.create_entity(photo('c.jpg',tags='["tree"]'))
+        su.mark_wave_members_dirty('u',['c.jpg'])
+        plan=su.wave_search_delta_plan('u')
+        assert plan and plan['names']==1
+        assert publisher.publish('search','c'*64)
+    proof=json.loads(store._get(f"publication!{wave['waveId']}!"+'c'*64)['payload'])
+    names={output['blob'] for output in proof['outputs']}
+    assert len(proof['outputs'])<full_outputs  # no base database, listing or lexical manifest rewrite
+    manifest=search_db.load_manifest('u')
+    assert manifest['deltaSeq']==1
+    assert search_db.open_database('u').all_filenames()=={'a.jpg','b.jpg','c.jpg'}
+    assert not su._get_dirty_search_index_filenames('u','lexical')  # acknowledged by the delta
+    # Nothing dirty -> no plan -> the full build is used.
+    assert su.wave_search_delta_plan('u') is None

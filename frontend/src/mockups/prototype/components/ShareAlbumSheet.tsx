@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { albumDisplayName } from '../../../utils/albumName';
 import { CopyGlyph as CopyIcon, LinkGlyph as LinkIcon, LockGlyph as LockIcon, RefreshGlyph as RefreshIcon } from './RedesignIcons';
 import { BottomSheet } from './BottomSheet';
 import { useStore } from '../store';
@@ -79,7 +80,7 @@ export const ShareAlbumSheet: React.FC<{
         }
         // Dropping the code opens the album to anyone with the link, so it asks first.
         const ok = await confirmDialog({
-            title: `Remove the access code from “${album.name}”?`,
+            title: `Remove the access code from “${albumDisplayName(album.name)}”?`,
             message: 'Anyone with the link will be able to see the photos without a code.',
             confirmLabel: 'Remove code',
             danger: true,
@@ -105,7 +106,7 @@ export const ShareAlbumSheet: React.FC<{
     const codeOn = Boolean(album.hasAccessCode || code);
 
     return (
-        <BottomSheet open={open} onClose={onClose} title={`Share “${album.name}”`}>
+        <BottomSheet open={open} onClose={onClose} title={`Share “${albumDisplayName(album.name)}”`}>
             <div className="pt-share">
                 <div className="pt-share-row">
                     <LinkIcon className="pt-share-icon accent" aria-hidden="true" />

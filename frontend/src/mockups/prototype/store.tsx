@@ -28,6 +28,7 @@ import type { LibraryMember, PendingInvite, ReceivedInvite } from '../../service
 import type { PersonFace } from '../../types/people';
 import { isNamedLabel } from '../../utils/people';
 import { plural } from '../../utils/format';
+import { albumDisplayName } from '../../utils/albumName';
 import { captureWallClock } from '../../utils/captureDate';
 import { isLiveClipName, isLiveStillName, liveBaseStem, listJustUploaded, removeJustUploaded, settleJustUploaded, subscribeJustUploaded, type JustUploadedEntry } from '../../services/justUploaded';
 import type { Photo as BackendPhoto } from '../../types/uiTypes';
@@ -2363,7 +2364,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 });
             }
             invalidateLocalAlbumsIndex();
-            const done = pendingToast(`Adding ${ids.length} to “${album?.name ?? 'album'}”…`);
+            const done = pendingToast(`Adding ${ids.length} to “${albumDisplayName(album?.name) || 'album'}”…`);
             // Returned so a caller adding several chunks can await each one: the server
             // read-modify-writes the album row, so concurrent adds overwrite each other.
             return post<{ success?: boolean; added?: string[]; errors?: string[]; album?: Album }>(
@@ -2386,7 +2387,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                     }
                     if (deleted()) return;
                     publishLibraryChange('album-photos-added', ['albums'], { itemCount: ids.length });
-                    toast(`Added ${ids.length} to “${res?.album?.name ?? album?.name ?? 'album'}”`);
+                    toast(`Added ${ids.length} to “${albumDisplayName(res?.album?.name ?? album?.name) || 'album'}”`);
                     // Reconcile with the server (cover, ordering). The cache is
                     // already seeded above, so this refresh never shows a spinner.
                     void openAlbum(albumId);
