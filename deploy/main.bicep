@@ -49,13 +49,13 @@ param emailDataLocation string = 'Europe'
 param processingMode string = 'backend'
 
 @description('Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest.')
-param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:4a4fb8924ee3234a6cb43540a55d4665539400c8d9e6f400d15beeeedd45c0d7'
+param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:7c4f0e2e399c3eed6cea21de8e701d0c917a26ca001d0dbeb0c163bc6ea3d126'
 
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
-param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:3ec1c6727b3e7e39ceeedc93193489433be425e4b4de53ddc6b61e077a050287'
+param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:a61f0dee6a933ddd2ec2a954373b4be69dbf364469b7f6a2a33f858c9eb485da'
 
 @description('Public vision (server-side image processing) image. Only pulled/deployed when processingMode is "backend" or "both". Same digest-pinning guidance as coreImage applies.')
-param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:a8092ab703dbde0e7c9d28f893b12f5dbde66b40d5e476052dddaabb90976b3d'
+param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:ed8882066ef59b2cd9a59eca53dcaba8b1466619c9e2bead8d0ebd784ca46af9'
 
 @description('Quota in GiB for the dedicated clustering FAISS checkpoint SMB share. Local SQLite/work files remain on ephemeral storage.')
 @minValue(1)
@@ -100,16 +100,19 @@ param uploadMaxReplicas int = 2
 @maxValue(16)
 param visionModelThreads int = 1
 
+@description('Skip the library source-revision publication for face writes whose replaced row and new row are both unowned (LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT). Today every upload face batch changes the revision, which invalidates the live FAISS checkpoint and any carried-forward wave baseline. Assigned, curated or rejected faces still publish. Default false: no behaviour change.')
+param libraryRevisionUnownedFaceWritesExempt bool = false
+
 @description('Enable qualified wave execution after certificate seeding; fresh installs use deploy/fresh_wave.py.')
 param enableWaveExecution bool = true
 @description('Enroll newly created empty libraries only. Existing libraries never change ownership.')
 param enableNewWaveLibraries bool = true
 @description('Exact-image capability ID. Fresh wave activation requires the seeded release certificate; never leave empty.')
-param waveCapabilityId string = 'ab6f9d53acc1fcb7760b73e37a98630117fe74df0440f8e51c0a89e1e5643050'
+param waveCapabilityId string = '8eb24ddd3f4fb8ae36c794e810b5d765966e4f7461e1985919e9ee47095669b3'
 @description('Earlier release certificates this release may replace in place (set by the release pin job).')
-param waveCompatibleCapabilities string = 'bcb43b6095b69678fd753feb0b635ba177200a11a7404f387df2e208887a443e,c81efbac48fa60db316509e750033ac0fda0a5cac47040c990d879e316636f79,a85e66f2d8414938f981fe929a6ff12521eb9f9f70cee937a097f3e300da04ed,8e74d205a0077bb724a269cb3adbf5bf24134ba40a08fddc238010f91ce7fed7,4ae7540ca717859ce48dfd682d8810aecef9ce2bdaa2731ee83b7c5b26702867,068c935a6f1e896d0afab944a2fddfbb4a0d4a5bc948200a2c3995f3bc72b32b,b1116947eb60991a9c1015cadd850d97fff746aaddf9edfd782028313848891d,c91b9d9229ac155b5becf0f190da72c27bba5508681c02616614b08040a8377e'
+param waveCompatibleCapabilities string = 'fb969e54652457ebfdc0cdde0c512d270dec59812a6c516cdfe047e3a2c6f2ef,ab6f9d53acc1fcb7760b73e37a98630117fe74df0440f8e51c0a89e1e5643050,bcb43b6095b69678fd753feb0b635ba177200a11a7404f387df2e208887a443e,c81efbac48fa60db316509e750033ac0fda0a5cac47040c990d879e316636f79,a85e66f2d8414938f981fe929a6ff12521eb9f9f70cee937a097f3e300da04ed,8e74d205a0077bb724a269cb3adbf5bf24134ba40a08fddc238010f91ce7fed7,4ae7540ca717859ce48dfd682d8810aecef9ce2bdaa2731ee83b7c5b26702867,068c935a6f1e896d0afab944a2fddfbb4a0d4a5bc948200a2c3995f3bc72b32b'
 @description('Source commit of the pinned release (set by the release pin job).')
-param waveSourceCommit string = '2ffab38c2d63d4c1827e01e5eb326ad883b6e65b'
+param waveSourceCommit string = 'd8c707a29b9b9daaf40c7a17de2167d7578a2fe5'
 param waveBootstrapPending bool = false
 param semanticTextEmbeddingEnabled bool = false
 @description('Serve gallery pages from each library database (tile rows) instead of one table read per photo. Off by default; settled photos only, and a photo changed on the serving replica in the last 10 minutes is read live. Libraries built before this release must rebuild their database first.')
@@ -187,6 +190,7 @@ module app 'resources.bicep' = {
     waveClusterEmbeddingPrefetchEnabled: waveClusterEmbeddingPrefetchEnabled
     waveClusterBaselineShadowEnabled: waveClusterBaselineShadowEnabled
     visionModelThreads: visionModelThreads
+    libraryRevisionUnownedFaceWritesExempt: libraryRevisionUnownedFaceWritesExempt
     uploadMaxReplicas: uploadMaxReplicas
     enableWaveExecution: enableWaveExecution
     enableNewWaveLibraries: enableNewWaveLibraries
