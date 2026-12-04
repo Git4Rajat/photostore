@@ -9,7 +9,6 @@ from routes import admin
 def backfill(monkeypatch):
     monkeypatch.setattr(app, '_require_user_id', lambda *a, **k: ('owner', None))
     monkeypatch.setattr(app, '_require_library_owner_id', lambda *a, **k: ('owner', None))
-    monkeypatch.setattr(app, 'PROCESSING_MODE', 'backend')
     monkeypatch.setattr(app, 'ipwork_queue_client', object())
     monkeypatch.setattr(app, '_enqueue_processing_steps', lambda uid, name, steps, **kw: {s: {'status': 'queued'} for s in steps})
     monkeypatch.setattr(app, '_queue_ipwork_processing', lambda *a, **kw: {'status': 'queued'})
@@ -101,15 +100,6 @@ def test_unavailable_backend_queue_does_not_reset_metadata(backfill, monkeypatch
     payload, status = invoke()
     assert status == 503 and payload['code'] == 'ipwork_unavailable'
     assert calls == []
-
-
-def test_browser_mode_accepts_queue_noop(backfill, monkeypatch):
-    invoke, _ = backfill
-    monkeypatch.setattr(app, 'PROCESSING_MODE', 'browser')
-    monkeypatch.setattr(app, 'ipwork_queue_client', None)
-    monkeypatch.setattr(app, '_queue_ipwork_processing', lambda *a, **kw: {'status': 'skipped'})
-    payload, status = invoke()
-    assert status == 200 and payload['queued'] == 10 and payload['processingMode'] == 'browser'
 
 
 def test_missing_photo_is_not_sent_to_worker(backfill, monkeypatch):

@@ -119,10 +119,9 @@ def _decodable_image_bytes(image_bytes: bytes, filename: str) -> bytes:
     file' on the raw bytes. Unlike ipwork_face.py/ipwork_vision.py, this module
     never got the same fallback -- 'preview' only lands in this same ipworker
     batch (and gets swapped into the shared image-bytes cache ahead of 'ocr')
-    when it's still runnable; in 'both' mode the browser's client-processing
-    request almost always finishes 'preview' synchronously first, so by the
-    time the async ocr step runs it's excluded from that batch and this
-    function would otherwise be handed the raw CR3 bytes directly. The
+    when it's still runnable; once 'preview' has already finished in an earlier
+    batch it is excluded from this one and this function would otherwise be
+    handed the raw CR3 bytes directly. The
     resulting UnidentifiedImageError was being swallowed into the same
     terminal 'no_data' status as a genuine empty-OCR result (see
     storage_utils.py's ocr_result handling), permanently hiding real text."""

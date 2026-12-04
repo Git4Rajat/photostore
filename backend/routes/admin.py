@@ -172,12 +172,9 @@ def admin_backfill_photos():
     """Re-queue existing photos through the processing pipeline.
 
     Marks processing steps as 'queued' (force=True) for each non-deleted,
-    non-video photo in the user's library. The browser's background scheduler
-    picks them up via /upload/processing/pending and re-runs them — identical
-    to what happens for a freshly uploaded photo. When PROCESSING_MODE is
-    'backend' or 'both', each photo is also enqueued to ipworker
-    (_queue_ipwork_processing) -- this is the way to bulk-reprocess an
-    existing library server-side without any browser tab needing to be open.
+    non-video photo in the user's library and enqueues each to ipworker
+    (_queue_ipwork_processing) -- the way to bulk-reprocess an existing library
+    server-side without any browser tab needing to be open.
 
     By default all steps are re-queued (thumbnails, EXIF, OCR, AI vision, map
     tagging, and face detection). Pass a 'steps' list in the body to scope the
@@ -214,7 +211,7 @@ def admin_backfill_photos():
     cursor = data.get('continuation')
     if cursor is not None and (not isinstance(cursor, str) or not cursor or len(cursor) > 1024):
         return app.jsonify({'error': 'invalid continuation cursor', 'code': 'invalid_continuation'}), 400
-    if app.PROCESSING_MODE != 'browser' and app.ipwork_queue_client is None:
+    if app.ipwork_queue_client is None:
         return app.jsonify({'error': 'Backend processing queue is unavailable', 'code': 'ipwork_unavailable'}), 503
 
     # Streamed with a two-column projection: this only needs each filename and
@@ -247,8 +244,7 @@ def admin_backfill_photos():
                 if not results or any(result.get('status') != 'queued' for result in results.values()):
                     raise RuntimeError('Failed to reset processing steps')
                 queue_result = app._queue_ipwork_processing(user_id, filename, steps=steps_to_run)
-                expected_status = 'skipped' if app.PROCESSING_MODE == 'browser' else 'queued'
-                if queue_result.get('status') != expected_status:
+                if queue_result.get('status') != 'queued':
                     raise RuntimeError(f"Processing queue returned {queue_result.get('status')}")
                 queued += 1
             except Exception:
@@ -272,7 +268,6 @@ def admin_backfill_photos():
         'steps': steps_to_run,
         'continuation': None if complete else continuation,
         'complete': complete,
-        'processingMode': app.PROCESSING_MODE,
     })
 
 def _uploads_open(user_id) -> bool:

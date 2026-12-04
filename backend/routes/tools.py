@@ -16,9 +16,7 @@ tools_bp = Blueprint('tools', __name__)
 
 @tools_bp.route('/api/tools/workbench/actions', methods=['POST'])
 def record_workbench_action():
-    # Best-effort history row for a user-triggered Workbench run. Purely
-    # in-browser runs (the default processingMode) never otherwise touch the
-    # backend, so the frontend calls this explicitly after each run -- mirrors
+    # Best-effort history row for a user-triggered Workbench run -- mirrors
     # _write_merge_record's try/except/pass semantics, never blocking the
     # caller on a logging failure.
     user_id, error = app._require_user_id()

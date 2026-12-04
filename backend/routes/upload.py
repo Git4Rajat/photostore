@@ -587,8 +587,7 @@ def _queue_idle_hash_refresh(user_id):
         app.enqueue_index_build(user_id, reason='upload-quiet', scope='dedup-idle', coalesce=False)
     except Exception:
         app.app.logger.exception('Could not schedule upload hash refresh for %s', user_id)
-    if app.PROCESSING_MODE != 'browser':
-        app._queue_ipwork_release_check(user_id)
+    app._queue_ipwork_release_check(user_id)
 
 
 @upload_bp.route('/upload/finalize', methods=['POST'])

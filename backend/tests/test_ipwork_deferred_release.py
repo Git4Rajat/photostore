@@ -48,7 +48,6 @@ def queued(monkeypatch):
 
 def test_finalize_defers_instead_of_enqueueing(monkeypatch, queued):
     monkeypatch.setattr(app, 'IPWORK_DEFER_UNTIL_UPLOAD_END', True)
-    monkeypatch.setattr(app, 'PROCESSING_MODE', 'both')
     monkeypatch.setattr(app, '_enqueue_processing_steps', lambda *a, **k: None)
     app._queue_upload_processing('u1', 'a.jpg')
     assert queued == []
@@ -56,7 +55,6 @@ def test_finalize_defers_instead_of_enqueueing(monkeypatch, queued):
 
 def test_deferral_off_enqueues_immediately(monkeypatch, queued):
     monkeypatch.setattr(app, 'IPWORK_DEFER_UNTIL_UPLOAD_END', False)
-    monkeypatch.setattr(app, 'PROCESSING_MODE', 'both')
     monkeypatch.setattr(app, '_enqueue_processing_steps', lambda *a, **k: None)
     monkeypatch.setattr(app, '_queue_ipwork_processing', lambda user, name: queued.append(name) or {'status': 'queued'})
     app._queue_upload_processing('u1', 'a.jpg')
@@ -76,7 +74,7 @@ def test_release_enqueues_pending_once_and_marks_rows(monkeypatch, queued):
     monkeypatch.setattr(app, '_iter_metadata_rows_for_user', lambda *a, **k: iter(rows))
     stats = app._release_deferred_ipwork('u1')
     assert [name for name, _, _ in queued] == ['a.jpg', 'c.jpg']
-    assert all(kw == {'ignore_processing_mode': True} for _, _, kw in queued)
+    assert all(kw == {} for _, _, kw in queued)
     assert stats['photosQueued'] == 2 and stats['failed'] == 0
     marked = [u['RowKey'] for u, _ in table.updates if 'ipworkEnqueuedAt' in u]
     assert marked == ['a.jpg', 'c.jpg']

@@ -1213,7 +1213,7 @@ def photos_index_status():
                 queues[label] = int(client.get_queue_properties().approximate_message_count)
             except Exception as exc:
                 queues[label] = f'error: {type(exc).__name__}'
-        payload['diagnostics'] = {'processingMode': app.PROCESSING_MODE, 'queues': queues}
+        payload['diagnostics'] = {'queues': queues}
     return app.jsonify(payload)
 
 def _parse_filenames_request():
