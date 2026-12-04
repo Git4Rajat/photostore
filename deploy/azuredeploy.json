@@ -68,21 +68,21 @@
     },
     "coreImage": {
       "type": "string",
-      "defaultValue": "ghcr.io/git4rajat/photostore-backend@sha256:adb8995d48713913de36aa3c8c25be1dbbeced22a3515f3e08666d7c9abf812f",
+      "defaultValue": "ghcr.io/git4rajat/photostore-backend@sha256:b0b82871e56b266aa7192a871eba1dc6f0d0bcc23749ca3854ebf320b35fa1db",
       "metadata": {
         "description": "Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest."
       }
     },
     "webImage": {
       "type": "string",
-      "defaultValue": "ghcr.io/git4rajat/photostore-frontend@sha256:518e44ebf48f3e27b8f016a2300c9678ff98b05699fc05f7198cfa8fa7d65fc4",
+      "defaultValue": "ghcr.io/git4rajat/photostore-frontend@sha256:0b484689ac8c307f35dc191580bee3e880116fe79923b3726d3cb70133706751",
       "metadata": {
         "description": "Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above."
       }
     },
     "visionImage": {
       "type": "string",
-      "defaultValue": "ghcr.io/git4rajat/photostore-ipworker@sha256:3726a902e588f9c2ad1db004d3570ab99ac80cadb50ffaa3b392dfc92baf681e",
+      "defaultValue": "ghcr.io/git4rajat/photostore-ipworker@sha256:1c57a7a539a750d40cbbe6082a28b875d1f343bb830397c4f6fabf570253e80a",
       "metadata": {
         "description": "Public vision (server-side image processing) image. Same digest-pinning guidance as coreImage applies."
       }
@@ -207,21 +207,21 @@
     },
     "waveCapabilityId": {
       "type": "string",
-      "defaultValue": "662b46dd6a23b7955d432b3cc2c504c24e1cc894e45ff366e46321c57987da51",
+      "defaultValue": "6ebe0e71e403856189bcf7821ec5e07c5d1c9b2df70fc38638c71474a7731b9c",
       "metadata": {
         "description": "Exact-image capability ID. Fresh wave activation requires the seeded release certificate; never leave empty."
       }
     },
     "waveCompatibleCapabilities": {
       "type": "string",
-      "defaultValue": "8eb24ddd3f4fb8ae36c794e810b5d765966e4f7461e1985919e9ee47095669b3,fb969e54652457ebfdc0cdde0c512d270dec59812a6c516cdfe047e3a2c6f2ef,ab6f9d53acc1fcb7760b73e37a98630117fe74df0440f8e51c0a89e1e5643050,bcb43b6095b69678fd753feb0b635ba177200a11a7404f387df2e208887a443e,c81efbac48fa60db316509e750033ac0fda0a5cac47040c990d879e316636f79,a85e66f2d8414938f981fe929a6ff12521eb9f9f70cee937a097f3e300da04ed,8e74d205a0077bb724a269cb3adbf5bf24134ba40a08fddc238010f91ce7fed7,4ae7540ca717859ce48dfd682d8810aecef9ce2bdaa2731ee83b7c5b26702867",
+      "defaultValue": "662b46dd6a23b7955d432b3cc2c504c24e1cc894e45ff366e46321c57987da51,8eb24ddd3f4fb8ae36c794e810b5d765966e4f7461e1985919e9ee47095669b3,fb969e54652457ebfdc0cdde0c512d270dec59812a6c516cdfe047e3a2c6f2ef,ab6f9d53acc1fcb7760b73e37a98630117fe74df0440f8e51c0a89e1e5643050,bcb43b6095b69678fd753feb0b635ba177200a11a7404f387df2e208887a443e,c81efbac48fa60db316509e750033ac0fda0a5cac47040c990d879e316636f79,a85e66f2d8414938f981fe929a6ff12521eb9f9f70cee937a097f3e300da04ed,8e74d205a0077bb724a269cb3adbf5bf24134ba40a08fddc238010f91ce7fed7",
       "metadata": {
         "description": "Earlier release certificates this release may replace in place (set by the release pin job)."
       }
     },
     "waveSourceCommit": {
       "type": "string",
-      "defaultValue": "af61c85b975369099dd1ae9ed593fb47cc4d7a03",
+      "defaultValue": "9a6c2f2c181cc905d3051a89045b9f8eb1c2a814",
       "metadata": {
         "description": "Source commit of the pinned release (set by the release pin job)."
       }
@@ -582,21 +582,21 @@
             },
             "coreImage": {
               "type": "string",
-              "defaultValue": "ghcr.io/git4rajat/photostore-backend@sha256:adb8995d48713913de36aa3c8c25be1dbbeced22a3515f3e08666d7c9abf812f",
+              "defaultValue": "ghcr.io/git4rajat/photostore-backend@sha256:b0b82871e56b266aa7192a871eba1dc6f0d0bcc23749ca3854ebf320b35fa1db",
               "metadata": {
                 "description": "Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest."
               }
             },
             "webImage": {
               "type": "string",
-              "defaultValue": "ghcr.io/git4rajat/photostore-frontend@sha256:518e44ebf48f3e27b8f016a2300c9678ff98b05699fc05f7198cfa8fa7d65fc4",
+              "defaultValue": "ghcr.io/git4rajat/photostore-frontend@sha256:0b484689ac8c307f35dc191580bee3e880116fe79923b3726d3cb70133706751",
               "metadata": {
                 "description": "Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above."
               }
             },
             "visionImage": {
               "type": "string",
-              "defaultValue": "ghcr.io/git4rajat/photostore-ipworker@sha256:3726a902e588f9c2ad1db004d3570ab99ac80cadb50ffaa3b392dfc92baf681e",
+              "defaultValue": "ghcr.io/git4rajat/photostore-ipworker@sha256:1c57a7a539a750d40cbbe6082a28b875d1f343bb830397c4f6fabf570253e80a",
               "metadata": {
                 "description": "Public vision (server-side image processing) image. Separate from coreImage (unlike the clustering `cluster` role, which reuses it) because vision needs torch/open_clip/onnxruntime/opencv/mediapipe/tesseract -- multiple GB of extra weight that would slow every core/cluster cold start if bundled into their shared image. Same digest-pinning guidance as coreImage applies."
               }
@@ -721,21 +721,21 @@
             },
             "waveCapabilityId": {
               "type": "string",
-              "defaultValue": "662b46dd6a23b7955d432b3cc2c504c24e1cc894e45ff366e46321c57987da51",
+              "defaultValue": "6ebe0e71e403856189bcf7821ec5e07c5d1c9b2df70fc38638c71474a7731b9c",
               "metadata": {
                 "description": "Exact-image capability ID. Fresh wave activation requires the seeded release certificate; never leave empty."
               }
             },
             "waveCompatibleCapabilities": {
               "type": "string",
-              "defaultValue": "8eb24ddd3f4fb8ae36c794e810b5d765966e4f7461e1985919e9ee47095669b3,fb969e54652457ebfdc0cdde0c512d270dec59812a6c516cdfe047e3a2c6f2ef,ab6f9d53acc1fcb7760b73e37a98630117fe74df0440f8e51c0a89e1e5643050,bcb43b6095b69678fd753feb0b635ba177200a11a7404f387df2e208887a443e,c81efbac48fa60db316509e750033ac0fda0a5cac47040c990d879e316636f79,a85e66f2d8414938f981fe929a6ff12521eb9f9f70cee937a097f3e300da04ed,8e74d205a0077bb724a269cb3adbf5bf24134ba40a08fddc238010f91ce7fed7,4ae7540ca717859ce48dfd682d8810aecef9ce2bdaa2731ee83b7c5b26702867",
+              "defaultValue": "662b46dd6a23b7955d432b3cc2c504c24e1cc894e45ff366e46321c57987da51,8eb24ddd3f4fb8ae36c794e810b5d765966e4f7461e1985919e9ee47095669b3,fb969e54652457ebfdc0cdde0c512d270dec59812a6c516cdfe047e3a2c6f2ef,ab6f9d53acc1fcb7760b73e37a98630117fe74df0440f8e51c0a89e1e5643050,bcb43b6095b69678fd753feb0b635ba177200a11a7404f387df2e208887a443e,c81efbac48fa60db316509e750033ac0fda0a5cac47040c990d879e316636f79,a85e66f2d8414938f981fe929a6ff12521eb9f9f70cee937a097f3e300da04ed,8e74d205a0077bb724a269cb3adbf5bf24134ba40a08fddc238010f91ce7fed7",
               "metadata": {
                 "description": "Earlier release certificates this release may replace in place (set by the release pin job)."
               }
             },
             "waveSourceCommit": {
               "type": "string",
-              "defaultValue": "af61c85b975369099dd1ae9ed593fb47cc4d7a03",
+              "defaultValue": "9a6c2f2c181cc905d3051a89045b9f8eb1c2a814",
               "metadata": {
                 "description": "Source commit of the pinned release (set by the release pin job)."
               }
