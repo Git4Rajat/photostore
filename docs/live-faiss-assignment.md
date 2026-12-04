@@ -147,7 +147,11 @@ exempt; the vision worker's conditional `update_entity` and batched
 `libraryRevisionUnownedFaceWritesExempt`) the writer proves the replaced row and
 the new row are both unowned and runs the write under
 `library_revision_scope.unowned_write()`, so the wrapper skips publication;
-any assigned, curated or rejected row on either side still publishes. Assignment writes bypass those hooks
+any assigned, curated or rejected row on either side still publishes. With the flag on, a bare `upsert_entity` of an
+unowned-looking face no longer counts as exempt (it could land on an assigned face, and a REPLACE
+upsert would unassign it): only `create_entity`, which cannot overwrite, and writes under the
+writer's proof are exempt. `write_artifact`'s unfenced upsert supplies that proof from the row it
+read; an upsert whose previous row was not read publishes. Assignment writes bypass those hooks
 and update the bounded delta directly.
 
 ## Durable checkpoint recovery

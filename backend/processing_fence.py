@@ -6,7 +6,7 @@ Never retry a rejected write against a newer artifact version.
 """
 import contextvars
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -119,7 +119,10 @@ def immutable_artifact_checks(fence):
 def write_artifact(table, entity, *, previous=None, previous_known=False):
     fence = current_fence(entity['PartitionKey'], entity.get('filename'))
     if fence is None:
-        table.upsert_entity(entity)
+        import library_revision_scope
+        # Only a caller that read the stored row can prove this upsert replaces nothing owned.
+        with (library_revision_scope.scope_for(previous, entity) if previous_known else nullcontext()):
+            table.upsert_entity(entity)
         return
     from face_write_batch import enqueue
     if enqueue(table, entity, fence, previous, previous_known):
