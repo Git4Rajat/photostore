@@ -103,6 +103,9 @@ param visionModelThreads int = 1
 @description('Skip the library source-revision publication for face writes whose replaced row and new row are both unowned (LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT). Today every upload face batch changes the revision, which invalidates the live FAISS checkpoint and any carried-forward wave baseline. Assigned, curated or rejected faces still publish. Default false: no behaviour change.')
 param libraryRevisionUnownedFaceWritesExempt bool = false
 
+@description('Create the library of an account that joins by invite already active (INVITEE_LIBRARY_ACTIVE). Default false: it starts stopped (view-only) until the platform admin resumes it.')
+param inviteeLibraryActive bool = false
+
 @description('Enable qualified wave execution after certificate seeding; fresh installs use deploy/fresh_wave.py.')
 param enableWaveExecution bool = true
 @description('Enroll newly created empty libraries only. Existing libraries never change ownership.')
@@ -191,6 +194,7 @@ module app 'resources.bicep' = {
     waveClusterBaselineShadowEnabled: waveClusterBaselineShadowEnabled
     visionModelThreads: visionModelThreads
     libraryRevisionUnownedFaceWritesExempt: libraryRevisionUnownedFaceWritesExempt
+    inviteeLibraryActive: inviteeLibraryActive
     uploadMaxReplicas: uploadMaxReplicas
     enableWaveExecution: enableWaveExecution
     enableNewWaveLibraries: enableNewWaveLibraries

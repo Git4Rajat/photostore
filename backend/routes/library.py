@@ -431,6 +431,10 @@ def library_invite_accept():
         # personal library keeps the email as its name.
         own_name = str(data.get('libraryName', '') or '').strip()[:100] if target_type != 'join' else ''
         app.library_store.ensure_personal_library(account_id, name=own_name or email)
+        if target_type == 'join' and not app.library_utils.INVITEE_LIBRARY_ACTIVE:
+            # A joiner's own library starts stopped; the platform admin resumes it to activate.
+            app.library_store.set_suspended(
+                account_id, by_user_id=account_id, reason=app.library_utils.INVITEE_LIBRARY_PAUSED_REASON)
         new_account = True
 
     if target_type == 'join':
