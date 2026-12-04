@@ -54,7 +54,7 @@ def test_bootstrap_persists_certificate_before_fresh_owner_enrollment(monkeypatc
     assert seed(svc,r['deployments'],r['capabilityId'])==r['capabilityId']
     for flag in ('UPLOAD_WAVE_NEW_LIBRARIES_ENABLED','UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED','PROCESSING_GENERATION_ENFORCEMENT_ENABLED'):
         monkeypatch.setenv(flag,'true')
-    monkeypatch.setenv('PROCESSING_MODE','backend');monkeypatch.setenv('UPLOAD_WAVE_CAPABILITY_ID',r['capabilityId'])
+    monkeypatch.setenv('UPLOAD_WAVE_CAPABILITY_ID',r['capabilityId'])
     monkeypatch.setenv('UPLOAD_WAVE_BOOTSTRAP_PENDING','true')
     store=make_store();store.before_create=lambda lib:wave_policy.enroll_new(jobs,lib,tables['photometadata'])
     with pytest.raises(RuntimeError,match='pending'):store.ensure_personal_library('owner')
@@ -133,7 +133,7 @@ def test_preparation_blocks_auth_and_library_mutations(monkeypatch):
 
 
 def inventory(r,pending):
-    flags=dict(UPLOAD_WAVE_CAPABILITY_ID=r['capabilityId'],PROCESSING_MODE='backend',
+    flags=dict(UPLOAD_WAVE_CAPABILITY_ID=r['capabilityId'],
         UPLOAD_WAVE_BOOTSTRAP_PENDING=str(pending).lower(),UPLOAD_WAVE_EXECUTION_ENABLED=str(not pending).lower(),
         UPLOAD_WAVE_NEW_LIBRARIES_ENABLED=str(not pending).lower(),UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED='true',
         PROCESSING_GENERATION_ENFORCEMENT_ENABLED='true')
@@ -148,7 +148,7 @@ def inventory(r,pending):
         if role=='indexer':containers.append(container('index-worker'))
         if role=='web':containers=[dict(image=r['images']['frontend'],env=[
             dict(name='APP_CONFIG_UPLOAD_WAVE_EXECUTION_ENABLED',value=str(not pending).lower()),
-            dict(name='APP_CONFIG_PROCESSING_MODE',value='backend')])]
+            ])]
         apps.append(dict(name='test-'+role,properties=dict(provisioningState='Succeeded',latestRevisionName='r',
             latestReadyRevisionName='r',environmentId='test-env',template=dict(containers=containers))))
     return apps

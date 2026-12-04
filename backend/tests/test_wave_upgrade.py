@@ -191,7 +191,6 @@ def test_old_mixed_and_paused_workers_cannot_use_new_binding(world, monkeypatch)
     store = ShadowWaves(table, 'one')
     for key in ('UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED', 'PROCESSING_GENERATION_ENFORCEMENT_ENABLED'):
         monkeypatch.setenv(key, 'true')
-    monkeypatch.setenv('PROCESSING_MODE', 'backend')
     for capability, image, pending, allowed in [
         (old['capabilityId'], old['images']['backend'], 'false', False),
         (new['capabilityId'], old['images']['backend'], 'false', False),

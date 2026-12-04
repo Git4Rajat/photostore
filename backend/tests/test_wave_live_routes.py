@@ -12,7 +12,6 @@ def live_api(monkeypatch):
     table=RuntimeTable();metadata=RuntimeTable();library=['u']
     for name in ('UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED','PROCESSING_GENERATION_ENFORCEMENT_ENABLED'):
         monkeypatch.setenv(name,'true')
-    monkeypatch.setenv('PROCESSING_MODE','backend')
     monkeypatch.setenv('UPLOAD_WAVE_EXECUTION_ENABLED','true')
     builds={role:'qualified-build' for role in wave_policy.ROLES}
     certificate=wave_policy.certify(table,builds)

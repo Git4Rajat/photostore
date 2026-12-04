@@ -26,7 +26,7 @@ import wave_settlement
 
 @pytest.fixture
 def live(monkeypatch):
-    for key,value in dict(UPLOAD_WAVE_EXECUTION_ENABLED='true',PROCESSING_MODE='backend',
+    for key,value in dict(UPLOAD_WAVE_EXECUTION_ENABLED='true',
             UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED='true',PROCESSING_GENERATION_ENFORCEMENT_ENABLED='true',
             UPLOAD_WAVE_DEPLOYMENT_ID='build',APP_ROLE='vision').items():monkeypatch.setenv(key,value)
     table=RuntimeTable();store=ShadowWaves(table,'library-A');metadata=FakeMetadata();sent=[];tags=[]

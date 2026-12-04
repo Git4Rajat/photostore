@@ -11,11 +11,11 @@ def deployment():
     certificate=digest([PROTOCOL,images])
     def container(name,role):
         image=images.get(role,images['core'])
-        return dict(name=name,image=image,env={'APP_ROLE':role,'PROCESSING_MODE':'backend',
+        return dict(name=name,image=image,env={'APP_ROLE':role,
             'UPLOAD_WAVE_EXECUTION_ENABLED':'true','UPLOAD_WAVE_NEW_LIBRARIES_ENABLED':'true',
             'UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED':'true','PROCESSING_GENERATION_ENFORCEMENT_ENABLED':'true',
             'UPLOAD_WAVE_CAPABILITY_ID':certificate,'UPLOAD_WAVE_DEPLOYMENT_ID':image,
-            'APP_CONFIG_UPLOAD_WAVE_EXECUTION_ENABLED':'true','APP_CONFIG_PROCESSING_MODE':'backend'})
+            'APP_CONFIG_UPLOAD_WAVE_EXECUTION_ENABLED':'true'})
     apps=[]
     for role in ROLES:
         containers=[container(role,role)]

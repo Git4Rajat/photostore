@@ -22,7 +22,7 @@ Response fields:
 
 - `queued`, `skipped`, `failed`, `total`: counts for this batch, not the library.
 - `complete`: stop when true; otherwise repeat with `continuation`.
-- `steps`, `processingMode`: effective settings for the run.
+- `steps`: effective steps for the run.
 
 Pagination uses a strict RowKey range inside the authenticated library partition.
 It is not a snapshot: photos inserted before an already-visited key during the

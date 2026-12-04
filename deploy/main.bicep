@@ -40,21 +40,13 @@ param adminPassword string = ''
 ])
 param emailDataLocation string = 'Europe'
 
-@description('Where OCR/face/vision/geo processing runs. "browser": entirely client-side -- no extra cost, works everywhere. "backend" (default): the browser skips this work entirely and a new vision container processes every upload server-side instead -- better for low-power/mobile clients, and enables bulk background reprocessing of an existing library, at the cost of running vision (which needs meaningfully more CPU/memory than the rest of this deployment). "both": the browser and vision both attempt it and whichever finishes first for a given photo wins -- doubles compute cost per step, useful mainly for comparing the two paths.')
-@allowed([
-  'browser'
-  'backend'
-  'both'
-])
-param processingMode string = 'backend'
-
 @description('Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest.')
 param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:7c4f0e2e399c3eed6cea21de8e701d0c917a26ca001d0dbeb0c163bc6ea3d126'
 
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
 param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:a61f0dee6a933ddd2ec2a954373b4be69dbf364469b7f6a2a33f858c9eb485da'
 
-@description('Public vision (server-side image processing) image. Only pulled/deployed when processingMode is "backend" or "both". Same digest-pinning guidance as coreImage applies.')
+@description('Public vision (server-side image processing) image. Same digest-pinning guidance as coreImage applies.')
 param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:ed8882066ef59b2cd9a59eca53dcaba8b1466619c9e2bead8d0ebd784ca46af9'
 
 @description('Quota in GiB for the dedicated clustering FAISS checkpoint SMB share. Local SQLite/work files remain on ephemeral storage.')
@@ -178,7 +170,6 @@ module app 'resources.bicep' = {
     adminEmail: upgradeExisting ? existing!.outputs.ownerEmail : adminEmail
     adminPassword: adminPassword
     emailDataLocation: upgradeExisting ? any(existing!.outputs.emailDataLocation) : emailDataLocation
-    processingMode: upgradeExisting ? any(existing!.outputs.processingMode) : processingMode
     coreImage: coreImage
     webImage: webImage
     visionImage: visionImage

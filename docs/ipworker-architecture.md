@@ -195,10 +195,9 @@ consumes the `photostore-ipwork` queue. The code still uses `ipwork` and
 thing.
 
 It exists so photo processing can run server-side, without a browser tab
-staying open. `PROCESSING_MODE` (`app.py:746`) decides who does the work:
-`browser`, `backend` (vision does everything), or `both`. The vision app is
-deployed only when `processingMode` is not `browser` (`deployVision`,
-`deploy/resources.bicep:160`).
+staying open. Vision does all of the work; the browser only produces preview, thumbnail and
+EXIF data (the former `PROCESSING_MODE` switch no longer exists). The vision
+app is always deployed.
 
 It has its own image, `photostore-ipworker` (`backend/requirements-ipworker.txt`:
 torch, open_clip_torch, onnxruntime, opencv-python-headless, mediapipe,
@@ -332,8 +331,8 @@ subprocess exec of the `tesseract` binary — CPU-bound, not async/network;
 see the `tesserocr` migration below for the current call mechanism, which
 doesn't change these recognition-time numbers materially) dominates every
 sample at 65-70% of that photo's step-sum, run **unconditionally** regardless
-of whether the photo has any text. `map_detection` (Nominatim reverse-geocode
-HTTP call, 8s timeout) is negligible (1-116ms) — ruled out as a suspect this
+of whether the photo has any text. `map_detection` (a reverse-geocode, at the time
+an HTTP call with an 8 s timeout; it is now an offline GeoNames lookup) is negligible (1-116ms) — ruled out as a suspect this
 session.
 
 **Per-message breakdown** (everything `_run_ipwork_steps` doesn't cover:

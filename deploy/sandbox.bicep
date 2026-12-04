@@ -59,7 +59,6 @@ module app 'resources.bicep' = {
     enableNewWaveLibraries: enableNewWaveLibraries
     waveBootstrapPending: waveBootstrapPending
     waveCapabilityId: waveCapabilityId
-    processingMode: 'backend'
     coreImage: coreImage
     webImage: webImage
     visionImage: visionImage
