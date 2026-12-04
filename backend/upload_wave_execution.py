@@ -1095,7 +1095,7 @@ def run_cluster_release(leases, store, library, wave_id, outbox_key, *,
                 leases.renew(ownership)
             from wave_assignment import run_frozen_assignment, AssignmentYield
             import time
-            slice_deadline = time.monotonic() + max(1, float(os.getenv('WAVE_CLUSTER_SLICE_SECONDS', '120')))
+            slice_deadline = time.monotonic() + max(1, float(os.getenv('WAVE_CLUSTER_SLICE_SECONDS', '300')))
             next_check = [0.0]
             try:
                 with leases.keepalive(ownership, local_checks=True) as owned:

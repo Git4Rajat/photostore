@@ -388,7 +388,10 @@ def _curation_override(journal, position, assigner, library, face, decision, gua
         return previous
     if journal.get(f'applied!{position:012d}') is not None:return decision
     guard.check()
-    live=_point(assigner.face_table,library,face['RowKey'])
+    if observed is not None and 'face' in observed:
+        live = observed['face']  # Page prefetch: same ETag-carrying row, one batched read per page.
+    else:
+        live=_point(assigner.face_table,library,face['RowKey'])
     if observed is not None: observed['face'] = live
     if live is None or any(live.get(k)!=face.get(k) for k in SOURCE_FIELDS):return decision
     changed=(any(live.get(k)!=face.get(k) for k in ('rejected','reviewStatus'))
@@ -401,6 +404,35 @@ def _curation_override(journal, position, assigner, library, face, decision, gua
         curationWitness={k:live.get(k) for k in ('personId','rejected','reviewStatus','_assignment_etag')})
     journal.put(key,override)
     return override
+
+
+@processing_diagnostics.wave_phase('curation_prefetch')
+def _prefetch_live_faces(assigner, library, journal, faces, guard):
+    """Read each unapplied face's live row for a page in a few parallel batched queries.
+
+    Replaces a sequential point read per face. The rows keep their genuine ETags, so a foreground
+    edit between this read and the face's conditional write still rejects that write: an earlier
+    observation is only ever more cautious, never able to overwrite curation.
+    """
+    if os.getenv('WAVE_CLUSTER_LIVE_FACE_PREFETCH_ENABLED', 'true').lower() not in ('true', '1', 'yes'):
+        return {}
+    keys = [face['RowKey'] for position, face in faces
+            if journal.get(f'applied!{position:012d}') is None]
+    if len(keys) < 2:
+        return {}
+    guard.check()
+    rows = read_entities(assigner.face_table, library, keys, workers=4)
+    guard.check()
+    live = {}
+    for key, row in rows.items():
+        if row is None:
+            live[key] = None
+            continue
+        etag = getattr(row, 'metadata', {}).get('etag')
+        if etag:
+            # Without a genuine ETag the face falls back to its own point read.
+            live[key] = dict(row, _assignment_etag=etag)
+    return live
 
 
 @processing_diagnostics.wave_phase('assignment_persistence')
@@ -595,6 +627,8 @@ def run_frozen_assignment(store, wave, assigner, inputs, check, *, page_size=128
                 for _, page in groupby(ordered, key=lambda item: item[0] // page_size):
                     guard.boundary()
                     workspace.db.commit()
+                    page = list(page)
+                    prefetched = _prefetch_live_faces(assigner, store.library, journal, page, guard)
                     with wave_assignment_coverage(store.library, assigner.face_table,
                             assigner.person_table, guard.check, max_faces=page_size):
                         for position, face in page:
@@ -610,7 +644,7 @@ def run_frozen_assignment(store, wave, assigner, inputs, check, *, page_size=128
                                     or decision.get('manifestId') != digest(header)
                                     or decision.get('position') != position or decision.get('previousDigest') != chain):
                                 raise ValueError('Decision is bound to another frozen face')
-                            observed = {}
+                            observed = {'face': prefetched[face['RowKey']]} if face['RowKey'] in prefetched else {}
                             decision = _curation_override(journal,position,assigner,store.library,face,decision,guard,observed)
                             identity = digest(decision)
                             if not journal.applied(position, identity):
