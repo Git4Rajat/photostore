@@ -59,27 +59,22 @@ COPY backend/requirements-ipworker.txt ./
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --require-hashes --no-deps --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-ipworker.txt
 
-# CLIP weights (open_clip, ~600 MB cache) baked into the image. Without this the
-# worker fetched them from huggingface.co on every scale-from-zero and did not
-# start polling ipwork until that finished: 393-2,280 s on forenklad2 on
-# 2026-12-04, during which the replica was billed as active. The second command
-# re-loads them with the hub offline, so a build that did not cache the exact
-# checkpoint fails here instead of at runtime (vision_utils._load_model swallows
-# load errors and silently falls back to hash embeddings). Keep the defaults in
-# step with OPENCLIP_MODEL / OPENCLIP_PRETRAINED in vision_utils.py.
-RUN python -c "import open_clip; open_clip.create_model_and_transforms('ViT-B-32-quickgelu', pretrained='openai'); open_clip.get_tokenizer('ViT-B-32-quickgelu')" && \
-    HF_HUB_OFFLINE=1 python -c "import open_clip; open_clip.create_model_and_transforms('ViT-B-32-quickgelu', pretrained='openai'); open_clip.get_tokenizer('ViT-B-32-quickgelu')"
-ENV HF_HUB_OFFLINE=1
-
 # CLIP checkpoint (vision_utils._load_model defaults: ViT-B-32-quickgelu /
 # openai). Without this, every new container pulled ~350 MB from Hugging Face
 # on first load, and a failed pull silently fell back to hash embeddings.
 # HF_HUB_OFFLINE=1 afterwards makes a missing/mismatched file fail instead of
 # downloading; changing OPENCLIP_MODEL/OPENCLIP_PRETRAINED requires updating
 # the build step below to match.
+# Baking them also keeps a scale-from-zero replica from fetching them at start
+# (393-2,280 s on forenklad2 on 2026-12-04, billed as active). The second command
+# re-loads them with the hub offline, so a build that did not cache the exact
+# checkpoint fails here instead of at runtime (vision_utils._load_model swallows
+# load errors and silently falls back to hash embeddings). Keep the defaults in
+# step with OPENCLIP_MODEL / OPENCLIP_PRETRAINED in vision_utils.py.
 ENV HF_HOME=/app/hf-cache
 RUN python -c "import open_clip; open_clip.create_model_and_transforms('ViT-B-32-quickgelu', pretrained='openai'); open_clip.get_tokenizer('ViT-B-32-quickgelu')" \
-    && test -n "$(find /app/hf-cache -type f -size +100M)"
+    && test -n "$(find /app/hf-cache -type f -size +100M)" \
+    && HF_HUB_OFFLINE=1 python -c "import open_clip; open_clip.create_model_and_transforms('ViT-B-32-quickgelu', pretrained='openai'); open_clip.get_tokenizer('ViT-B-32-quickgelu')"
 ENV HF_HUB_OFFLINE=1
 
 # Weight downloads sit above the source COPYs below so a code-only change
