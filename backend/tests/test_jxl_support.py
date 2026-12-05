@@ -48,7 +48,7 @@ def test_jxl_thumbnail_generation():
     thumb_bytes = image_utils.create_thumbnail_data(_jxl_bytes())
     with Image.open(io.BytesIO(thumb_bytes)) as thumb:
         assert thumb.format == 'JPEG'
-        assert max(thumb.size) <= max(image_utils.THUMBNAIL_SIZE)
+        assert min(thumb.size) <= image_utils.TILE_SHORT_EDGE and max(thumb.size) <= image_utils.TILE_MAX_LONG_EDGE
 
 
 def test_jxl_convert_to_jpeg_preview():
