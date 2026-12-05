@@ -41,6 +41,36 @@ test('only successful uploads are attached to finalization', async () => {
     pipeline.dispose();
 });
 
+test('final-name targets are written create-only and finalization echoes the derivative id', async () => {
+    const pipeline = new UploadPreparationPipeline();
+    const result = await pipeline.start(source(), 'a'.repeat(64), {...targets, derivativeId: 'd'.repeat(32)}, new AbortController().signal);
+    expect(result.clientProcessing).toMatchObject({
+        preview: {alreadyUploaded: true, derivativeId: 'd'.repeat(32)}, thumbnail: {alreadyUploaded: true, derivativeId: 'd'.repeat(32)}});
+    for (const call of mocks.fetch.mock.calls) expect(call[1].headers['If-None-Match']).toBe('*');
+    pipeline.dispose();
+});
+
+test('staging targets send no create-only header and carry no derivative id', async () => {
+    const pipeline = new UploadPreparationPipeline();
+    const result = await pipeline.start(source(), 'a'.repeat(64), targets, new AbortController().signal);
+    expect(result.clientProcessing?.preview).toEqual({alreadyUploaded: true, source: 'browser_upload'});
+    for (const call of mocks.fetch.mock.calls) expect(call[1].headers['If-None-Match']).toBeUndefined();
+    pipeline.dispose();
+});
+
+test('a final-name retry that finds the blob already written counts as uploaded; a first-try conflict does not', async () => {
+    const pipeline = new UploadPreparationPipeline();
+    mocks.fetch.mockResolvedValueOnce({ok: false, status: 409});
+    const first = await pipeline.start(source(), 'a'.repeat(64), {thumbnailBlobUrl: 'https://storage/thumb', derivativeId: 'd'.repeat(32)}, new AbortController().signal);
+    expect(first.clientProcessing?.thumbnail).toBeUndefined();
+    mocks.fetch.mockReset();
+    mocks.fetch.mockResolvedValueOnce({ok: false, status: 503, headers: {get: () => null}}).mockResolvedValueOnce({ok: false, status: 409});
+    const retry = pipeline.start(source(), 'a'.repeat(64), {thumbnailBlobUrl: 'https://storage/thumb', derivativeId: 'd'.repeat(32)}, new AbortController().signal);
+    await vi.runAllTimersAsync();
+    expect((await retry).clientProcessing?.thumbnail).toMatchObject({alreadyUploaded: true, derivativeId: 'd'.repeat(32)});
+    pipeline.dispose();
+});
+
 test.each([
     'photo.HEIC', 'photo.heif', 'photo.HIF',
     'photo.jpg', 'photo.jpeg', 'photo.png', 'photo.webp', 'photo.tiff',

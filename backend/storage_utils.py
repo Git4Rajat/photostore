@@ -10380,6 +10380,32 @@ def _apply_browser_exiftool_result(
     return status_updates
 
 
+def _client_derivative_id(metadata, payload):
+    """The browser's echo of its photo's direct-derivative id (processing_artifacts.direct_id), else ''.
+
+    Only the exact derived id counts: it names blobs under this library and photo, never another's."""
+    from processing_artifacts import direct_id
+    physical = str(metadata.get('anonymousImageId') or '').strip()
+    value = payload.get('derivativeId') if isinstance(payload, dict) else None
+    library = metadata.get('PartitionKey')
+    return value if value and physical and library and value == direct_id(library, physical) else ''
+
+
+def _verify_direct_derivative(metadata, kind, derivative_id, byte_cap, edge_cap):
+    """Check a browser-written final derivative: receipt under a fence, otherwise a bounded verify."""
+    import sys
+    from processing_fence import current_fence
+    if current_fence():
+        current_fence(metadata['PartitionKey'], metadata['RowKey'])
+        from processing_artifacts import publish_direct
+        return publish_direct(sys.modules[__name__], metadata, kind, derivative_id)
+    from benchmark_upload import verify_jpeg
+    from processing_artifacts import direct_name
+    physical = str(metadata.get('anonymousImageId') or '').strip() or metadata['RowKey']
+    return verify_jpeg(sys.modules[__name__], direct_name(metadata['PartitionKey'], physical, kind, derivative_id),
+                       byte_cap=byte_cap, edge_cap=edge_cap)
+
+
 def _publish_processing_derivative(metadata, kind, data=None, *, staged=False, filename=None, content_type=None):
     import sys
     from processing_fence import current_fence
@@ -10636,7 +10662,11 @@ def _apply_client_processing_results(
         import sys
         from benchmark_upload import verify_jpeg
         try:
-            if fenced_derivatives:
+            thumbnail_direct_id = _client_derivative_id(metadata, thumbnail_payload)
+            if thumbnail_direct_id:
+                _verify_direct_derivative(metadata, 'thumbnail', thumbnail_direct_id, 512_000, 120)
+                metadata['derivativeId'] = thumbnail_direct_id
+            elif fenced_derivatives:
                 _publish_processing_derivative(metadata, 'thumbnail', staged=True)
             else:
                 verify_jpeg(sys.modules[__name__], thumbnail_blob_name, byte_cap=512_000, edge_cap=120)
@@ -10763,7 +10793,11 @@ def _apply_client_processing_results(
         from benchmark_upload import verify_jpeg
         import sys
         try:
-            if fenced_derivatives:
+            preview_direct_id = _client_derivative_id(metadata, preview_payload)
+            if preview_direct_id:
+                _verify_direct_derivative(metadata, 'preview', preview_direct_id, 1_500_000, 2048)
+                metadata['derivativeId'] = preview_direct_id
+            elif fenced_derivatives:
                 _publish_processing_derivative(metadata, 'preview', staged=True)
             else:
                 verify_jpeg(sys.modules[__name__], preview_blob_name, byte_cap=1_500_000, edge_cap=2048)
@@ -12104,6 +12138,7 @@ def finalize_uploaded_file(
         # Same-source finalize retries retain their generation and receipts.
         metadata['thumbnailArtifact'] = ''
         metadata['previewArtifact'] = ''
+        metadata['derivativeId'] = ''
     apply_upload_hash_result(metadata, file_hash)
     metadata.setdefault('peopleIds', json.dumps([]))
 
