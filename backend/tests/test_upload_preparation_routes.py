@@ -250,6 +250,6 @@ def test_tile_thumbnail_is_offered_only_when_switched_on(init_targets, monkeypat
 
 
 @pytest.mark.parametrize('batch', [False, True])
-def test_videos_keep_their_poster_thumbnail(init_targets, monkeypatch, batch):
+def test_videos_get_a_tile_poster_too(init_targets, monkeypatch, batch):
     monkeypatch.setenv('UPLOAD_TILE_THUMBNAIL_ENABLED', 'true')
-    assert _init(batch, {'filename': 'clip.mp4', 'totalSize': 100, 'directToBlob': True})['tileThumbnail'] is False
+    assert _init(batch, {'filename': 'clip.mp4', 'totalSize': 100, 'directToBlob': True})['tileThumbnail'] is True

@@ -121,7 +121,7 @@ export class UploadAssetPreparer {
         job.timer = setTimeout(() => this.retryOrFinish(job, {status: 'fallback', reason: 'timeout',
             failureReason: 'generation_timeout'}), this.timeoutMs);
         if (isVideoFilename(job.file.name)) {
-            import('./videoThumbnailPreparation').then(module => module.prepareVideoThumbnail(job.file, job.controller.signal))
+            import('./videoThumbnailPreparation').then(module => module.prepareVideoThumbnail(job.file, job.controller.signal, job.options.tileThumbnail === true))
                 .then(result => {
                     if (!validUploadDerivative(result.thumbnail, UPLOAD_THUMBNAIL_MAX_EDGE, UPLOAD_THUMBNAIL_MAX_BYTES)) throw new Error('Invalid video derivative');
                     this.finish(job, {status: 'generated', ...result});
