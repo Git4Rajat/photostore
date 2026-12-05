@@ -14,7 +14,7 @@ from upload_diagnostics import instrument_upload, timed_call, upload_count, uplo
 
 import app
 from benchmark_upload import authorize_entry, validate_finalization, isolated
-from upload_metadata import uploads_enabled, qualified_family, packet_blob_name, stamp_candidate
+from upload_metadata import uploads_enabled, qualified_family, packet_blob_name, stamp_candidate, inline_max_bytes
 from upload_preparation_diagnostics import record_receipt, rejection_reason, metadata_offer_reason
 from wave_policy import finalization_item
 
@@ -351,6 +351,7 @@ def init_upload():
         'thumbnailBlobUrl': thumbnail_blob_url,
         'previewBlobUrl': preview_blob_url,
         'metadataBlobUrl': metadata_blob_url,
+        'metadataInlineMaxBytes': inline_max_bytes(filename),
         'metadataPreparationReason': metadata_offer_reason(data.get('includeMetadata') and direct, anonymous_blob_name, filename, metadata_blob_url),
         'uploadPreparationEnabled': bool(anonymous_blob_name and uploads_enabled(filename)),
         'processingIsolated': bool(benchmark_fields),
@@ -492,6 +493,7 @@ def init_upload_batch():
             'thumbnailBlobUrl': thumbnail_blob_url,
             'previewBlobUrl': preview_blob_url,
             'metadataBlobUrl': metadata_blob_url,
+            'metadataInlineMaxBytes': inline_max_bytes(filename),
             'metadataPreparationReason': metadata_offer_reason(p['include_metadata'], anonymous_blob_name, filename, metadata_blob_url),
             'uploadPreparationEnabled': bool(anonymous_blob_name and uploads_enabled(filename)),
             'processingIsolated': bool(p['benchmark_fields']),

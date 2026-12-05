@@ -128,3 +128,23 @@ def test_video_metadata_is_applied_inline_and_bad_packet_does_not_reject_origina
     assert value['complete'] is True
     assert receipts[0]['packet_accepted'] is valid
     assert context.index('original') < context.index('video_metadata') < context.index('queue')
+
+
+@pytest.mark.parametrize('inline', [False, True])
+@pytest.mark.parametrize('batch', [False, True])
+def test_initiate_offers_inline_packet_only_when_switched_on(context, monkeypatch, inline, batch):
+    from upload_metadata import INLINE_MAX_BYTES
+    monkeypatch.setenv('BROWSER_UPLOAD_PREPARATION', 'true')
+    monkeypatch.setenv('UPLOAD_METADATA_INLINE_ENABLED', str(inline).lower())
+    monkeypatch.setattr(app, '_cleanup_failed_upload', lambda *_: None)
+    monkeypatch.setattr(app, 'reset_upload_tracking_and_reserve_blob', lambda *args, **kwargs: 'physical')
+    monkeypatch.setattr(app, 'reset_upload_tracking_and_reserve_blobs_batch', lambda *args: {'photo.jpg': 'physical'})
+    monkeypatch.setattr(app, '_create_direct_upload_blob_url', lambda name: ('original-url', 'expiry'))
+    monkeypatch.setattr(app, '_create_direct_thumbnail_upload_blob_url', lambda name: ('url-' + name, 'expiry'))
+    item = {'filename': 'photo.jpg', 'totalSize': 100, 'sha256': 'a' * 64, 'directToBlob': True, 'includeMetadata': True}
+    with app.app.test_request_context('/upload/init-batch' if batch else '/upload/init', method='POST',
+                                     json={'files': [item]} if batch else item):
+        response = upload.init_upload_batch() if batch else upload.init_upload()
+    value = response.get_json()['results'][0] if batch else response.get_json()
+    assert value['metadataInlineMaxBytes'] == (INLINE_MAX_BYTES if inline else 0)
+    assert value['metadataBlobUrl'] == 'url-metadata/physical.bin'   # blob path stays available for big packets

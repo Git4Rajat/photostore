@@ -1,6 +1,6 @@
 import {UploadAssetPreparer} from './uploadAssetPreparation';
 import {BASE_PREPARATION_LIMITS, type PreparationLimits} from './uploadPreparationLimits';
-import type {UploadMetadataDescriptor, UploadMetadataPacket} from '../utils/uploadMetadata';
+import {packetToBase64, type UploadMetadataDescriptor, type UploadMetadataPacket} from '../utils/uploadMetadata';
 import {isVideoFilename} from '../utils/photoDisplay';
 import {extractBrowserExif, setBrowserExifWorkers} from '../utils/browserExifTool';
 import {UploadWorkerReuse, discardUploadWorker, type UploadWorker} from './uploadWorkerReuse';
@@ -17,7 +17,7 @@ export interface PreparedUpload {
 // index covers yet (services/justUploaded) instead of decoding the file a second time.
 const preparedThumbnails = new WeakMap<object, Blob>();
 export const preparedThumbnail = (prepared: object | undefined | null): Blob | undefined => (prepared ? preparedThumbnails.get(prepared) : undefined);
-export interface UploadAssetTargets {previewBlobUrl?: string; thumbnailBlobUrl?: string; metadataBlobUrl?: string; uploadPreparationEnabled?: boolean; metadataPreparationReason?: string;}
+export interface UploadAssetTargets {previewBlobUrl?: string; thumbnailBlobUrl?: string; metadataBlobUrl?: string; metadataInlineMaxBytes?: number; uploadPreparationEnabled?: boolean; metadataPreparationReason?: string;}
 
 // Queued entries retain only File references; decoding and PUTs remain bounded.
 export class PreparationGate {
@@ -283,7 +283,11 @@ export class UploadPreparationPipeline {
                 }
             }) : Promise.resolve(null);
         const packetPromise = targets.metadataBlobUrl ? this.metadata(file, sha256, signal, report.assets.metadata).then(async packet => {
-            if (packet && await this.put(targets.metadataBlobUrl!, packet.blob, signal, report.assets.metadata, 'metadata')) {
+            if (packet && targets.metadataInlineMaxBytes && packet.blob.size <= targets.metadataInlineMaxBytes && !isVideoFilename(file.name)) {
+                // A small packet rides in the finalize request and the server keeps it in the photo's row: no blob write.
+                result.clientMetadata = {...packet.descriptor, inline: await packetToBase64(packet.blob)};
+                report.assets.metadata.upload = 'uploaded';
+            } else if (packet && await this.put(targets.metadataBlobUrl!, packet.blob, signal, report.assets.metadata, 'metadata')) {
                 result.clientMetadata = packet.descriptor;
             }
         }) : Promise.resolve(null);
