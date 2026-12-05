@@ -1893,11 +1893,16 @@ resource cluster 'Microsoft.App/containerApps@2025-01-01' = {
         {
           name: 'cluster'
           image: coreImage
-          // Restore headroom for live FAISS builds and clustering bursts.
-          // SQLite and temporary files stay local; SMB holds checkpoints only.
+          // 2026-12-05: cut from 2 vCPU / 4Gi to 1 vCPU / 2Gi from the 1 TB run
+          // (Azure Monitor, 5-min): CPU avg 0.48-0.55 of 2 vCPU, working set
+          // peak 1.3 GiB, RSS peak 489 MB, library ~60k photos. Consumption
+          // pairs memory 2 GiB per vCPU, so 1 vCPU is the smallest tier that
+          // still fits the 1.3 GiB peak. Local ephemeral disk scales with CPU
+          // (about 4 GiB at 1 vCPU, 8 GiB at 2), hence the lower
+          // SEARCH_DB_MAX_CACHE_MB below. Rollback: restore 2.0 / 4Gi / 3500.
           resources: {
-            cpu: json('2.0')
-            memory: '4Gi'
+            cpu: json('1.0')
+            memory: '2Gi'
           }
           volumeMounts: [
             { volumeName: 'faiss-work', mountPath: '/var/lib/photostore/faiss-work' }
@@ -1920,7 +1925,7 @@ resource cluster 'Microsoft.App/containerApps@2025-01-01' = {
             // The worker's own copy of each library's search database (base + deltas) lives on local disk;
             // compaction snapshots it, so the budget must hold one library's database plus its copy.
             { name: 'SEARCH_DB_DIR', value: '/var/lib/photostore/faiss-work/search-db' }
-            { name: 'SEARCH_DB_MAX_CACHE_MB', value: '3500' }
+            { name: 'SEARCH_DB_MAX_CACHE_MB', value: '2000' }
             { name: 'TMPDIR', value: '/var/lib/photostore/faiss-work' }
             { name: 'CLUSTERING_WORKER_POLL_SECONDS', value: '2' }
             // Opt-in microbatching (2026-10-02): adjacent same-library
