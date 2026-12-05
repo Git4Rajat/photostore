@@ -1,4 +1,6 @@
 """Bounded metadata transport with format-validated JPEG absence qualification."""
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -10,6 +12,9 @@ import time
 import processing_diagnostics
 
 MAX_PACKET_BYTES = 8 * 1024 * 1024
+# A packet this small rides in the photo's table row (base64, about 21 KB of the 32K characters one string
+# property holds) instead of its own blob. Typical JPEG packets are 1-4 KB.
+INLINE_MAX_BYTES = 16 * 1024
 MAX_SOURCE_BYTES = 256 * 1024 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024
 HASH = re.compile(r'^[a-f0-9]{64}$')
@@ -366,6 +371,30 @@ def qualified_family(filename):
     return is_video_file(filename) or Path(filename).suffix.lower() in QUALIFIED_EXTENSIONS
 
 
+def inline_enabled():
+    return os.getenv('UPLOAD_METADATA_INLINE_ENABLED', 'false').lower() == 'true'
+
+
+def inline_max_bytes(filename=''):
+    """Largest packet the upload may carry in the finalize request (0: none, use the blob). Videos keep the blob."""
+    from image_utils import is_video_file
+    return INLINE_MAX_BYTES if inline_enabled() and not is_video_file(filename) else 0
+
+
+def _inline_packet(descriptor, clean):
+    """The decoded inline packet of a finalize descriptor, checked against the descriptor's size and digest."""
+    text = descriptor.get('inline')
+    if not isinstance(text, str) or len(text) > 4 * INLINE_MAX_BYTES // 3 + 4:
+        raise ValueError('Invalid inline metadata')
+    try:
+        packet = base64.b64decode(text, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError('Invalid inline metadata') from exc
+    if len(packet) != clean['bytes'] or len(packet) > INLINE_MAX_BYTES or hashlib.sha256(packet).hexdigest() != clean['sha256']:
+        raise ValueError('Inline metadata mismatch')
+    return text
+
+
 def packet_blob_name(physical):
     return f'metadata/{physical}.bin'
 
@@ -403,11 +432,17 @@ def stamp_candidate(app, user_id, filename, descriptor, physical, total_size, so
         row = app.metadata_table_client.get_entity(partition_key=user_id, row_key=filename)
     if row.get('anonymousImageId') != physical or row.get('fileHash') != source_hash or int(row.get('size') or 0) != total_size:
         raise ValueError('Metadata reservation mismatch')
-    blob = storage_utils._get_blob_client(storage_utils._CTX['blob_thumbnail_container'], packet_blob_name(physical))
-    props = blob.get_blob_properties()
-    if props.size != clean['bytes'] or props.content_settings.content_type != 'application/octet-stream':
-        raise ValueError('Metadata blob mismatch')
-    clean.update({'physical': physical, 'sourceSize': total_size, 'etag': str(props.etag)})
+    if descriptor.get('inline') is not None:
+        # The packet travels in the row: no blob was written, so there is nothing to bind an ETag to.
+        if not inline_max_bytes(filename):
+            raise ValueError('Inline metadata not accepted')
+        clean.update({'physical': physical, 'sourceSize': total_size, 'inline': _inline_packet(descriptor, clean)})
+    else:
+        blob = storage_utils._get_blob_client(storage_utils._CTX['blob_thumbnail_container'], packet_blob_name(physical))
+        props = blob.get_blob_properties()
+        if props.size != clean['bytes'] or props.content_settings.content_type != 'application/octet-stream':
+            raise ValueError('Metadata blob mismatch')
+        clean.update({'physical': physical, 'sourceSize': total_size, 'etag': str(props.etag)})
     updates = {'uploadMetadataPacket': json.dumps(clean, separators=(',', ':'))}
     if defer:
         return updates
@@ -495,21 +530,26 @@ def extract_candidate(storage, filename, row, on_download=None, on_outcome=None,
         candidate = json.loads(row.get('uploadMetadataPacket') or '{}')
         descriptor = validate_descriptor(candidate, row.get('fileHash'))
         source_size = _integer(candidate.get('sourceSize'), 1, MAX_SOURCE_BYTES)
-        if candidate.get('physical') != row.get('anonymousImageId') or source_size != int(row.get('size') or 0) or not candidate.get('etag'):
+        if candidate.get('physical') != row.get('anonymousImageId') or source_size != int(row.get('size') or 0) or not (candidate.get('etag') or candidate.get('inline')):
             raise ValueError('Stale metadata binding')
         phase = 'packet_download'
-        blob = storage._get_blob_client(storage._CTX['blob_thumbnail_container'], packet_blob_name(candidate['physical']))
-        started, downloaded, download_outcome = time.monotonic(), 0, 'error'
-        try:
-            packet = blob.download_blob(offset=0, length=descriptor['bytes'], etag=candidate['etag'],
-                                        match_condition=MatchConditions.IfNotModified).readall()
-            downloaded, download_outcome = len(packet), 'success'
-        finally:
-            with processing_diagnostics.media_download_scope('metadata_packet'):
-                processing_diagnostics.media_download('metadata_packet', downloaded,
-                    (time.monotonic() - started) * 1000, download_outcome)
-        if on_download:
-            on_download(len(packet))
+        if candidate.get('inline'):
+            # Row first: the packet came with the finalize request. Rows without it (every photo uploaded
+            # before the switch, and packets too big for a row) read the blob below.
+            packet = base64.b64decode(candidate['inline'], validate=True)
+        else:
+            blob = storage._get_blob_client(storage._CTX['blob_thumbnail_container'], packet_blob_name(candidate['physical']))
+            started, downloaded, download_outcome = time.monotonic(), 0, 'error'
+            try:
+                packet = blob.download_blob(offset=0, length=descriptor['bytes'], etag=candidate['etag'],
+                                            match_condition=MatchConditions.IfNotModified).readall()
+                downloaded, download_outcome = len(packet), 'success'
+            finally:
+                with processing_diagnostics.media_download_scope('metadata_packet'):
+                    processing_diagnostics.media_download('metadata_packet', downloaded,
+                        (time.monotonic() - started) * 1000, download_outcome)
+            if on_download:
+                on_download(len(packet))
         phase = 'packet_validation'
         ranges = decode_packet(packet, descriptor, source_size)
         phase = 'exiftool_extraction'

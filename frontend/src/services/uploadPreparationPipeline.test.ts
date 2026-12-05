@@ -145,6 +145,33 @@ test.each(['photo.HEIC', 'photo.heif', 'photo.HIF', 'photo.jpg', 'photo.png', 'p
     pipeline.dispose();
 });
 
+test('a small packet is sent inline with the finalize request instead of a blob PUT', async () => {
+    metadataWorker();
+    const pipeline = new UploadPreparationPipeline();
+    const result = await pipeline.start(new File(['source'], 'photo.jpg'), 'a'.repeat(64), {
+        metadataBlobUrl: 'https://storage/metadata', metadataInlineMaxBytes: 16 * 1024, uploadPreparationEnabled: true,
+    }, new AbortController().signal);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(typeof result.clientMetadata?.inline).toBe('string');
+    expect(atob(result.clientMetadata!.inline!)).toBe('packet');
+    expect(result.preparationReport?.assets.metadata).toMatchObject({generation: 'generated', upload: 'uploaded'});
+    pipeline.dispose();
+});
+
+test('a packet over the inline limit, or no inline offer, keeps the blob PUT', async () => {
+    for (const limit of [1, undefined]) {
+        mocks.fetch.mockClear();
+        metadataWorker();
+        const pipeline = new UploadPreparationPipeline();
+        const result = await pipeline.start(new File(['source'], 'photo.jpg'), 'a'.repeat(64), {
+            metadataBlobUrl: 'https://storage/metadata', metadataInlineMaxBytes: limit, uploadPreparationEnabled: true,
+        }, new AbortController().signal);
+        expect(mocks.fetch).toHaveBeenCalledTimes(1);
+        expect(result.clientMetadata?.inline).toBeUndefined();
+        pipeline.dispose();
+    }
+});
+
 test('reports preview byte reuse without changing finalization trust or upload handling', async () => {
     const prepared = assets();
     mocks.prepare.mockResolvedValue({...prepared, preview: {...prepared.preview, passthrough: true}});

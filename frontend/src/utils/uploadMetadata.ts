@@ -1,7 +1,15 @@
 import {extractRanges} from './metadataRanges';
 
 export const METADATA_PACKET_MAX_BYTES = 8 * 1024 * 1024;
-export interface UploadMetadataDescriptor {version: 1; bytes: number; sha256: string; sourceSha256: string;}
+// `inline` (base64 of the packet) replaces the blob PUT for a small packet; the server stores it in the photo's row.
+export interface UploadMetadataDescriptor {version: 1; bytes: number; sha256: string; sourceSha256: string; inline?: string;}
+
+export async function packetToBase64(blob: Blob): Promise<string> {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + 0x8000)));
+    return btoa(text);
+}
 export interface UploadMetadataPacket {blob: Blob; descriptor: UploadMetadataDescriptor; readBytes?: number; readCalls?: number; readBudgetReached?: boolean;}
 
 export async function createUploadMetadata(file: File, sourceSha256: string): Promise<UploadMetadataPacket> {

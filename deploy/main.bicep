@@ -96,6 +96,8 @@ param waveCoalesceMaxFiles int = 4000
 @description('A chain stops joining the same wave this many seconds after its first close (WAVE_COALESCE_MAX_SECONDS); bounds how long early files wait for Vision. Default 900: matches the code default.')
 @minValue(1)
 param waveCoalesceMaxSeconds int = 900
+@description('Carry a small browser metadata packet (under 16 KB) in the photo\'s table row instead of a separate blob write (UPLOAD_METADATA_INLINE_ENABLED). Larger packets and videos keep the blob. Default false: matches the code default, so a template deploy changes nothing.')
+param uploadMetadataInlineEnabled bool = false
 
 @description('Read the face and embedding partitions on a background thread during the cluster cold scan so SDK paging overlaps the consumer (PEOPLE_FAISS_COLD_READAHEAD_ENABLED). Default true: matches the code default, so a template deploy changes nothing.')
 param peopleFaissColdReadaheadEnabled bool = true
@@ -205,6 +207,7 @@ module app 'resources.bicep' = {
     waveCoalesceHoldSeconds: waveCoalesceHoldSeconds
     waveCoalesceMaxFiles: waveCoalesceMaxFiles
     waveCoalesceMaxSeconds: waveCoalesceMaxSeconds
+    uploadMetadataInlineEnabled: uploadMetadataInlineEnabled
     peopleFaissColdReadaheadEnabled: peopleFaissColdReadaheadEnabled
     visionModelThreads: visionModelThreads
     libraryRevisionUnownedFaceWritesExempt: libraryRevisionUnownedFaceWritesExempt

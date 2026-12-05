@@ -538,3 +538,121 @@ def test_webp_requires_complete_structure_even_with_camera_identity(monkeypatch,
     storage, row, _, _ = _webp_candidate(source=source, ranges=ranges)
     monkeypatch.setattr(exif_utils, '_extract_exiftool_from_path', lambda _: exif.copy())
     assert transport.extract_candidate(storage, 'photo.webp', row) is None
+
+
+def _inline_app(monkeypatch, row):
+    import storage_utils
+    monkeypatch.setitem(storage_utils._CTX, 'blob_thumbnail_container', 'thumbnails')
+    blob_reads = []
+    monkeypatch.setattr(storage_utils, '_get_blob_client',
+                        lambda *args: blob_reads.append(args) or SimpleNamespace(get_blob_properties=lambda: blob_reads.append('props')))
+    writes = []
+    app = SimpleNamespace(metadata_table_client=SimpleNamespace(get_entity=lambda **_: row),
+                          _update_metadata_entity_fields=lambda *args: writes.append(args))
+    return app, writes, blob_reads
+
+
+def _inline_descriptor():
+    import base64
+    packet, descriptor = envelope()
+    return packet, {**descriptor, 'inline': base64.b64encode(packet).decode()}
+
+
+def test_inline_packet_is_stored_in_the_row_without_touching_the_blob(monkeypatch):
+    monkeypatch.setenv('UPLOAD_METADATA_INLINE_ENABLED', 'true')
+    packet, descriptor = _inline_descriptor()
+    row = {'anonymousImageId': 'physical', 'fileHash': 'a' * 64, 'size': 100}
+    app, writes, blob_reads = _inline_app(monkeypatch, row)
+    transport.stamp_candidate(app, 'library', 'photo.dng', descriptor, 'physical', 100, 'a' * 64)
+    stored = json.loads(writes[0][2]['uploadMetadataPacket'])
+    assert stored['inline'] == descriptor['inline'] and 'etag' not in stored and stored['physical'] == 'physical'
+    assert blob_reads == []
+    assert len(writes[0][2]['uploadMetadataPacket']) < 32 * 1024
+
+
+@pytest.mark.parametrize('change', ['digest', 'size', 'alphabet', 'oversize'])
+def test_inline_packet_is_verified(monkeypatch, change):
+    monkeypatch.setenv('UPLOAD_METADATA_INLINE_ENABLED', 'true')
+    packet, descriptor = _inline_descriptor()
+    if change == 'digest':
+        descriptor['sha256'] = '0' * 64
+    elif change == 'size':
+        descriptor['bytes'] += 1
+    elif change == 'alphabet':
+        descriptor['inline'] = '***' + descriptor['inline']
+    else:
+        descriptor['inline'] = 'AAAA' * (transport.INLINE_MAX_BYTES // 3 + 2)
+    row = {'anonymousImageId': 'physical', 'fileHash': 'a' * 64, 'size': 100}
+    app, writes, _ = _inline_app(monkeypatch, row)
+    with pytest.raises(ValueError):
+        transport.stamp_candidate(app, 'library', 'photo.dng', descriptor, 'physical', 100, 'a' * 64)
+    assert writes == []
+
+
+@pytest.mark.parametrize('setting, filename', [('false', 'photo.dng'), ('true', 'clip.mp4')])
+def test_inline_packet_refused_when_switch_off_or_for_video(monkeypatch, setting, filename):
+    monkeypatch.setenv('UPLOAD_METADATA_INLINE_ENABLED', setting)
+    _, descriptor = _inline_descriptor()
+    app, writes, _ = _inline_app(monkeypatch, {'anonymousImageId': 'physical', 'fileHash': 'a' * 64, 'size': 100})
+    with pytest.raises(ValueError):
+        transport.stamp_candidate(app, 'library', filename, descriptor, 'physical', 100, 'a' * 64)
+    assert writes == []
+
+
+def test_inline_offer_follows_the_switch(monkeypatch):
+    monkeypatch.delenv('UPLOAD_METADATA_INLINE_ENABLED', raising=False)
+    assert transport.inline_max_bytes('photo.jpg') == 0
+    monkeypatch.setenv('UPLOAD_METADATA_INLINE_ENABLED', 'true')
+    assert transport.inline_max_bytes('photo.jpg') == transport.INLINE_MAX_BYTES
+    assert transport.inline_max_bytes('clip.mov') == 0
+
+
+def test_extraction_reads_the_row_first_and_never_the_blob(monkeypatch):
+    import exif_utils
+    packet, descriptor = _inline_descriptor()
+    candidate = {k: v for k, v in descriptor.items()} | {'physical': 'physical', 'sourceSize': 100}
+    row = {'uploadMetadataPacket': json.dumps(candidate), 'fileHash': 'a' * 64, 'anonymousImageId': 'physical', 'size': 100}
+    storage = SimpleNamespace(_CTX={'blob_thumbnail_container': 'thumbnails'},
+                              _get_blob_client=lambda *_: pytest.fail('blob must not be read for an inline packet'))
+    monkeypatch.setattr(exif_utils, '_extract_exiftool_from_path', lambda _: {'Make': 'Test'})
+    sizes, outcomes = [], []
+    assert transport.extract_candidate(storage, 'photo.dng', row, sizes.append, outcomes.append)['Make'] == 'Test'
+    assert outcomes == ['reused'] and sizes == []
+
+
+def test_corrupt_inline_packet_falls_back_to_the_original(monkeypatch):
+    packet, descriptor = _inline_descriptor()
+    descriptor['inline'] = descriptor['inline'][:-8] + 'AAAAAAAA'
+    row = {'uploadMetadataPacket': json.dumps({**descriptor, 'physical': 'physical', 'sourceSize': 100}),
+           'fileHash': 'a' * 64, 'anonymousImageId': 'physical', 'size': 100}
+    storage = SimpleNamespace(_CTX={'blob_thumbnail_container': 'thumbnails'}, _get_blob_client=lambda *_: pytest.fail('no blob'))
+    outcomes = []
+    assert transport.extract_candidate(storage, 'photo.dng', row, on_outcome=outcomes.append) is None
+    assert outcomes and outcomes[-1] != 'reused'
+
+
+def test_row_without_inline_still_reads_the_blob_with_switch_on(monkeypatch):
+    """Photos stored before the switch (and packets too big for a row) keep their blob packet."""
+    import exif_utils
+    monkeypatch.setenv('UPLOAD_METADATA_INLINE_ENABLED', 'true')
+    packet, descriptor = envelope()
+    row = {'uploadMetadataPacket': json.dumps({**descriptor, 'physical': 'physical', 'sourceSize': 100, 'etag': 'etag-1'}),
+           'fileHash': 'a' * 64, 'anonymousImageId': 'physical', 'size': 100}
+    storage = SimpleNamespace(_CTX={'blob_thumbnail_container': 'thumbnails'},
+        _get_blob_client=lambda *_: SimpleNamespace(download_blob=lambda **_: SimpleNamespace(readall=lambda: packet)))
+    monkeypatch.setattr(exif_utils, '_extract_exiftool_from_path', lambda _: {'Make': 'Test'})
+    sizes = []
+    assert transport.extract_candidate(storage, 'photo.dng', row, sizes.append)['Make'] == 'Test'
+    assert sizes == [len(packet)]
+
+
+def test_blob_descriptor_is_still_stamped_with_the_switch_on(monkeypatch):
+    monkeypatch.setenv('UPLOAD_METADATA_INLINE_ENABLED', 'true')
+    packet, descriptor = envelope()
+    app, writes, blob_reads = _inline_app(monkeypatch, {'anonymousImageId': 'physical', 'fileHash': 'a' * 64, 'size': 100})
+    import storage_utils
+    monkeypatch.setattr(storage_utils, '_get_blob_client', lambda *args: SimpleNamespace(get_blob_properties=lambda:
+        SimpleNamespace(size=descriptor['bytes'], content_settings=SimpleNamespace(content_type='application/octet-stream'), etag='etag-1')))
+    transport.stamp_candidate(app, 'library', 'photo.dng', descriptor, 'physical', 100, 'a' * 64)
+    stored = json.loads(writes[0][2]['uploadMetadataPacket'])
+    assert stored['etag'] == 'etag-1' and 'inline' not in stored
