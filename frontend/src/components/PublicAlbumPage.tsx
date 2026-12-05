@@ -24,14 +24,12 @@ import { EmptyState } from './shared/EmptyState';
 import { ErrorState } from './shared/ErrorState';
 import { isVideoFilename } from '../utils/photoDisplay';
 import { photoFromDeepLink } from '../utils/publicAlbumDeepLink';
-import { composeTileImage, thumbnailTileStyle, useTileSizes } from '../utils/tileImage';
+import { composeTileImage, thumbnailTileStyle } from '../utils/tileImage';
 
 interface PublicPhoto {
     filename: string;
     url: string;
     thumbnailUrl?: string;
-    /** Sharp grid-tile image (backend grid_images.py), present only once it exists. */
-    gridUrl?: string;
     previewUrl?: string;
     rawFullPreviewUrl?: string;
     rotation?: number;
@@ -66,11 +64,9 @@ const resolveMediaSrc = (url?: string): string => {
     return url.startsWith('http') ? url : resolveApiUrl(url);
 };
 
-// Thumbnail plus, once the photo has one, the sharp grid image in srcset; the
-// tile turns by whichever rotation that image needs (see composeTileImage).
+// The thumbnail, turned by whatever rotation it still needs (see composeTileImage).
 const tileImageFor = (photo: PublicPhoto) => composeTileImage(
-    resolveMediaSrc(photo.thumbnailUrl) || undefined, resolveMediaSrc(photo.gridUrl) || undefined,
-    photo.rotation, photo.thumbnailRotation,
+    resolveMediaSrc(photo.thumbnailUrl) || undefined, photo.rotation, photo.thumbnailRotation,
 );
 
 // Thumbnails are cheap (small, day-stable SAS/proxy URLs) so warming them all
@@ -172,11 +168,8 @@ const PublicAlbumPage: React.FC<{ fullAlbumUrl?: string }> = ({ fullAlbumUrl }) 
     const [selectedPhotos, setSelectedPhotos] = useState<Set<string>>(new Set());
     const [selectMode, setSelectMode] = useState<boolean>(false);
     const [tileSize] = useTileSize('photostore.publicAlbumTileSize', { default: 128 });
-    const gridRef = useRef<HTMLDivElement | null>(null);
-    const tileSizes = useTileSizes(gridRef, photos[0]?.filename);
     const heroImage = photos[0]
-        ? composeTileImage(photos[0].gridUrl ? undefined : resolveMediaSrc(photos[0].thumbnailUrl) || undefined,
-            resolveMediaSrc(photos[0].gridUrl) || undefined, photos[0].rotation, photos[0].thumbnailRotation) ?? { src: '' }
+        ? composeTileImage(resolveMediaSrc(photos[0].thumbnailUrl) || undefined, photos[0].rotation, photos[0].thumbnailRotation) ?? { src: '' }
         : { src: '' };
     const [downloading, setDownloading] = useState<boolean>(false);
     const downloadFormRef = useRef<HTMLFormElement | null>(null);
@@ -420,9 +413,9 @@ const PublicAlbumPage: React.FC<{ fullAlbumUrl?: string }> = ({ fullAlbumUrl }) 
             return url.startsWith('http') ? url : resolveApiUrl(url);
         };
 
-        // Warm what the tile will actually show: the grid image when there is one.
+        // Warm what the tile will actually show.
         const prefetchOne = (photo: PublicPhoto) => new Promise<void>((resolve) => {
-            const src = resolveThumbSrc(photo.gridUrl || photo.thumbnailUrl);
+            const src = resolveThumbSrc(photo.thumbnailUrl);
             if (!src) {
                 resolve();
                 return;
@@ -662,7 +655,6 @@ const PublicAlbumPage: React.FC<{ fullAlbumUrl?: string }> = ({ fullAlbumUrl }) 
                                     {/* Phones open on the first photo, with the title over it. */}
                                     {photos[0] && (
                                         <div className="pt-public-hero">
-                                            {/* The banner is phone-wide, so the grid image alone when there is one. */}
                                             <img {...heroImage} alt="" />
                                             <div className="pt-public-hero-text">
                                                 <h1 className="pt-public-title">{album ? albumDisplayName(album.name) : 'Shared album'}</h1>
@@ -806,7 +798,6 @@ const PublicAlbumPage: React.FC<{ fullAlbumUrl?: string }> = ({ fullAlbumUrl }) 
                             {!loading && !error && bufferReady && photos.length > 0 && viewerIndex === null && (
                                 <div>
                                     <div
-                                        ref={gridRef}
                                         className={`pt-grid pt-public-grid${selectMode ? ' select-mode' : ''}`}
                                         style={{ ['--pt-tile-min' as string]: `${tileSize}px` } as React.CSSProperties}
                                     >
@@ -832,8 +823,6 @@ const PublicAlbumPage: React.FC<{ fullAlbumUrl?: string }> = ({ fullAlbumUrl }) 
                                                     <img
                                                         className="pt-tile-img"
                                                         src={image?.src ?? ''}
-                                                        srcSet={image?.srcSet}
-                                                        sizes={image?.srcSet ? tileSizes : undefined}
                                                         alt={photo.filename}
                                                         loading="lazy"
                                                         draggable={false}
@@ -842,11 +831,10 @@ const PublicAlbumPage: React.FC<{ fullAlbumUrl?: string }> = ({ fullAlbumUrl }) 
                                                             // Direct storage URL missed (thumbnail not at that blob yet):
                                                             // retry once through the API proxy, which resolves the real
                                                             // blob and serves a placeholder instead of a broken image.
-                                                            // Drop the grid image too, and take the thumbnail's turn.
+                                                            // Take the thumbnail's turn.
                                                             const img = e.currentTarget;
                                                             if (!token || img.dataset.proxied) { return; }
                                                             img.dataset.proxied = '1';
-                                                            img.removeAttribute('srcset');
                                                             img.style.transform = String(thumbnailTileStyle(photo.rotation, photo.thumbnailRotation)?.transform ?? '');
                                                             img.src = resolveApiUrl(`/public/photos/${encodeURIComponent(token)}/thumbnail/${encodeURIComponent(photo.filename)}`);
                                                         }}

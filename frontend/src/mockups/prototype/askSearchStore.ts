@@ -13,7 +13,7 @@ import { mapPhoto } from './store';
  * when they come back, along with the pages already scrolled through and the scroll position. State is
  * per library; a different account/library starts empty.
  */
-// The same record the Gallery builds (thumbnail, sharp grid image, Live Photo
+// The same record the Gallery builds (thumbnail, Live Photo
 // clip, rotation), so search results load and look exactly like Photos.
 const mapSearchResult = (b: BackendPhoto): Photo => mapPhoto(b);
 

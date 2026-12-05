@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ resolve: vi.fn().mockResolvedValue(new Map()) }));
 vi.mock('../../services/localSortIndex', () => ({
-    getCachedSortGrid: () => '', getCachedSortOriginal: () => '', getCachedSortPreview: () => '', getCachedSortThumb: () => '',
+    getCachedSortOriginal: () => '', getCachedSortPreview: () => '', getCachedSortThumb: () => '',
 }));
 vi.mock('../../services/mediaToken', () => ({
     getCachedMediaToken: () => null, getMediaToken: vi.fn(), thumbnailUrlForBlob: () => '', previewUrlForBlob: () => '', imageUrlForBlob: () => '',

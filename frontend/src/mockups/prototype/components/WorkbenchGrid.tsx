@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CircleCheck as CheckCircleSolid, Camera as CameraIcon, FileSearch as DocumentMagnifyingGlassIcon, FileText as DocumentTextIcon, Sparkles as SparklesIcon, User as UserIcon } from 'lucide-react';
 import { SearchGlyph as MagnifyingGlassIcon, InfoGlyph as InformationCircleIcon, PinGlyph as MapPinIcon, CopyGlyph as Square2StackIcon } from './RedesignIcons';
-import { tileImage, usePhotoThumbnails, useRecoveringImage, useTileSizes, fetchPhotoMetadata } from '../media';
+import { tileImage, usePhotoThumbnails, useRecoveringImage, fetchPhotoMetadata } from '../media';
 import { ThumbSizeControl, useTileSize } from './controls';
 import type { PhotoMetadata, TileImage } from '../media';
 import type { Photo } from '../types';
@@ -68,19 +68,18 @@ type SortMode = 'uploaded' | 'name';
 const WorkbenchTile: React.FC<{
     photo: Photo;
     image: TileImage | null;
-    sizes?: string;
     selected: boolean;
     onToggleSelect: () => void;
     infoOpen: boolean;
     onToggleInfo: () => void;
-}> = ({ photo, image, sizes, selected, onToggleSelect, infoOpen, onToggleInfo }) => {
+}> = ({ photo, image, selected, onToggleSelect, infoOpen, onToggleInfo }) => {
     const [meta, setMeta] = useState<PhotoMetadata | null | 'loading'>(null);
     // Thumbnail URLs are attempted directly without the backend confirming the
     // blob exists first (see usePhotoThumbnails/media.ts), so a just-uploaded
     // photo's thumbnail can 404 while still generating. Hide on load failure
     // so the tile's swatch background shows through instead of a broken icon,
     // after one retry with a re-signed URL in case the token expired.
-    const shown = useRecoveringImage(image?.src ?? '', image?.srcSet);
+    const shown = useRecoveringImage(image?.src ?? '');
 
     const openInfo = () => {
         onToggleInfo();
@@ -102,8 +101,6 @@ const WorkbenchTile: React.FC<{
                 <img
                     className="wb-tile-img"
                     src={shown.src}
-                    srcSet={shown.srcSet}
-                    sizes={shown.srcSet ? sizes : undefined}
                     style={shown.pending ? { ...image.style, visibility: 'hidden' } : image.style}
                     alt={photo.filename}
                     loading="lazy"
@@ -253,7 +250,6 @@ const WorkbenchGrid: React.FC<{
 
     const thumbs = usePhotoThumbnails(shown);
     const gridRef = useRef<HTMLDivElement>(null);
-    const tileSizes = useTileSizes(gridRef, shown[0]?.id);
     const selectedSet = new Set(selection);
     const allSelected = total !== null && total > 0 && selection.length >= Math.min(total, SELECT_ALL_CAP) && shown.every((p) => selectedSet.has(p.id));
 
@@ -311,7 +307,6 @@ const WorkbenchGrid: React.FC<{
                             key={photo.id}
                             photo={photo}
                             image={tileImage(photo, thumbs[photo.filename])}
-                            sizes={tileSizes}
                             selected={selectedSet.has(photo.id)}
                             onToggleSelect={() => onToggleSelect(photo.id)}
                             infoOpen={infoOpenId === photo.id}

@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.37.4.10188",
-      "templateHash": "18120570416824155910"
+      "templateHash": "61636567781227679"
     }
   },
   "parameters": {
@@ -202,7 +202,7 @@
       "type": "bool",
       "defaultValue": false,
       "metadata": {
-        "description": "Let the browser draw the sharp 400 px JPEG tile as the thumbnail of each photo, so there is no separate grid image and the clustering worker queues no grid_images job (UPLOAD_TILE_THUMBNAIL_ENABLED). Default false: matches the code default, so a template deploy changes nothing."
+        "description": "Let the browser draw the sharp 400 px JPEG tile as the thumbnail of each photo, so no separate grid image is made (UPLOAD_TILE_THUMBNAIL_ENABLED). Default false: matches the code default, so a template deploy changes nothing."
       }
     },
     "waveClusterPageApplyEnabled": {
@@ -596,7 +596,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.37.4.10188",
-              "templateHash": "1011590001278318631"
+              "templateHash": "900070399489887953"
             }
           },
           "parameters": {
@@ -800,7 +800,7 @@
               "type": "bool",
               "defaultValue": false,
               "metadata": {
-                "description": "Let the browser draw the sharp 400 px JPEG tile as the thumbnail of each photo, so there is no separate grid image and the clustering worker queues no grid_images job (UPLOAD_TILE_THUMBNAIL_ENABLED). Default false: matches the code default, so a template deploy changes nothing."
+                "description": "Let the browser draw the sharp 400 px JPEG tile as the thumbnail of each photo, so no separate grid image is made (UPLOAD_TILE_THUMBNAIL_ENABLED). Default false: matches the code default, so a template deploy changes nothing."
               }
             },
             "waveClusterPageApplyEnabled": {

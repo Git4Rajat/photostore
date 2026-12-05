@@ -761,3 +761,28 @@ def test_rows_without_a_marker_read_exactly_the_legacy_names(blobs):
     row['preview_status'] = 'done'
     assert app._preview_read_blob(row, 'photo') == 'preview/photo.jpg'
     assert derivative_blob(row, 'thumbnail', 'photo') == 'photo'
+
+
+import processing_artifacts as artifacts
+
+
+def _thumbnail_jpeg(size):
+    out = io.BytesIO()
+    Image.new('RGB', size, 'teal').save(out, 'JPEG', quality=70)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize('size,ok', [((120, 80), True), ((600, 400), True), ((400, 600), True), ((800, 80), True), ((801, 400), False)])
+def test_thumbnail_slot_accepts_a_tile_but_nothing_larger(size, ok):
+    data = _thumbnail_jpeg(size)
+    if ok:
+        assert artifacts.validate_derivative_bytes(data, 'thumbnail') == size
+    else:
+        with pytest.raises(ValueError):
+            artifacts.validate_derivative_bytes(data, 'thumbnail')
+
+
+def test_retired_grid_job_messages_are_acknowledged_and_dropped(monkeypatch):
+    import app
+    monkeypatch.setattr(app, 'jobs_table_client', object())   # the legacy path would fail on this
+    assert app._handle_clustering_queue_payload({'type': 'grid_images', 'user_id': 'lib'}, 'job', 'lib', 'grid_images') is None

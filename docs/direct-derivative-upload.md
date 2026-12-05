@@ -43,7 +43,7 @@ Writers of derivative blobs
 - `processing_artifacts.publish` (server create-only copy): unchanged for server-made derivatives (preview from RAW, thumbnail fallback, staged claim flow). Not used for direct rows.
 - `processing_artifacts.publish_direct`: new, read-only receipt.
 - `storage_utils._publish_processing_derivative` / `_verify_direct_derivative`: finalize path; the direct id selects `publish_direct` (fenced) or `verify_jpeg` on the final name (unfenced).
-- `app.py` preview cache write (server RAW conversion, legacy name), `grid_images` (own blob): unchanged.
+- `app.py` preview cache write (server RAW conversion, legacy name), (the grid image is gone: the thumbnail slot holds the 400 px tile when `UPLOAD_TILE_THUMBNAIL_ENABLED` is on).
 - Videos and isolated benchmark uploads keep the legacy names (`promote_prepared` skips video; benchmark verification reads legacy names).
 
 Readers of receipts / names

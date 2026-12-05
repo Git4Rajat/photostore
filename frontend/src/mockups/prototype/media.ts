@@ -4,7 +4,7 @@ import { isAuthEnabled } from '../../services/authClient';
 import { fetchProtectedBlobUrl, fetchProtectedBlobUrlWithProgress, ProtectedFetchError } from '../../services/imageClient';
 import { resolveThumbnailAccessUrls } from '../../services/thumbnailAccessCache';
 import { resolveMediaAccessUrls } from '../../services/mediaAccessCache';
-import { getCachedSortGrid, getCachedSortOriginal, getCachedSortPreview, getCachedSortThumb } from '../../services/localSortIndex';
+import { getCachedSortOriginal, getCachedSortPreview, getCachedSortThumb } from '../../services/localSortIndex';
 import { getCachedMediaToken, getMediaToken, imageUrlForBlob, previewUrlForBlob, resignMediaUrls, thumbnailUrlForBlob } from '../../services/mediaToken';
 import { isHttpUrl, shouldFetchScopedThumbnail } from '../../components/shared/PhotoTile';
 import { isRawFilename, isVideoFilename } from '../../utils/photoDisplay';
@@ -103,7 +103,7 @@ export function usePhotoThumbnails(photos: Photo[]): Record<string, string> {
     return out;
 }
 
-export { useTileSizes, type TileImage } from '../../utils/tileImage';
+export type { TileImage } from '../../utils/tileImage';
 
 interface RecoveringImage { forSrc: string; forSrcSet?: string; src: string; srcSet?: string; retried: boolean; pending: boolean; broken: boolean }
 
@@ -134,10 +134,9 @@ export function useRecoveringImage(src: string, srcSet?: string) {
     return { src: current.src, srcSet: current.srcSet, pending: current.pending, broken: current.broken, onError };
 }
 
-/** The tile image for an app photo: its thumbnail plus its grid image, once it has one (see composeTileImage). */
+/** The tile image for an app photo: its thumbnail, turned as the user rotated it (see composeTileImage). */
 export const tileImage = (photo: Photo, thumbSrc: string | undefined): TileImage | null => composeTileImage(
-    thumbSrc, thumbnailUrlForBlob(photo.gridBlob || getCachedSortGrid(photo.filename), getCachedMediaToken()),
-    photo.rotation, photo.thumbnailRotation,
+    thumbSrc, photo.rotation, photo.thumbnailRotation,
 );
 
 // Direct container-token URL for one of a photo's media tiers, or '' when the

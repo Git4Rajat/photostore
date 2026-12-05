@@ -39,8 +39,6 @@ export const manifestToAlbumResponse = (manifest: SnapshotManifest, base: string
         // Originals (downloads, videos, photos without a cached preview) come from the real archive API.
         url: `/public/photos/${encodeURIComponent(token)}/image/${p.n.split('/').map(encodeURIComponent).join('/')}`,
         thumbnailUrl: p.t ? new URL(p.t, base).href : undefined,
-        // The sharp grid-tile image; older snapshots and photos without one have none.
-        ...(p.g ? { gridUrl: new URL(p.g, base).href } : {}),
         previewUrl: p.p ? new URL(p.p, base).href : undefined,
         rotation: p.rot || 0,
         thumbnailRotation: p.trot || 0,

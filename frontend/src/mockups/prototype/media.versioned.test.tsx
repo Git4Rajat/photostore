@@ -17,7 +17,6 @@ const THUMB = 'derived/v1/scope/key/thumbnail/t.jpg';
 const PREVIEW = 'derived/v1/scope/key/preview/p.jpg';
 
 vi.mock('../../services/localSortIndex', () => ({
-    getCachedSortGrid: () => '',
     getCachedSortThumb: () => THUMB,
     getCachedSortPreview: (filename: string) => mocks.previews.get(filename) || '',
     getCachedSortOriginal: (filename: string) => mocks.originals.get(filename) || '',

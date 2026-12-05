@@ -56,7 +56,6 @@ from exif_utils import extract_exif_from_bytes, extract_gps_decimal_from_exif
 from ordering_utils import capture_iso, metadata_capture_datetime, metadata_capture_source, parse_iso_date
 from search_utils import AI_TAG_MIN_CONFIDENCE, MAX_TAGS_STORED, PERSON_SCORE_THRESHOLD, build_semantic_layers, build_semantic_text, curate_tag_records, effective_tags, is_sensitive_auto_tag_label, normalize_tags, visible_tags
 import album_store
-import grid_images
 import share_snapshot
 import index_files
 import table_scan
@@ -98,7 +97,7 @@ PHOTO_LIST_SELECT_FIELDS = [
     'face_status', 'ai_vision_status', 'map_detection_status',
     'processing_lease_owner', 'processing_lease_expires_at',
     'anonymousImageId', 'thumbnailArtifact', 'previewArtifact', 'processing_state', 'deletedAt',
-    'uploadDate', 'upload_started_at', 'last_processing_update', 'clientLastModified', 'userCaptureDate', 'gridImage',
+    'uploadDate', 'upload_started_at', 'last_processing_update', 'clientLastModified', 'userCaptureDate',
 ]
 # Off by default: encoding each photo's text description costs about 126 ms per photo in Vision.
 SEMANTIC_TEXT_EMBEDDING_ENABLED = os.getenv('SEMANTIC_TEXT_EMBEDDING_ENABLED', 'false').lower() in ('1', 'true', 'yes')
@@ -407,7 +406,7 @@ _SORT_INDEX_RELEVANT_FIELDS = {
     'face_status', 'ai_vision_status', 'map_detection_status',
     'exifData', 'clientLastModified', 'userCaptureDate', 'uploadDate', 'tagMetadata',
     'address', 'locationCity', 'locationCountry', 'locationRegion',
-    'livePhotoOf', 'livePhotoClip', 'gridImage',
+    'livePhotoOf', 'livePhotoClip',
 }
 
 _CTX: Dict[str, object] = {}
@@ -1023,7 +1022,7 @@ _DEFERRED_INTENTS_LOCK = threading.Lock()
 def deferred_index_publication(user_id):
     """Hold back per-photo index publication for one library and send it once.
 
-    A batch job that stamps many photos (the grid images) would otherwise touch
+    A batch job that stamps many photos would otherwise touch
     the same index manifests, dirty rows and scheduler once per photo, and its
     workers race each other (and the index worker) on those shared files. Rows
     keep their ``indexPending`` outbox until the single publication at the end,
@@ -6028,7 +6027,7 @@ _SORT_INDEX_SOURCE_FIELDS = sorted(set(CATALOG_ADMISSION_FIELDS) | {
     'PartitionKey', 'RowKey', 'processing_state',
     'rating', 'likes', 'uploadDate',
     'exifData', 'clientLastModified', 'userCaptureDate', 'upload_started_at', 'last_processing_update',
-    'anonymousImageId', 'thumbnail_status', 'thumbnailArtifact', 'previewArtifact', 'gridImage',
+    'anonymousImageId', 'thumbnail_status', 'thumbnailArtifact', 'previewArtifact',
     'likedBy', 'rotation', 'tags', 'tagMetadata', 'peopleIds', 'processing_metadata',
     'preview_status', 'exif_status', 'ocr_status', 'face_status',
     'ai_vision_status', 'map_detection_status',
@@ -6311,9 +6310,6 @@ def _sort_index_row(entity: Dict) -> Optional[Dict[str, object]]:
         'thumb': receipt['blob'] if receipt else str(entity.get('anonymousImageId') or filename),
         # The other tiers' names when `thumb` is a versioned derivative.
         **_sort_index_media_names(entity, receipt),
-        # Sharper tile image for srcset, present only once it exists (see
-        # grid_images.py): the browser must never be offered a missing size.
-        **({'grid': grid} if (grid := grid_images.served_blob(entity)) else {}),
         'gallery': {
             'liked': str(entity.get('PartitionKey') or '') in _json_list(entity.get('likedBy')),
             'rotation': rotation(entity.get('rotation')),

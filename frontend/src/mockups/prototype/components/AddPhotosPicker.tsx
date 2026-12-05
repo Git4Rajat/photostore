@@ -72,7 +72,7 @@ export const AddPhotosPicker: React.FC<{ album: Album; open: boolean; onClose: (
                                         disabled={added}
                                         onClick={() => toggle(photo.id)}
                                     >
-                                        {image && <TileThumbnail key={image.src} src={image.src} srcSet={image.srcSet} alt="" style={image.style} />}
+                                        {image && <TileThumbnail key={image.src} src={image.src} alt="" style={image.style} />}
                                         {added
                                             ? <span className="pt-picker-added">Added</span>
                                             : <span className={`pt-tile-check${on ? ' on' : ''}`} aria-hidden="true"><CheckIcon /></span>}

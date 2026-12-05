@@ -152,28 +152,22 @@ def test_page_is_identical_with_and_without_tile_rows(wired, monkeypatch):
 
 def test_artifact_pointers_are_stored_compactly_and_rebuild_exactly():
     from processing_artifacts import derivative_blob, published_name
-    import grid_images
     sha = 'ab' * 32
     receipt = {'schemaVersion': 1, 'kind': 'thumbnail', 'library': 'owner', 'photoId': 'anon-a.jpg', 'revision': 'r1',
                'sha256': sha, 'blob': published_name('owner', 'anon-a.jpg', 'r1', 'thumbnail', sha),
                'attempt': 'x', 'etag': '"e"', 'width': 120, 'height': 90, 'size': 2354}
-    grid = {'v': 1, 'blob': grid_images.blob_name('anon-a.jpg'), 'w': 640, 'h': 480, 'bytes': 1, 'src': 'derived/x.jpg'}
-    row = _row('a.jpg', thumbnailArtifact=json.dumps(receipt), gridImage=json.dumps(grid))
+    row = _row('a.jpg', thumbnailArtifact=json.dumps(receipt))
     tile = page_rows.decode(page_rows.encode(row), 'owner', 'a.jpg')
     assert derivative_blob(tile, 'thumbnail', None) == receipt['blob']
-    assert grid_images.served_blob(tile) == grid_images.served_blob(row) == grid['blob']
     assert _summary(tile, direct=True) == _summary(row, direct=True)
 
 
-def test_a_pointer_that_does_not_rebuild_is_kept_verbatim_and_a_foreign_grid_record_is_dropped():
-    import grid_images
+def test_a_pointer_that_does_not_rebuild_is_kept_verbatim():
     bad = json.dumps({'schemaVersion': 1, 'kind': 'thumbnail', 'library': 'owner', 'photoId': 'anon-a.jpg',
                       'revision': 'r1', 'sha256': 'cd' * 32, 'blob': 'derived/v1/not/the/name.jpg'})
-    foreign = json.dumps({'v': 1, 'blob': 'grid/someone-else.webp'})
-    row = _row('a.jpg', thumbnailArtifact=bad, gridImage=foreign)
+    row = _row('a.jpg', thumbnailArtifact=bad)
     tile = page_rows.decode(page_rows.encode(row), 'owner', 'a.jpg')
-    assert tile['thumbnailArtifact'] == bad and 'gridImage' not in tile
-    assert grid_images.served_blob(tile) == grid_images.served_blob(row) == ''
+    assert tile['thumbnailArtifact'] == bad
 
 
 def _search(query):

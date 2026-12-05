@@ -66,10 +66,8 @@ from image_utils import (
     RAW_EXTENSIONS_CINEMA,
     RAW_EXTENSIONS_RAWPY,
     VIDEO_EXTENSIONS,
-    GRID_CONTENT_TYPE,
     allowed_file,
     convert_image_to_jpeg,
-    create_grid_image_data,
     crop_face_thumbnail,
     create_placeholder_thumbnail,
     extract_raw_native_preview_bytes,
@@ -263,7 +261,6 @@ from cloudflare_proxy import OriginSecretGate, origin_auth_headers
 app.wsgi_app = OriginSecretGate(app.wsgi_app, os.getenv('ORIGIN_AUTH_SECRET', ''))
 worker_logger = logging.getLogger(__name__)
 import album_store
-import grid_images
 import share_snapshot
 import cost_estimate
 import perf_instrumentation
@@ -2879,8 +2876,6 @@ def _build_photo_summary(user_id: str, filename: str, metadata: Dict, include_pr
         'url': media_urls['url'],
         'thumbnailUrl': '' if _direct_thumbnail_blob(metadata, filename) else _thumbnail_url_from_metadata(metadata, filename),
         **({'thumbnailBlob': _direct_thumbnail_blob(metadata, filename)} if _direct_thumbnail_blob(metadata, filename) else {}),
-        # Token mode only, like thumbnailBlob: the grid's srcset image (see grid_images.py).
-        **({'gridBlob': grid_images.served_blob(metadata)} if _direct_media_requested() and grid_images.served_blob(metadata) else {}),
         'size': size,
         'lastModified': last_modified_iso,
         'uploadDate': upload_dt.isoformat() if upload_dt else None,
@@ -9680,32 +9675,6 @@ def _sync_share_snapshot(entity: Dict) -> None:
         worker_logger.warning('Share snapshot sync failed', exc_info=True)
 
 
-def _refresh_share_snapshots(user_id: str) -> int:
-    """Queue a rebuild of every snapshot this library already publishes, e.g. once
-    new grid images exist (photos join albums before their grid image is made,
-    and a snapshot is otherwise rebuilt only when its album changes). Builds
-    re-upload only photos whose metadata changed. Never creates or revokes a
-    snapshot; _sync_share_snapshot owns that. Returns the number queued."""
-    if not share_snapshot.enabled() or albums_table_client is None or not user_id:
-        return 0
-    try:
-        rows = albums_table_client.query_entities(
-            f"PartitionKey eq '{_escape_odata(user_id)}'",
-            select=['PartitionKey', 'RowKey', 'isPublic', 'publicToken', 'accessCode', 'publicExpiresAt',
-                    'shareSnapshotToken', 'deleted'])
-        queued = 0
-        for row in rows:
-            token = str(row.get('shareSnapshotToken') or '')
-            if (token and token == str(row.get('publicToken') or '') and share_snapshot.eligible(row)
-                    and not _coerce_bool(row.get('deleted'))):
-                queued += _enqueue_share_snapshot('build', user_id, str(row.get('RowKey') or ''),
-                                                  delay=SHARE_SNAPSHOT_DEBOUNCE_SECONDS)
-        return queued
-    except Exception:
-        worker_logger.warning('Share snapshot refresh failed for %s', user_id, exc_info=True)
-        return 0
-
-
 def _share_snapshot_photos(entity: Dict) -> Tuple[List['share_snapshot.Photo'], int]:
     owner_id = str(entity.get('PartitionKey') or '')
     names, total = album_store.page(entity, 0, share_snapshot.PREVIEW_LIMIT + 50)   # slack for deleted rows
@@ -9727,9 +9696,6 @@ def _share_snapshot_photos(entity: Dict) -> Tuple[List['share_snapshot.Photo'], 
         def read_thumbnail(blob=thumb_blob):
             return download_media_bytes('thumbnail', blob) if blob else None
 
-        def read_grid(blob=grid_images.served_blob(metadata)):
-            return download_media_bytes('thumbnail', blob) if blob else None
-
         def read_preview(name=name, physical=physical):
             try:
                 cached = download_media_bytes('thumbnail', _preview_read_blob(metadata, physical))
@@ -9744,8 +9710,7 @@ def _share_snapshot_photos(entity: Dict) -> Tuple[List['share_snapshot.Photo'], 
             name, version=version, is_video=video,
             rotation=_normalize_rotation((metadata or {}).get('rotation', 0)),
             thumbnail_rotation=_thumbnail_rotation_from_metadata(metadata),
-            read_thumbnail=read_thumbnail, read_preview=None if video else read_preview,
-            read_grid=None if video else read_grid))
+            read_thumbnail=read_thumbnail, read_preview=None if video else read_preview))
         if len(photos) >= share_snapshot.PREVIEW_LIMIT:
             break
     return photos, total
@@ -10615,7 +10580,7 @@ def _find_album_by_share_token(token: str) -> Optional[Dict]:
 
 
 def _public_photo_urls(token: str, filename: str, blob_name: Optional[str] = None,
-                       thumbnail_blob: Optional[str] = None, grid_blob: Optional[str] = None) -> Dict[str, str]:
+                       thumbnail_blob: Optional[str] = None) -> Dict[str, str]:
     # The shrunk preview is the default lightbox image for every non-video photo now
     # (see getMainMediaPath in PhotoViewer.tsx), not just RAW/HEIC/JXL. previewUrl must
     # therefore be populated here for every image, or the frontend falls back to its
@@ -10653,20 +10618,9 @@ def _public_photo_urls(token: str, filename: str, blob_name: Optional[str] = Non
         )
     except Exception:
         thumbnail_url = f'/public/photos/{token}/thumbnail/{filename}'
-    # The sharp grid-tile image (grid_images.py), only for photos that have one:
-    # the page lists it in srcset, which must never offer a missing size.
-    grid_url = ''
-    if grid_blob:
-        try:
-            grid_url, _ = _create_stable_read_sas_url(
-                BLOB_THUMBNAIL_CONTAINER, grid_blob, content_type=_forced_media_content_type('grid'),
-            )
-        except Exception:
-            grid_url = f'/public/photos/{token}/grid/{filename}'
     return {
         'url': image_url,
         'thumbnailUrl': thumbnail_url,
-        'gridUrl': grid_url,
         'previewUrl': preview_url,
         'rawFullPreviewUrl': raw_full_preview_url,
     }
@@ -12146,8 +12100,6 @@ def _forced_media_content_type(kind: str, filename: str = '') -> Optional[str]:
     """
     if kind in ('thumbnail', 'preview', 'cover'):
         return 'image/jpeg'
-    if kind == 'grid':
-        return GRID_CONTENT_TYPE
     if kind == 'image':
         is_video = bool(filename) and filename.rsplit('.', 1)[-1].lower() in VIDEO_EXTENSIONS
         return _safe_media_content_type(None, filename, default='video/mp4' if is_video else 'image/jpeg')
@@ -12156,95 +12108,6 @@ def _forced_media_content_type(kind: str, filename: str = '') -> Optional[str]:
 
 def _looks_like_jpeg(data: bytes) -> bool:
     return bool(data) and data.startswith(b'\xff\xd8')
-
-
-def _make_grid_image(user_id: str, row: Dict) -> bool:
-    """Grid image for one photo, from its preview (see grid_images.py). The
-    published derivative receipt is authoritative; older photos only have the
-    preview/<physical>.jpg cache blob."""
-    filename = str(row.get('RowKey') or '')
-    physical = _blob_name_from_metadata(row, filename)
-    sources = [_preview_cache_blob_name(physical)]
-    try:
-        published = _derivative_blob_from_metadata(row, filename, 'preview', physical=physical)
-        if published and published not in sources:
-            sources.insert(0, published)
-    except ValueError:
-        pass
-    preview, source = None, ''
-    for source in sources:
-        try:
-            preview = download_media_bytes('thumbnail', source)
-            break
-        except ResourceNotFoundError:
-            continue
-    if not preview:
-        worker_logger.warning('Grid image skipped for %s/%s: no preview blob', user_id, filename)
-        return False
-    try:
-        data, width, height = create_grid_image_data(preview)
-    except Exception:
-        worker_logger.warning('Grid image skipped for %s/%s: preview %s did not decode', user_id, filename, source)
-        return False
-    name = grid_images.blob_name(physical)
-    upload_media_file('thumbnail', name, data, GRID_CONTENT_TYPE)
-    stamp = grid_images.record(name, width, height, len(data), source)
-    saved = _update_metadata_entity_fields(user_id, filename, {grid_images.FIELD: stamp},
-                                           derive_updates=lambda entity: grid_images.stamp_updates(entity, stamp))
-    return saved is not None
-
-
-def _enqueue_grid_images(user_id: str, *, cursor: str = '', since: str = '', reason: str = '', made: int = 0) -> bool:
-    """Queue a grid_images batch for a library (see grid_images.py). ``since``
-    limits the scan to rows changed after that UTC time (an upload wave's
-    start), so a finished wave doesn't rescan the whole library."""
-    if not user_id or not grid_images.enabled() or clustering_queue_client is None:
-        return False
-    from processing_artifacts import tile_thumbnail_enabled
-    if reason == 'wave' and tile_thumbnail_enabled():
-        # The browser already made the sharp tile as the thumbnail; there is no second image to make.
-        return False
-    try:
-        clustering_queue_client.send_message(grid_images.job_message(user_id, cursor=cursor, since=since, reason=reason, made=made))
-        return True
-    except Exception:
-        worker_logger.warning('Grid image job enqueue failed for %s', user_id, exc_info=True)
-        return False
-
-
-def _run_grid_image_job(payload: Dict) -> None:
-    user_id = str(payload.get('user_id') or '')
-    if not user_id or metadata_table_client is None or not grid_images.enabled():
-        return
-    cursor = str(payload.get('cursor') or '')
-    since = grid_images.valid_since(payload.get('since'))
-    reason = str(payload.get('reason') or '')[:64]
-    filters = ["preview_status eq 'done'"]
-    if cursor:
-        filters.append(f"RowKey gt '{_escape_odata(cursor)}'")
-    if since:
-        filters.append(f"Timestamp ge datetime'{since}'")
-    rows = _iter_metadata_rows_for_user(user_id, select=list(grid_images.SOURCE_FIELDS),
-                                        extra_filter=' and '.join(filters), purpose='grid_images.scan')
-    # One index publication for the whole batch, not one per photo: the workers
-    # would otherwise race each other and the index worker on the same manifests.
-    with storage_utils_module.deferred_index_publication(user_id):
-        result = grid_images.run_batch(rows, lambda row: _make_grid_image(user_id, row), limit=grid_images.BATCH_SIZE)
-    try:
-        made = max(0, int(payload.get('made') or 0)) + result['made']
-    except (TypeError, ValueError):
-        made = result['made']
-    continued = bool(result['cursor']) and _enqueue_grid_images(user_id, cursor=result['cursor'], since=since,
-                                                                reason=reason, made=made)
-    if result['cursor'] and not continued:
-        # Raise so the queue redelivers this batch; its finished photos are skipped next time.
-        raise RuntimeError('Grid image continuation could not be queued')
-    # A manual backfill refreshes them even when it made nothing new: snapshots
-    # built before shared albums carried grid images still need theirs.
-    refresh = not result['cursor'] and (made or reason in ('admin_backfill', 'script_backfill'))
-    refreshed = _refresh_share_snapshots(user_id) if refresh else 0
-    worker_logger.info('grid images batch: library=%s reason=%s scanned=%d made=%d failed=%d continued=%s snapshots=%d',
-                       user_id, reason or '-', result['scanned'], result['made'], result['failed'], continued, refreshed)
 
 
 PREVIEW_JOB_TYPE = 'media_preview'
@@ -15666,9 +15529,6 @@ def _delete_photo_blobs_if_present(blob_name: str, extra_blob_names: Optional[Li
         error = _delete_blob_if_present(BLOB_THUMBNAIL_CONTAINER, f'metadata/{name}.bin')
         if error:
             errors.append(f'blob metadata: {error}')
-        error = _delete_blob_if_present(BLOB_THUMBNAIL_CONTAINER, grid_images.blob_name(name))
-        if error:
-            errors.append(f'blob grid: {error}')
     return errors
 
 
@@ -16447,11 +16307,6 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
     for failed_blob in _batch_delete_blobs(BLOB_THUMBNAIL_CONTAINER, list(metadata_blob_to_names)):
         for safe_name in metadata_blob_to_names.get(failed_blob, ()):
             blob_errors_by_name.setdefault(safe_name, []).append('blob metadata: delete failed')
-    # Named by physical blob, so no metadata read is needed; never-made ones 404 (counted as gone).
-    grid_blob_to_names = {grid_images.blob_name(name): owners for name, owners in blob_to_names.items()}
-    for failed_blob in _batch_delete_blobs(BLOB_THUMBNAIL_CONTAINER, list(grid_blob_to_names)):
-        for safe_name in grid_blob_to_names.get(failed_blob, ()):
-            blob_errors_by_name.setdefault(safe_name, []).append('blob grid: delete failed')
 
     for safe_name, metadata in own_rows_by_name.items():
         if safe_name in shared_names:
@@ -17267,8 +17122,9 @@ def _handle_clustering_queue_payload(payload: Dict, job_id: str, user_id: str, j
         return run_artifact_cleanup(payload)
     if payload.get('type') == SHARE_SNAPSHOT_JOB_TYPE:
         return _run_share_snapshot_job(payload)
-    if payload.get('type') == grid_images.JOB_TYPE:
-        return _run_grid_image_job(payload)
+    if payload.get('type') == 'grid_images':
+        # Retired job type: messages queued before the grid image went away are acknowledged and dropped.
+        return
     from wave_policy import legacy_message_suppressed
     if legacy_message_suppressed(jobs_table_client,user_id,payload):
         return
