@@ -41,6 +41,31 @@ MUTATION_PATIENCE_SECONDS = float(os.getenv('UPLOAD_WAVE_MUTATION_PATIENCE_SECON
 # its neighbours; at ~100 ms the slowest requests finish roughly twice as fast
 # in a four-writer simulation, with the same number of races lost overall.
 RETRY_PAUSE_CAP_SECONDS = 0.1
+
+
+def coalescing():
+    """(hold seconds, max members, max seconds) bounding how long a closed wave stays joinable.
+
+    Every wave pays an O(library) setup in cluster and index, so a selection chain (the browser's
+    900-file chunks, back-to-back selections) that closes and reopens within the hold joins the same
+    wave instead of starting a successor per chunk. A hold of 0 restores one wave per closed intake."""
+    def number(name, default):
+        try:value=float(os.getenv(name,default))
+        except ValueError:return float(default)
+        return value if value>=0 else float(default)
+    return (number('WAVE_COALESCE_HOLD_SECONDS',90), int(number('WAVE_COALESCE_MAX_FILES',4000)),
+            number('WAVE_COALESCE_MAX_SECONDS',900))
+
+
+def _joinable(wave, now, limits):
+    """Whether a closed, coalescing wave still takes a new session: Vision has not claimed it and its caps hold."""
+    hold, max_files, max_seconds = limits
+    if not wave.get('coalesced') or wave['state'] not in ('collecting', 'waiting_predecessor', 'processing_pending'):
+        return False
+    if wave['openSessions']:
+        return True  # overlapping selections always share the wave they are already feeding
+    return (hold > 0 and wave['memberCount'] < max_files
+            and now - wave.get('firstClosedAt', now) < max_seconds)
 EMPTY_DIGEST = hashlib.sha256(b'upload-wave-shadow-v1').hexdigest()
 
 
@@ -250,6 +275,9 @@ class ShadowWaves:
             control = self._get('control')
             wave_id = (control or {}).get('collectingWaveId') or uuid.uuid4().hex
             old_wave = self._get(self.wave_key(wave_id))
+            if old_wave is not None and old_wave.get('coalesced') and not _joinable(old_wave, self.clock(), coalescing()):
+                # Sealed by a cap, or Vision already owns it: this session starts the successor.
+                wave_id, old_wave = uuid.uuid4().hex, None
             predecessor = self._get(self.wave_key(control['tailWaveId'])) if (
                 old_wave is None and control and control.get('tailWaveId')) else None
             wave = dict(old_wave or self._row(self.wave_key(wave_id), waveId=wave_id,
@@ -513,7 +541,19 @@ class ShadowWaves:
             # Live intake is sealed before Vision is released. Later selections
             # join a successor; they cannot reopen a wave already doing work.
             policy=self._get('policy')
-            detach=not open_sessions and policy and policy.get('protocol')=='library-wave-v1' and control.get('collectingWaveId')==wave['waveId']
+            live=bool(policy and policy.get('protocol')=='library-wave-v1')
+            detach=not open_sessions and live and control.get('collectingWaveId')==wave['waveId']
+            limits=coalescing()
+            if not open_sessions:
+                next_wave['releaseAfter']=0
+                if detach and limits[0]>0:
+                    now=self.clock()
+                    first=wave.get('firstClosedAt',now)
+                    if wave['memberCount']<limits[1] and now-first<limits[2]:
+                        # Stay open to the next selection of the chain; Vision release waits out the hold.
+                        detach=False
+                        next_wave.update(coalesced=True,firstClosedAt=first,
+                                         releaseAfter=min(now+limits[0],first+limits[2]))
             self._commit(control, [self._change(old, row), self._change(wave, next_wave),
                                    self._change(prior, evidence), *changes],
                          control_updates={'collectingWaveId':''} if detach else None)

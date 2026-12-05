@@ -29,3 +29,27 @@ def test_bicep_sources_declare_them():
         source = (ROOT / 'deploy' / filename).read_text()
         for param, (_, default) in SWITCHES.items():
             assert f"param {param} bool = {'true' if default else 'false'}" in source
+
+
+COALESCE = {'waveCoalesceHoldSeconds': ('WAVE_COALESCE_HOLD_SECONDS', 90),
+            'waveCoalesceMaxFiles': ('WAVE_COALESCE_MAX_FILES', 4000),
+            'waveCoalesceMaxSeconds': ('WAVE_COALESCE_MAX_SECONDS', 900)}
+
+
+def test_coalescing_parameters_match_the_code_defaults_and_reach_every_backend_role(monkeypatch):
+    import sys
+    monkeypatch.delenv('WAVE_COALESCE_HOLD_SECONDS')
+    sys.path.insert(0, str(ROOT / 'backend'))
+    import upload_waves
+    assert upload_waves.coalescing() == (90, 4000, 900)
+    template = json.loads((ROOT / 'deploy' / 'azuredeploy.json').read_text())
+    deployment = next(r for r in template['resources'] if r['name'] == 'photostore-resources')
+    text = json.dumps(deployment['properties']['template'])
+    for param, (env, default) in COALESCE.items():
+        assert template['parameters'][param]['defaultValue'] == default
+        assert deployment['properties']['parameters'][param]['value'] == f"[parameters('{param}')]"
+        assert text.count(f"'{env}'") >= 8
+    for filename in ('main.bicep', 'resources.bicep'):
+        source = (ROOT / 'deploy' / filename).read_text()
+        for param, (_, default) in COALESCE.items():
+            assert f'param {param} int = {default}' in source
