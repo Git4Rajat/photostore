@@ -13,7 +13,7 @@ export type UploadPreparationResult = {
 
 type PreparationWorker = Pick<Worker, 'postMessage' | 'terminate' | 'onmessage' | 'onerror'>;
 type WorkerFactory = (raw: boolean, heif?: boolean) => PreparationWorker;
-interface PreparationOptions {signal?: AbortSignal; preserveEligibleJpeg?: boolean; tileThumbnail?: boolean;}
+interface PreparationOptions {signal?: AbortSignal; preserveEligibleJpeg?: boolean;}
 interface Job {
     file: File; options: PreparationOptions; resolve: (result: UploadPreparationResult) => void;
     timer?: ReturnType<typeof setTimeout>; abort: () => void; worker?: PreparationWorker; settled: boolean; controller: AbortController;
@@ -121,7 +121,7 @@ export class UploadAssetPreparer {
         job.timer = setTimeout(() => this.retryOrFinish(job, {status: 'fallback', reason: 'timeout',
             failureReason: 'generation_timeout'}), this.timeoutMs);
         if (isVideoFilename(job.file.name)) {
-            import('./videoThumbnailPreparation').then(module => module.prepareVideoThumbnail(job.file, job.controller.signal, job.options.tileThumbnail === true))
+            import('./videoThumbnailPreparation').then(module => module.prepareVideoThumbnail(job.file, job.controller.signal))
                 .then(result => {
                     if (!validUploadDerivative(result.thumbnail, UPLOAD_THUMBNAIL_MAX_EDGE, UPLOAD_THUMBNAIL_MAX_BYTES)) throw new Error('Invalid video derivative');
                     this.finish(job, {status: 'generated', ...result});
@@ -149,7 +149,7 @@ export class UploadAssetPreparer {
             worker.onerror = () => {
                 if (job.worker === worker) this.retryOrFinish(job, {status: 'fallback', reason: 'generation_failed', failureReason: 'worker_error'});
             };
-            worker.postMessage({file: job.file, tileThumbnail: job.options.tileThumbnail === true, preserveEligibleJpeg: job.options.preserveEligibleJpeg !== false, maxMegapixels: 120, maxBytes: 256 * 1024 * 1024});
+            worker.postMessage({file: job.file, preserveEligibleJpeg: job.options.preserveEligibleJpeg !== false, maxMegapixels: 120, maxBytes: 256 * 1024 * 1024});
         } catch {
             this.finish(job, {status: 'fallback', reason: 'unsupported', failureReason: 'worker_start_failed'});
         }

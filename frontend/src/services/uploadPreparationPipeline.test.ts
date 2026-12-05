@@ -50,15 +50,6 @@ test('final-name targets are written create-only and finalization echoes the der
     pipeline.dispose();
 });
 
-test('the tile request is passed on only when the server offered it', async () => {
-    const pipeline = new UploadPreparationPipeline();
-    await pipeline.start(source(), 'a'.repeat(64), {...targets, tileThumbnail: true}, new AbortController().signal);
-    await pipeline.start(source(), 'a'.repeat(64), targets, new AbortController().signal);
-    expect(mocks.prepare.mock.calls[0][1]).toMatchObject({tileThumbnail: true});
-    expect(mocks.prepare.mock.calls[1][1]).toMatchObject({tileThumbnail: false});
-    pipeline.dispose();
-});
-
 test('staging targets send no create-only header and carry no derivative id', async () => {
     const pipeline = new UploadPreparationPipeline();
     const result = await pipeline.start(source(), 'a'.repeat(64), targets, new AbortController().signal);

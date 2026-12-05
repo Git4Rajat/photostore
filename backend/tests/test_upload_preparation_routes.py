@@ -238,18 +238,3 @@ def test_unfenced_finalize_verifies_the_final_name_not_the_legacy_one(monkeypatc
     row = {'PartitionKey': 'lib', 'RowKey': 'photo.jpg', 'anonymousImageId': 'physical'}
     storage_utils._verify_direct_derivative(row, 'preview', direct_id('lib', 'physical'), 1_500_000, 2048)
     assert seen == [(direct_name('lib', 'physical', 'preview', direct_id('lib', 'physical')), dict(byte_cap=1_500_000, edge_cap=2048))]
-
-
-@pytest.mark.parametrize('batch', [False, True])
-def test_tile_thumbnail_is_offered_only_when_switched_on(init_targets, monkeypatch, batch):
-    monkeypatch.delenv('UPLOAD_TILE_THUMBNAIL_ENABLED', raising=False)
-    item = {'filename': 'photo.jpg', 'totalSize': 100, 'directToBlob': True, 'includePreview': True}
-    assert _init(batch, item)['tileThumbnail'] is False
-    monkeypatch.setenv('UPLOAD_TILE_THUMBNAIL_ENABLED', 'true')
-    assert _init(batch, item)['tileThumbnail'] is True
-
-
-@pytest.mark.parametrize('batch', [False, True])
-def test_videos_get_a_tile_poster_too(init_targets, monkeypatch, batch):
-    monkeypatch.setenv('UPLOAD_TILE_THUMBNAIL_ENABLED', 'true')
-    assert _init(batch, {'filename': 'clip.mp4', 'totalSize': 100, 'directToBlob': True})['tileThumbnail'] is True
