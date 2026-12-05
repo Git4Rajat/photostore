@@ -122,10 +122,6 @@ def synth_row(template: dict, library_id: str, tag: str, index: int, rng: random
                         'blob': processing_artifacts.published_name(library_id, anon, revision, kind, content)})
         row[kind + 'Artifact'] = json.dumps(receipt, sort_keys=True, separators=(',', ':'))
     row['processingRevision'] = revision
-    if row.get('gridImage'):
-        grid = json.loads(row['gridImage'])
-        grid['blob'] = f'grid/{anon}.webp'
-        row['gridImage'] = json.dumps(grid, separators=(',', ':'))
     for field in ('latitude', 'longitude'):
         if row.get(field) not in (None, ''):
             try:

@@ -30,7 +30,7 @@ def direct_upload_enabled():
 
 def tile_thumbnail_enabled():
     """Kill switch: the browser fills the thumbnail slot with the sharp 400 px tile the grid shows (JPEG), so no
-    separate grid image is made and the wave queues no grid_images job."""
+    no separate grid image is made."""
     return os.getenv('UPLOAD_TILE_THUMBNAIL_ENABLED', 'false').lower() in ('1', 'true', 'yes')
 
 

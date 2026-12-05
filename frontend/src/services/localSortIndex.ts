@@ -27,9 +27,6 @@ export interface SortIndexRow {
     /** Physical thumbnail blob name once the thumbnail exists; with the media
      * token this yields a direct URL with no backend call. */
     thumb?: string;
-    /** Sharper grid-tile image blob (same container and token as `thumb`), present
-     * only once the backend has made it -- see media.ts tileImage. */
-    grid?: string;
     /** When `thumb` is a versioned derivative (derived/v1/...), the preview's name, which a
      * physical `thumb` would give by convention: just its content hash when it sits beside the
      * thumbnail, else the full blob name. See getCachedSortPreview. */
@@ -160,7 +157,6 @@ const normalizeRows = (raw: Record<string, unknown>[]): SortIndexRow[] => raw
         likes: Number(row.likes) || 0,
         uploadDate: typeof row.uploadDate === 'string' ? row.uploadDate : null,
         ...(typeof row.thumb === 'string' && row.thumb ? { thumb: row.thumb } : {}),
-        ...(typeof row.grid === 'string' && row.grid ? { grid: row.grid } : {}),
         ...(typeof row.preview === 'string' && row.preview ? { preview: row.preview } : {}),
         ...(typeof row.original === 'string' && row.original ? { original: row.original } : {}),
         ...(row.gallery && typeof row.gallery === 'object'
@@ -452,19 +448,16 @@ export const getLocalSortIndex = async (): Promise<SortIndexRow[] | null> => {
 // container-token URL the gallery uses (one browser-cache entry per thumbnail, whichever page
 // shows it). Empty until the sort index is loaded.
 let thumbMap: Map<string, string> | null = null;
-let gridMap: Map<string, string> | null = null;
 let previewMap: Map<string, string> | null = null;
 let originalMap: Map<string, string> | null = null;
 let thumbMapSource: SortIndexRow[] | null = null;
 const blobMaps = (): void => {
-    if (!cachedIndex || (thumbMapSource === cachedIndex && thumbMap && gridMap && previewMap && originalMap)) return;
+    if (!cachedIndex || (thumbMapSource === cachedIndex && thumbMap && previewMap && originalMap)) return;
     thumbMap = new Map();
-    gridMap = new Map();
     previewMap = new Map();
     originalMap = new Map();
     for (const row of cachedIndex) {
         if (row.thumb) thumbMap.set(row.filename, row.thumb);
-        if (row.grid) gridMap.set(row.filename, row.grid);
         if (row.preview) previewMap.set(row.filename, row.preview);
         if (row.original) originalMap.set(row.filename, row.original);
     }
@@ -474,12 +467,6 @@ export const getCachedSortThumb = (filename: string): string => {
     if (!cachedIndex) return '';
     blobMaps();
     return thumbMap?.get(filename) || '';
-};
-/** Grid-tile image blob name for the loaded sort index, or '' when the photo has none yet. */
-export const getCachedSortGrid = (filename: string): string => {
-    if (!cachedIndex) return '';
-    blobMaps();
-    return gridMap?.get(filename) || '';
 };
 // derived/v1/<scope>/<key>/thumbnail/<sha>.jpg -- a bare preview hash sits in the same folder.
 const VERSIONED_THUMB = /^(derived\/v1\/[^/]+\/[^/]+)\/thumbnail\/[^/]+$/;

@@ -15,7 +15,7 @@ import { ThumbSizeControl, useTileSize } from '../components/controls';
 import { confirmDialog, promptDialog } from '../../../components/shared/dialogs';
 import { useProtectedBlobUrls } from '../../../services/imageClient';
 import { enqueueBackgroundRequest } from '../../../services/backgroundRequestQueue';
-import { tileImage, useMainMedia } from '../media';
+import { useMainMedia } from '../media';
 import { useLongPress } from '../../../services/useLongPress';
 import type { Album, Photo } from '../types';
 import { albumDisplayName } from '../../../utils/albumName';
@@ -34,8 +34,8 @@ const AlbumBanner: React.FC<{ thumb: string; photo?: Photo }> = ({ thumb, photo 
     // Videos have no still preview to load; their thumbnail is the frame.
     const media = useMainMedia(photo && !isVideoFilename(photo.filename) ? photo : null);
     const [failed, setFailed] = useState<string[]>([]);
-    // Best first: the preview, then the 400px grid image, then the thumbnail.
-    const candidates = [media.url, photo ? tileImage(photo, undefined)?.src : undefined, thumb]
+    // Best first: the preview, then the thumbnail.
+    const candidates = [media.url, thumb]
         .filter((u): u is string => Boolean(u) && !failed.includes(u as string));
     const src = candidates[0] ?? thumb;
     return <img src={src} alt="" onError={() => { if (src !== thumb) setFailed((prev) => [...prev, src]); }} />;

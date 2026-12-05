@@ -6,7 +6,7 @@ month, priced at the most expensive rate that could apply:
 
 - storage: every byte priced as Hot LRS in the dearer of the two regions we run
   in (no credit for the Hot -> Cool -> Cold lifecycle tiering), plus a fixed
-  allowance per photo for thumbnails, previews, grid images and index rows;
+  allowance per photo for thumbnails, previews and index rows;
 - upload and processing: per photo uploaded this month, from the 2026-11-14
   production benchmark (21,773 files, 114 SEK), rounded up.
 
@@ -22,7 +22,7 @@ CURRENCY = 'SEK'
 # Azure retail price, Hot LRS block blob, first 50 TB: northeurope 0.2252,
 # westeurope 0.2006 SEK per GB-month (prices.azure.com, 2026-12-03).
 STORAGE_SEK_PER_GB_MONTH = 0.23
-# Thumbnail, preview, grid image and table/index rows per photo, generously.
+# Thumbnail, preview and table/index rows per photo, generously.
 DERIVATIVE_BYTES_PER_PHOTO = 1_000_000
 # 2026-11-14 benchmark per 1,000 files: upload app + storage transactions
 # 2.14 SEK, vision + index worker + clustering 2.41 SEK.

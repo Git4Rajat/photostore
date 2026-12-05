@@ -177,7 +177,7 @@ const ExplorePage: React.FC = () => {
                             <button key={p.id} type="button" className={`pt-shelf-card photo mock-swatch ${p.swatch}`} onClick={() => openViewer(recentIds, i)} aria-label={p.filename}>
                                 {image && (
                                     // Cards are a fixed 112 px square (.pt-shelf-card.photo).
-                                    <TileThumbnail key={image.src} src={image.src} srcSet={image.srcSet} sizes="112px" alt={p.filename} className="pt-explore-cover" style={image.style} />
+                                    <TileThumbnail key={image.src} src={image.src} alt={p.filename} className="pt-explore-cover" style={image.style} />
                                 )}
                             </button>
                         );

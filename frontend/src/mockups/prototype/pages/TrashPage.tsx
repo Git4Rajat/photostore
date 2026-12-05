@@ -1,8 +1,8 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect } from 'react';
 import { Undo2 as ArrowUturnLeftIcon } from 'lucide-react';
 import { TrashGlyph as TrashIcon } from '../components/RedesignIcons';
 import { useStore } from '../store';
-import { tileImage, usePhotoThumbnails, useTileSizes } from '../media';
+import { tileImage, usePhotoThumbnails } from '../media';
 import { TileThumbnail } from '../components/PhotoGrid';
 import { confirmDialog } from '../../../components/shared/dialogs';
 
@@ -14,8 +14,6 @@ const TrashPage: React.FC = () => {
         navigate,
     } = useStore();
     const thumbs = usePhotoThumbnails(trash.map((t) => t.photo));
-    const gridRef = useRef<HTMLDivElement>(null);
-    const tileSizes = useTileSizes(gridRef, trash[0]?.photo.id);
 
     useEffect(() => {
         reloadTrash();
@@ -90,13 +88,13 @@ const TrashPage: React.FC = () => {
                     </div>
                 </div>
             ) : (
-                <div className="pt-grid" ref={gridRef}>
+                <div className="pt-grid">
                     {trash.map((t) => {
                         const image = tileImage(t.photo, thumbs[t.photo.filename]);
                         return (
                         <div key={t.photo.id} className={`pt-tile pt-trash-tile mock-swatch ${t.photo.swatch}`}>
                             {image && (
-                                <TileThumbnail key={image.src} src={image.src} srcSet={image.srcSet} sizes={tileSizes} alt={t.photo.filename} style={image.style} />
+                                <TileThumbnail key={image.src} src={image.src} alt={t.photo.filename} style={image.style} />
                             )}
                             <div className="pt-trash-actions">
                                 <button type="button" title="Restore" aria-label="Restore" onClick={() => restorePhotos([t.photo.id])}><ArrowUturnLeftIcon /></button>

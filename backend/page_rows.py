@@ -103,12 +103,11 @@ def _thumbnail_receipt(partition_key: str, photo_id: str, revision: str, sha256:
 
 
 def _compact_pointers(row: Dict, out: Dict) -> None:
-    """The thumbnail receipt and grid-image record are 0.9 KB of mostly hashes. A tile reads only the blob name
-    each one yields, so keep just what rebuilds a record that yields the same name (see ``decode``). A pointer
+    """The thumbnail receipt is 0.9 KB of mostly hashes. A tile reads only the blob name
+    it yields, so keep just what rebuilds a receipt that yields the same name (see ``decode``). A pointer
     that does not rebuild identically (or is invalid, which the summary treats as an error or as absent) stays
     verbatim, so the tile reads exactly as the row does."""
     from processing_artifacts import derivative_blob
-    import grid_images
     raw = row.get('thumbnailArtifact')
     if raw:
         try:
@@ -123,12 +122,6 @@ def _compact_pointers(row: Dict, out: Dict) -> None:
             out['_th'] = [receipt['revision'], receipt['sha256']]
         else:
             out['thumbnailArtifact'] = raw
-    grid = row.get(grid_images.FIELD)
-    if grid:
-        served = grid_images.served_blob(row)
-        if served:
-            out['_gr'] = 1          # the record is exactly {'v': 1, 'blob': grid/<physical>.webp} once served
-        # an unserved record reads as absent, so it is left out
 
 
 def is_settled(row: Dict) -> bool:
@@ -201,8 +194,5 @@ def decode(blob, partition_key: str, row_key: str) -> Optional[Dict]:
     thumb = row.pop('_th', None)
     if thumb:
         row['thumbnailArtifact'] = _thumbnail_receipt(partition_key, str(row.get('anonymousImageId') or ''), *thumb)
-    if row.pop('_gr', None):
-        import grid_images
-        row[grid_images.FIELD] = json.dumps({'v': grid_images.SCHEMA, 'blob': grid_images.blob_name(_physical(row))},
-                                            sort_keys=True, separators=(',', ':'))
+    row.pop('_gr', None)    # written by builds that still stored a grid image record
     return row
