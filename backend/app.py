@@ -2683,6 +2683,14 @@ def _direct_media_requested() -> bool:
         return False
 
 
+def _preview_read_blob(row, physical):
+    """Where to read a photo's browser-prepared preview: its final name when the browser wrote one there
+    (processing_artifacts.direct_blob), otherwise the legacy cache name. Unlike _derivative_blob_from_metadata
+    this never switches an existing photo to its published v1 copy."""
+    from processing_artifacts import direct_blob
+    return direct_blob(row, 'preview') or _preview_cache_blob_name(physical)
+
+
 def _derivative_blob_from_metadata(metadata, filename, kind, *, physical=None):
     from processing_artifacts import derivative_blob
     physical = physical or _blob_name_from_metadata(metadata, filename)
@@ -9724,7 +9732,7 @@ def _share_snapshot_photos(entity: Dict) -> Tuple[List['share_snapshot.Photo'], 
 
         def read_preview(name=name, physical=physical):
             try:
-                cached = download_media_bytes('thumbnail', _preview_cache_blob_name(physical))
+                cached = download_media_bytes('thumbnail', _preview_read_blob(metadata, physical))
                 if cached and _looks_like_jpeg(cached):
                     return cached
             except Exception:
@@ -14481,6 +14489,17 @@ def _create_direct_thumbnail_upload_blob_url(filename: str) -> Tuple[str, str]:
     )
 
 
+def _create_final_derivative_upload_blob_url(blob_name: str) -> Tuple[str, str]:
+    # Create-only (no write): Put Blob on an existing blob needs write permission, so this URL can publish the
+    # exact final name once and can never replace it. The browser also sends If-None-Match: *.
+    return _create_blob_sas_url(
+        BLOB_THUMBNAIL_CONTAINER,
+        blob_name,
+        minutes=DIRECT_UPLOAD_SAS_MINUTES,
+        permissions=BlobSasPermissions(create=True),
+    )
+
+
 def _create_scoped_blob_url(container_name: str, filename: str, *, minutes: int = 15) -> Tuple[str, str]:
     return _create_blob_sas_url(
         container_name,
@@ -18797,7 +18816,7 @@ def _run_ipwork_steps_with_images(user_id: str, filename: str, steps: List[str],
                         from vision_prefetch import prefetched_preview
                         preview = prefetched_preview(user_id, filename, entity)
                         if preview is None:
-                            preview = download_media_bytes('thumbnail', _preview_cache_blob_name(source_blob))
+                            preview = download_media_bytes('thumbnail', _preview_read_blob(entity, source_blob))
                         processing_diagnostics.file_event('vision_download', user_id, filename, role='vision',
                             source='preview', bytes=len(preview))
                         _ipwork_metric('preview_download_bytes', count=len(preview))

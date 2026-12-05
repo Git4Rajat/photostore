@@ -98,6 +98,8 @@ param waveCoalesceMaxFiles int = 4000
 param waveCoalesceMaxSeconds int = 900
 @description('Carry a small browser metadata packet (under 16 KB) in the photo\'s table row instead of a separate blob write (UPLOAD_METADATA_INLINE_ENABLED). Larger packets and videos keep the blob. Default false: matches the code default, so a template deploy changes nothing.')
 param uploadMetadataInlineEnabled bool = false
+@description('Let the browser write the thumbnail and preview once, at the final derived/v1 name, through a create-only SAS, so the server records a receipt instead of re-uploading both (IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
+param directDerivativeUploadEnabled bool = false
 
 @description('Read the face and embedding partitions on a background thread during the cluster cold scan so SDK paging overlaps the consumer (PEOPLE_FAISS_COLD_READAHEAD_ENABLED). Default true: matches the code default, so a template deploy changes nothing.')
 param peopleFaissColdReadaheadEnabled bool = true
@@ -208,6 +210,7 @@ module app 'resources.bicep' = {
     waveCoalesceMaxFiles: waveCoalesceMaxFiles
     waveCoalesceMaxSeconds: waveCoalesceMaxSeconds
     uploadMetadataInlineEnabled: uploadMetadataInlineEnabled
+    directDerivativeUploadEnabled: directDerivativeUploadEnabled
     peopleFaissColdReadaheadEnabled: peopleFaissColdReadaheadEnabled
     visionModelThreads: visionModelThreads
     libraryRevisionUnownedFaceWritesExempt: libraryRevisionUnownedFaceWritesExempt

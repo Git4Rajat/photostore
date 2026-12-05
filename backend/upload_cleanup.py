@@ -95,6 +95,7 @@ def _clean_row(app, store, row, check):
         row = app.metadata_table_client.get_entity(store.library, row['RowKey'])
         if max(_time(row.get(field)) for field in ('upload_started_at', 'upload_last_chunk_at')) > store.clock()-QUIET_SECONDS:
             return 'skipped'
+    from processing_artifacts import direct_id, direct_name
     for pending in blobs:
         if not pending or pending == row.get('anonymousImageId'):
             continue
@@ -109,7 +110,9 @@ def _clean_row(app, store, row, check):
                     (app.BLOB_IMAGE_CONTAINER, pending),
                     (app.BLOB_THUMBNAIL_CONTAINER, pending),
                     (app.BLOB_THUMBNAIL_CONTAINER, f'preview/{pending}.jpg'),
-                    (app.BLOB_THUMBNAIL_CONTAINER, f'metadata/{pending}.bin')):
+                    (app.BLOB_THUMBNAIL_CONTAINER, f'metadata/{pending}.bin'),
+                    *((app.BLOB_THUMBNAIL_CONTAINER, direct_name(store.library, pending, kind, direct_id(store.library, pending)))
+                      for kind in ('thumbnail', 'preview'))):
                 check()
                 if app._delete_blob_if_present(container, name):
                     raise AzureError('Could not remove a staged upload blob')

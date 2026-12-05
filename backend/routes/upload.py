@@ -338,6 +338,11 @@ def init_upload():
     preview_blob_url = None
     if data.get('includePreview') and direct:
         preview_blob_url, _ = timed_call('sas_creation', app._create_direct_thumbnail_upload_blob_url, f'preview/{anonymous_blob_name or filename}.jpg')
+    derivative_id = None
+    final = _direct_derivative_targets(user_id, anonymous_blob_name, filename, bool(data.get('includePreview') and direct), benchmark_fields) if direct else None
+    if final:
+        derivative_id = final['derivativeId']
+        thumbnail_blob_url, thumbnail_sas_expires_at, preview_blob_url = final['thumbnailBlobUrl'], final['thumbnailSasExpiresAt'], final['previewBlobUrl']
     metadata_blob_url = None
     if data.get('includeMetadata') and direct and anonymous_blob_name and uploads_enabled(filename) and qualified_family(filename):
         try:
@@ -350,6 +355,7 @@ def init_upload():
         'blobUrl': blob_url,
         'thumbnailBlobUrl': thumbnail_blob_url,
         'previewBlobUrl': preview_blob_url,
+        'derivativeId': derivative_id,
         'metadataBlobUrl': metadata_blob_url,
         'metadataInlineMaxBytes': inline_max_bytes(filename),
         'metadataPreparationReason': metadata_offer_reason(data.get('includeMetadata') and direct, anonymous_blob_name, filename, metadata_blob_url),
@@ -478,6 +484,11 @@ def init_upload_batch():
         preview_blob_url = None
         if p['include_preview']:
             preview_blob_url, _ = timed_call('sas_creation', app._create_direct_thumbnail_upload_blob_url, f'preview/{anonymous_blob_name or filename}.jpg')
+        derivative_id = None
+        final = _direct_derivative_targets(user_id, anonymous_blob_name, filename, bool(p['include_preview']), p['benchmark_fields'])
+        if final:
+            derivative_id = final['derivativeId']
+            thumbnail_blob_url, thumbnail_sas_expires_at, preview_blob_url = final['thumbnailBlobUrl'], final['thumbnailSasExpiresAt'], final['previewBlobUrl']
         metadata_blob_url = None
         if p['include_metadata'] and anonymous_blob_name and uploads_enabled(filename) and qualified_family(filename):
             try:
@@ -492,6 +503,7 @@ def init_upload_batch():
             'blobUrl': blob_url,
             'thumbnailBlobUrl': thumbnail_blob_url,
             'previewBlobUrl': preview_blob_url,
+            'derivativeId': derivative_id,
             'metadataBlobUrl': metadata_blob_url,
             'metadataInlineMaxBytes': inline_max_bytes(filename),
             'metadataPreparationReason': metadata_offer_reason(p['include_metadata'], anonymous_blob_name, filename, metadata_blob_url),
@@ -505,6 +517,28 @@ def init_upload_batch():
         })
     upload_results(results)
     return app.jsonify({'results': results})
+
+def _direct_derivative_targets(user_id, physical, filename, include_preview, benchmark):
+    """Create-only SAS URLs at the final derivative names, or None when the browser should use the staging names.
+
+    Videos keep the legacy names (promote_prepared leaves video preparation to the browser) and so do isolated
+    benchmark uploads, whose verification reads the legacy names.
+    """
+    from processing_artifacts import direct_upload_enabled, direct_id, direct_name
+    if not physical or benchmark or app.is_video_file(filename) or not direct_upload_enabled():
+        return None
+    try:
+        derivative_id = direct_id(user_id, physical)
+        thumbnail_url, expires_at = app._create_final_derivative_upload_blob_url(direct_name(user_id, physical, 'thumbnail', derivative_id))
+        preview_url = None
+        if include_preview:
+            preview_url, _ = app._create_final_derivative_upload_blob_url(direct_name(user_id, physical, 'preview', derivative_id))
+    except Exception:
+        app.app.logger.warning('Direct derivative SAS unavailable for %s', filename, exc_info=True)
+        return None
+    return {'derivativeId': derivative_id, 'thumbnailBlobUrl': thumbnail_url, 'thumbnailSasExpiresAt': expires_at,
+            'previewBlobUrl': preview_url}
+
 
 @upload_bp.route('/upload/known-hashes', methods=['GET'])
 @upload_bp.route('/upload/known-hashes/', methods=['GET'])

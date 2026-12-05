@@ -395,7 +395,7 @@ def consume(payload,*,deadline=None,progress=None):
                 inspection_failures = [0]
                 def load_preview(row, limit):
                     return storage.download_preview_bytes_bounded(
-                        app._preview_cache_blob_name(row['anonymousImageId']), limit)
+                        app._preview_read_blob(row, row['anonymousImageId']), limit)
                 result=run_vision_release(leases,work,store,library,wave_id,key,
                     app.metadata_table_client,None,None,send_stage,process_source=process_with_metrics,
                     deadline=deadline,progress=progress,before_freeze=invalidate_tags,

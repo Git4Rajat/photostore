@@ -21,6 +21,36 @@ def upload_response_enabled():
     return os.getenv('IPWORK_ARTIFACT_UPLOAD_RESPONSE_ENABLED', 'true').lower() in ('1', 'true', 'yes')
 
 
+def direct_upload_enabled():
+    """Kill switch: the browser writes the final derivative name itself (create-only SAS)."""
+    return os.getenv('IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED', 'false').lower() in ('1', 'true', 'yes')
+
+
+def direct_id(library, photo):
+    """The one id a photo's browser-written derivatives carry. Derived, not stored: init mints it, finalize
+    checks the browser's echo against it, and abandoned-upload cleanup can recompute the names."""
+    return hashlib.sha256(json.dumps([library, photo, 'direct-id'], separators=(',', ':')).encode()).hexdigest()[:32]
+
+
+def valid_derivative_id(value):
+    return isinstance(value, str) and len(value) == 32 and all(char in '0123456789abcdef' for char in value)
+
+
+def direct_name(library, photo, kind, derivative_id):
+    """Final name of a browser-written derivative.
+
+    Same folder shape as published_name (derived/v1/<scope>/<key>/<kind>/<x>.jpg) so every reader, the library
+    clean prefix and the browser's sort-index parsing keep working. The key is bound to (library, photo) with a
+    literal in place of the revision, which is not minted until finalize; <x> is direct_id(library, photo), so a
+    name is issued to one upload only (the photo id is a fresh reservation per upload).
+    """
+    if kind not in LIMITS or not all(isinstance(v, str) and v for v in (library, photo)) or not valid_derivative_id(derivative_id):
+        raise ValueError('Direct derivative requires a complete identity')
+    key = hashlib.sha256(json.dumps([library, photo, 'direct'], separators=(',', ':')).encode()).hexdigest()
+    scope = hashlib.sha256(library.encode()).hexdigest()
+    return f'derived/v1/{scope}/{key}/{kind}/{derivative_id}.jpg'
+
+
 def staging_name(library, photo, revision, attempt, kind):
     if kind not in LIMITS or not all(isinstance(v, str) and v for v in (library, photo, revision, attempt)):
         raise ValueError('Derivative staging requires a complete processing identity')
@@ -124,6 +154,43 @@ def publish(storage, metadata, kind, *, data=None, staged=False):
     return receipt
 
 
+@processing_metrics.purpose('derivative_promotion')
+def publish_direct(storage, metadata, kind, derivative_id):
+    """Record a receipt for a derivative the browser already wrote at its final name. No blob write.
+
+    The browser's SAS was create-only and scoped to exactly this name, so the blob cannot be replaced after
+    this read; the etag pinned in the receipt still detects any later change (verify_receipt).
+    """
+    from processing_fence import current_fence
+    fence = current_fence(metadata['PartitionKey'], metadata['RowKey'])
+    if fence is None:
+        raise ValueError('Immutable derivative publication requires a processing fence')
+    container = storage._CTX.get('blob_thumbnail_container')
+    if not container:
+        raise ValueError('Derivative storage unavailable')
+    if derivative_id != direct_id(fence.library, fence.photo):
+        raise ValueError('Direct derivative id does not belong to this photo')
+    name = direct_name(fence.library, fence.photo, kind, derivative_id)
+    blob = storage._get_blob_client(container, name)
+    if blob is None:
+        raise ValueError('Derivative storage unavailable')
+    data, props = _read(blob, kind)
+    width, height = validate_derivative_bytes(data, kind)
+    from processing_fence import check_immutable_source
+    check_immutable_source(fence)
+    etag = str(props.etag)
+    if etag in ('', '*'):
+        raise ValueError('Derivative has no usable ETag')
+    processing_metrics.add(artifact_direct_receipts=1)
+    receipt = dict(schemaVersion=1, library=fence.library, photoId=fence.photo, revision=fence.revision,
+        attempt=fence.attempt, kind=kind, blob=name, sha256=hashlib.sha256(data).hexdigest(), size=len(data),
+        width=width, height=height, etag=etag, derivativeId=derivative_id)
+    metadata[kind + 'Artifact'] = json.dumps(receipt, sort_keys=True, separators=(',', ':'))
+    from processing_fence import remember_published_derivative
+    remember_published_derivative(receipt)
+    return receipt
+
+
 def promote_prepared(storage, metadata):
     """Qualify browser-prepared JPEGs before a worker publishes completion.
 
@@ -151,6 +218,10 @@ def promote_prepared(storage, metadata):
                 pass
             else:
                 continue
+        derivative_id = metadata.get('derivativeId')
+        if derivative_id and derivative_id == direct_id(fence.library, fence.photo):
+            publish_direct(storage, metadata, kind, derivative_id)
+            continue
         name = fence.photo if kind == 'thumbnail' else f'preview/{fence.photo}.jpg'
         blob = storage._get_blob_client(storage._CTX['blob_thumbnail_container'], name)
         data = None
@@ -165,17 +236,37 @@ def promote_prepared(storage, metadata):
         publish(storage, metadata, kind, data=data)
 
 
+def _expected_blob(receipt, kind):
+    if 'derivativeId' in receipt:
+        # Browser-written name: bound to library, photo, kind and the id only.
+        return direct_name(receipt['library'], receipt['photoId'], kind, receipt['derivativeId'])
+    return published_name(receipt['library'], receipt['photoId'], receipt['revision'], kind, receipt['sha256'])
+
+
+def direct_blob(metadata, kind):
+    """The browser-written final name for a row that finalized with one, else None.
+
+    Needs no receipt: finalize set the marker only after reading the blob back, so a photo's tile and vision
+    reads work between finalize and the receipt, as the legacy names do."""
+    metadata = metadata or {}
+    library, photo = metadata.get('PartitionKey'), metadata.get('anonymousImageId')
+    marker = metadata.get('derivativeId')
+    if (marker and library and photo and marker == direct_id(library, photo)
+            and str(metadata.get(kind + '_status') or '').lower() == 'done'):
+        return direct_name(library, photo, kind, marker)
+    return None
+
+
 def derivative_blob(metadata, kind, fallback):
     raw = (metadata or {}).get(kind + 'Artifact')
     if not raw:
-        return fallback
+        return direct_blob(metadata, kind) or fallback
     receipt = json.loads(raw)
     if (not isinstance(receipt, dict) or receipt.get('schemaVersion') != 1 or receipt.get('kind') != kind
             or any(not isinstance(receipt.get(key), str) or not receipt[key]
                    for key in ('library', 'photoId', 'revision', 'sha256', 'blob'))
             or receipt.get('photoId') != metadata.get('anonymousImageId')
-            or receipt.get('blob') != published_name(receipt['library'], receipt['photoId'],
-                receipt['revision'], kind, receipt['sha256'])
+            or receipt.get('blob') != _expected_blob(receipt, kind)
             or (metadata.get('PartitionKey') and receipt.get('library') != metadata['PartitionKey'])):
         raise ValueError('Invalid derivative pointer')
     # Serving can retain a previous generation for this photo while new work runs.

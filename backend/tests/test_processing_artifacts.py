@@ -542,3 +542,222 @@ def test_promotion_and_receipt_capture_share_one_final_source_check(blobs):
     assert sum(blob.gets for blob in objects.values()) == 4  # Read-back verification retained.
     assert metrics.snapshot()['artifact_source_checks_coalesced'] == 3
     assert metrics.snapshot()['artifact_verification_reuse'] == 2
+
+
+# --- Browser-written final names (IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED) -------------------------------------------
+
+def _direct_row(metadata, objects, kinds=('thumbnail', 'preview'), color='red'):
+    from processing_artifacts import direct_id, direct_name
+    row = metadata.get_entity('lib', 'photo.jpg')
+    row['derivativeId'] = direct_id('lib', 'photo')
+    for kind in kinds:
+        blob = Blob(); blob.data = jpeg(color); blob.version = 1
+        objects[direct_name('lib', 'photo', kind, row['derivativeId'])] = blob
+        row[kind + '_status'] = 'done'
+    return row
+
+
+def _no_puts(monkeypatch):
+    puts = []
+    monkeypatch.setattr(Blob, 'upload_blob', lambda blob, *a, **k: puts.append(blob) or pytest.fail('server wrote a derivative'))
+    return puts
+
+
+@pytest.mark.parametrize('kind', ['thumbnail', 'preview'])
+def test_direct_promotion_records_a_receipt_without_any_blob_write(blobs, monkeypatch, kind):
+    from processing_artifacts import promote_prepared, verify_receipt, validate_receipt
+    (metadata, *_, fence), objects = blobs
+    row = _direct_row(metadata, objects)
+    _no_puts(monkeypatch)
+    with result_fence(fence):
+        promote_prepared(storage_utils, row)
+        receipt = verify_receipt(storage_utils, row, kind)
+    assert validate_receipt(row, kind) == receipt
+    assert receipt['blob'] == f"derived/v1/{receipt['blob'].split('/')[2]}/{receipt['blob'].split('/')[3]}/{kind}/{row['derivativeId']}.jpg"
+    assert receipt['revision'] == fence.revision and receipt['attempt'] == fence.attempt
+    assert derivative_blob(row, kind, 'legacy') == receipt['blob']
+    assert not any(name in ('photo', 'preview/photo.jpg') for name in objects)  # nothing was read or written at legacy names
+
+
+def test_direct_promotion_reads_each_derivative_once_and_checks_source_once(blobs, monkeypatch):
+    from processing_artifacts import promote_prepared
+    (metadata, *_, fence), objects = blobs
+    row = _direct_row(metadata, objects)
+    original = metadata.get_entity
+    reads = []
+    monkeypatch.setattr(metadata, 'get_entity', lambda *a, **kw: (reads.append(a), original(*a, **kw))[1])
+    with result_fence(fence):
+        promote_prepared(storage_utils, row)
+    assert sum(blob.gets for blob in objects.values()) == 2 and sum(blob.heads for blob in objects.values()) == 0
+    assert len(reads) == 2
+
+
+def test_direct_name_is_create_only_content_when_replaced_the_receipt_no_longer_verifies(blobs):
+    from processing_artifacts import promote_prepared, verify_receipt
+    (metadata, *_, fence), objects = blobs
+    row = _direct_row(metadata, objects, kinds=('thumbnail',))
+    with result_fence(fence):
+        promote_prepared(storage_utils, row)
+    blob = objects[json.loads(row['thumbnailArtifact'])['blob']]
+    blob.data, blob.version = jpeg('blue'), blob.version + 1  # a SAS holder replaced it after the receipt
+    with pytest.raises(ValueError, match='no longer matches'):
+        verify_receipt(storage_utils, row, 'thumbnail')
+
+
+def test_direct_receipt_is_bound_to_library_photo_and_kind(blobs):
+    from processing_artifacts import promote_prepared, direct_name
+    (metadata, *_, fence), objects = blobs
+    row = _direct_row(metadata, objects)
+    with result_fence(fence):
+        promote_prepared(storage_utils, row)
+    receipt = json.loads(row['thumbnailArtifact'])
+    other_kind = dict(receipt, blob=json.loads(row['previewArtifact'])['blob'])
+    other_photo = dict(receipt, photoId='other', blob=direct_name('lib', 'other', 'thumbnail', receipt['derivativeId']))
+    for forged in (other_kind, other_photo, dict(receipt, derivativeId='f' * 32)):
+        row['thumbnailArtifact'] = json.dumps(forged)
+        with pytest.raises(ValueError): derivative_blob(row, 'thumbnail', 'legacy')
+
+
+def test_another_photos_id_is_not_accepted_and_falls_back_to_the_legacy_names(blobs):
+    from processing_artifacts import promote_prepared, direct_id
+    (metadata, *_, fence), objects = blobs
+    row = _direct_row(metadata, objects)
+    row['derivativeId'] = direct_id('lib', 'someone-elses-photo')
+    legacy = Blob(); legacy.data = jpeg('blue'); legacy.version = 1; objects['photo'] = legacy
+    row['preview_status'] = 'pending'
+    with result_fence(fence):
+        promote_prepared(storage_utils, row)
+    assert json.loads(row['thumbnailArtifact'])['sha256'] and '/thumbnail/' in json.loads(row['thumbnailArtifact'])['blob']
+    assert row['derivativeId'] not in json.loads(row['thumbnailArtifact'])['blob']
+
+
+@pytest.mark.parametrize('data', [b'not jpeg', jpeg(edge=121)])
+def test_invalid_direct_thumbnail_never_becomes_a_pointer(blobs, data):
+    from processing_artifacts import promote_prepared
+    (metadata, *_, fence), objects = blobs
+    row = _direct_row(metadata, objects, kinds=('thumbnail',))
+    next(blob for name, blob in objects.items() if '/thumbnail/' in name).data = data
+    with result_fence(fence), pytest.raises((ValueError, OSError)):
+        promote_prepared(storage_utils, row)
+    assert 'thumbnailArtifact' not in row
+
+
+def test_missing_direct_blob_is_not_a_pointer(blobs):
+    from processing_artifacts import promote_prepared
+    (metadata, *_, fence), objects = blobs
+    row = _direct_row(metadata, objects, kinds=())
+    row['thumbnail_status'] = 'done'
+    with result_fence(fence), pytest.raises(ResourceNotFoundError):
+        promote_prepared(storage_utils, row)
+    assert 'thumbnailArtifact' not in row
+
+
+def test_new_revision_reissues_the_receipt_over_the_same_blob_with_no_write(blobs, monkeypatch):
+    from processing_artifacts import promote_prepared
+    (metadata, *_, fence), objects = blobs
+    row = _direct_row(metadata, objects, kinds=('thumbnail',))
+    with result_fence(fence):
+        promote_prepared(storage_utils, row)
+    first = json.loads(row['thumbnailArtifact'])
+    stale = dict(first, revision='previous-revision')
+    row['thumbnailArtifact'] = json.dumps(stale)
+    _no_puts(monkeypatch)
+    with result_fence(fence):
+        promote_prepared(storage_utils, row)
+    again = json.loads(row['thumbnailArtifact'])
+    assert again['blob'] == first['blob'] and again['revision'] == fence.revision
+
+
+def test_legacy_v1_receipts_keep_resolving_next_to_direct_ones(blobs):
+    (metadata, *_, fence), objects = blobs
+    row = metadata.get_entity('lib', 'photo.jpg')
+    with result_fence(fence): old = publish(storage_utils, row, 'thumbnail', data=jpeg())
+    assert 'derivativeId' not in old and derivative_blob(row, 'thumbnail', 'legacy') == old['blob']
+    assert storage_utils._sort_index_row(row)['thumb'] == old['blob']
+
+
+def test_sort_index_names_direct_derivatives_in_full(blobs):
+    from processing_artifacts import promote_prepared
+    (metadata, *_, fence), objects = blobs
+    row = _direct_row(metadata, objects)
+    with result_fence(fence):
+        promote_prepared(storage_utils, row)
+    sort_row = storage_utils._sort_index_row(row)
+    assert sort_row['thumb'] == json.loads(row['thumbnailArtifact'])['blob']
+    assert sort_row['preview'] == json.loads(row['previewArtifact'])['blob']  # not beside-by-sha: full name
+    assert sort_row['original'] == 'photo'
+
+
+def test_direct_names_sit_under_the_library_clean_prefix():
+    from processing_artifacts import direct_name, direct_id
+    import hashlib
+    name = direct_name('lib', 'photo', 'preview', direct_id('lib', 'photo'))
+    assert name.startswith(f"derived/v1/{hashlib.sha256(b'lib').hexdigest()}/")
+    assert direct_name('lib', 'photo', 'thumbnail', direct_id('lib', 'photo')).split('/')[:4] == name.split('/')[:4]
+    with pytest.raises(ValueError): direct_name('lib', 'photo', 'preview', 'not-an-id')
+
+
+def _fenced_result(monkeypatch, metadata, payload):
+    monkeypatch.setenv('UPLOAD_WAVE_SOURCE_COMPLETION_ENABLED', 'true')
+    monkeypatch.setitem(storage_utils._CTX, 'source_completion_delivery', None)
+    monkeypatch.setitem(storage_utils._CTX, 'embeddings_table_client', None)
+    monkeypatch.setattr(storage_utils, '_refresh_semantic_fields', lambda *a: None)
+    return storage_utils.apply_client_processing_results_for_file('lib', 'photo.jpg',
+        lease_owner='owner', expected_processing_revision='rev', expected_processing_fence='attempt',
+        claimed_steps=['thumbnail'], client_processing=payload)
+
+
+def test_real_result_cas_accepts_a_browser_written_final_name_with_no_server_write(blobs, monkeypatch):
+    from processing_artifacts import direct_id, direct_name
+    (metadata, *_, fence), objects = blobs
+    derivative_id = direct_id('lib', 'photo')
+    written = Blob(); written.data = jpeg(); written.version = 1
+    objects[direct_name('lib', 'photo', 'thumbnail', derivative_id)] = written
+    _no_puts(monkeypatch)
+    result = _fenced_result(monkeypatch, metadata, {'thumbnail': {'alreadyUploaded': True, 'derivativeId': derivative_id}})
+    assert result['thumbnail_status'] == 'done'
+    stored = metadata.get_entity('lib', 'photo.jpg')
+    receipt = json.loads(stored['thumbnailArtifact'])
+    assert receipt['blob'] == direct_name('lib', 'photo', 'thumbnail', derivative_id) and receipt['derivativeId'] == derivative_id
+    assert stored['derivativeId'] == derivative_id and stored['processing_lease_owner'] == ''
+    assert [name for name in objects if name.startswith('derived/')] == [receipt['blob']]
+
+
+def test_real_result_cas_ignores_another_photos_id(blobs, monkeypatch):
+    from processing_artifacts import direct_id
+    (metadata, *_, fence), objects = blobs
+    result = _fenced_result(monkeypatch, metadata, {'thumbnail': {'alreadyUploaded': True, 'derivativeId': direct_id('lib', 'someone-else')}})
+    stored = metadata.get_entity('lib', 'photo.jpg')
+    assert not stored.get('derivativeId') and not stored.get('thumbnailArtifact')
+    assert result['thumbnail_status'] != 'done'
+
+
+def test_a_finalized_direct_photo_is_served_and_read_before_its_receipt_exists(blobs):
+    import app
+    from processing_artifacts import direct_name, direct_id
+    (metadata, *_, fence), objects = blobs
+    row = _direct_row(metadata, objects)
+    expected = {kind: direct_name('lib', 'photo', kind, direct_id('lib', 'photo')) for kind in ('thumbnail', 'preview')}
+    assert derivative_blob(row, 'thumbnail', 'photo') == expected['thumbnail']
+    assert derivative_blob(row, 'preview', 'preview/photo.jpg') == expected['preview']
+    assert app._derivative_blob_from_metadata(row, 'photo.jpg', 'preview', physical='photo') == expected['preview']
+    assert app._preview_read_blob(row, 'photo') == expected['preview']  # vision, share snapshot
+
+
+@pytest.mark.parametrize('change', [{'preview_status': 'pending'}, {'derivativeId': ''}, {'derivativeId': 'f' * 32},
+                                    {'anonymousImageId': 'replacement'}])
+def test_direct_names_need_the_marker_the_status_and_the_same_photo(blobs, change):
+    import app
+    (metadata, *_, fence), objects = blobs
+    row = {**_direct_row(metadata, objects), **change}
+    assert derivative_blob(row, 'preview', 'legacy') == 'legacy'
+    assert app._preview_read_blob(row, 'photo') == 'preview/photo.jpg'
+
+
+def test_rows_without_a_marker_read_exactly_the_legacy_names(blobs):
+    import app
+    (metadata, *_, fence), _ = blobs
+    row = metadata.get_entity('lib', 'photo.jpg')
+    row['preview_status'] = 'done'
+    assert app._preview_read_blob(row, 'photo') == 'preview/photo.jpg'
+    assert derivative_blob(row, 'thumbnail', 'photo') == 'photo'

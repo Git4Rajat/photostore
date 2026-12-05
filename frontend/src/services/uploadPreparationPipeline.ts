@@ -17,7 +17,7 @@ export interface PreparedUpload {
 // index covers yet (services/justUploaded) instead of decoding the file a second time.
 const preparedThumbnails = new WeakMap<object, Blob>();
 export const preparedThumbnail = (prepared: object | undefined | null): Blob | undefined => (prepared ? preparedThumbnails.get(prepared) : undefined);
-export interface UploadAssetTargets {previewBlobUrl?: string; thumbnailBlobUrl?: string; metadataBlobUrl?: string; metadataInlineMaxBytes?: number; uploadPreparationEnabled?: boolean; metadataPreparationReason?: string;}
+export interface UploadAssetTargets {derivativeId?: string; previewBlobUrl?: string; thumbnailBlobUrl?: string; metadataBlobUrl?: string; metadataInlineMaxBytes?: number; uploadPreparationEnabled?: boolean; metadataPreparationReason?: string;}
 
 // Queued entries retain only File references; decoding and PUTs remain bounded.
 export class PreparationGate {
@@ -190,7 +190,9 @@ export class UploadPreparationPipeline {
         });
     }
 
-    private async put(url: string, blob: Blob, signal: AbortSignal, diagnostic: AssetPreparationDiagnostic, kind: PreparationAsset): Promise<boolean> {
+    // `createOnly`: the URL is a create-only SAS at the derivative's final, immutable name. A retry after a lost
+    // response finds the blob already there (409/412), which means the first attempt landed.
+    private async put(url: string, blob: Blob, signal: AbortSignal, diagnostic: AssetPreparationDiagnostic, kind: PreparationAsset, createOnly = false): Promise<boolean> {
         const queuedAt = performance.now();
         const release = await this.puts.acquire(signal, kind === 'metadata' ? 1 : 0);
         diagnostic.queueMs = Math.round(performance.now() - queuedAt);
@@ -214,9 +216,9 @@ export class UploadPreparationPipeline {
                 try {
                     const response = await fetch(url, {method: 'PUT', body: blob, signal: controller.signal,
                         priority: 'high',
-                        headers: {'x-ms-blob-type': 'BlockBlob', 'Content-Type': blob.type}} as RequestInit);
+                        headers: {'x-ms-blob-type': 'BlockBlob', 'Content-Type': blob.type, ...(createOnly ? {'If-None-Match': '*'} : {})}} as RequestInit);
                     diagnostic.httpStatus = response.status;
-                    if (response.ok) { diagnostic.upload = 'uploaded'; delete diagnostic.uploadReason; return true; }
+                    if (response.ok || (createOnly && attempt > 1 && (response.status === 409 || response.status === 412))) { diagnostic.upload = 'uploaded'; delete diagnostic.uploadReason; return true; }
                     diagnostic.uploadReason = 'http_error';
                     if (![408, 429, 500, 502, 503, 504].includes(response.status)) break;
                     const retryAfter = response.headers?.get('Retry-After');
@@ -275,9 +277,10 @@ export class UploadPreparationPipeline {
                     await Promise.all((['preview', 'thumbnail'] as const).map(async kind => {
                         const url = targets[kind === 'preview' ? 'previewBlobUrl' : 'thumbnailBlobUrl'];
                         const derivative = assets[kind];
-                        if (url && derivative && await this.put(url, derivative.blob, signal, report.assets[kind], kind)) {
+                        if (url && derivative && await this.put(url, derivative.blob, signal, report.assets[kind], kind, !!targets.derivativeId)) {
                             result.clientProcessing ??= {};
-                            result.clientProcessing[kind] = {alreadyUploaded: true, source: 'browser_upload'};
+                            result.clientProcessing[kind] = {alreadyUploaded: true, source: 'browser_upload',
+                                ...(targets.derivativeId ? {derivativeId: targets.derivativeId} : {})};
                         }
                     }));
                 }
