@@ -11311,7 +11311,17 @@ def _library_clean_stores(library_id: str, check) -> 'library_clean.Stores':
     return library_clean.Stores(
         tables=clients, blobs=blob_service_client, containers=containers, check=check or (lambda: None),
         progress=progress, finish_indexes=lambda: _finish_library_clean_indexes(library_id),
-        delete_snapshot=share_snapshot.delete)
+        delete_snapshot=share_snapshot.delete, share_dir=_checkpoint_share_dir())
+
+
+def _checkpoint_share_dir():
+    """The checkpoint share's root where it is mounted: the cluster role's own setting, else the parent of the
+    index cache directory (core mounts the same share at /mnt/photostore/shared)."""
+    explicit = os.getenv('PEOPLE_FAISS_CHECKPOINT_DIR', '').strip()
+    if explicit:
+        return explicit
+    cache = os.getenv('INDEX_DISK_CACHE_DIR', '').strip().rstrip('/')
+    return os.path.dirname(cache) if cache else None
 
 
 def _finish_library_clean_indexes(library_id: str) -> None:

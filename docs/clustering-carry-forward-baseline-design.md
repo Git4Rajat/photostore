@@ -246,10 +246,14 @@ the wave's inputs, orphan people, decisions and a `slicetoken!*` row per yielded
   with; a slice that starts from a different token (foreign edit, or a crash after the first write) marks the wave
   tainted and its end state is **not** published (`cluster_baseline_saved skipped=library_changed_between_slices`).
 - *Lifecycle.* An artifact is only used when its token's source revision is non-empty, which a library clean resets
-  (the source-revision blob is deleted), so a cleaned library never matches. The clean flow does **not** yet delete
-  `wave-baselines/<sha>/` (nor `wave-journals`, `faiss-checkpoints`): that is a follow-up, as is the `generation`
-  rotation (open question 6) and the forced full capture every K waves / 24 h (§4.4). Both are safety nets on top of
-  the token, not what makes a hit correct.
+  (the source-revision blob is deleted); a repopulated library gets a fresh random source revision, so a cleaned library
+  never matches its previous incarnation. Library clean (phase 5, `library_clean.ShareState`) also deletes
+  `wave-baselines/<sha>/`, `baseline-shadow/<sha>.json.gz` and the legacy `<sha>/` FAISS checkpoint directory from the share
+  (core mounts the same share at `/mnt/photostore/shared`; root found from `PEOPLE_FAISS_CHECKPOINT_DIR`, else the parent of
+  `INDEX_DISK_CACHE_DIR`; skipped where it is not mounted; symlinks are unlinked, never followed). Wave journals are keyed
+  by wave id, not library, so they are not covered. Generation rotation (open question 6) is not needed and was not built.
+- *Forced full capture.* A baseline is rebuilt from the tables after 50 consecutive carried waves or 24 h
+  (`cluster_baseline outcome=refresh_due`); constants in `wave_baseline.py`, no new setting.
 - *Shadow.* `WAVE_CLUSTER_BASELINE_SHADOW_ENABLED` still works on full captures and is skipped on carried waves.
 - *In-flight carried waves* resume against exactly the artifact sha they froze; if that file is gone the wave fails
   with `Frozen wave baseline is unavailable` rather than re-capturing (its decisions depended on the old baseline).
