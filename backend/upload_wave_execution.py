@@ -16,6 +16,7 @@ is the per-photo source-processing lease (storage_utils.
 claim_processing_lease), which belongs to an individual photo, not a wave
 stage.
 """
+import math
 import os
 import json
 import logging
@@ -63,7 +64,9 @@ def dispatch_outbox(work_store, store, library, outbox_key, destination):
     # an alias of a possibly leased, obsolete Vision release.
     from upload_waves import digest
     scope = f'wave-{destination}:{outbox["waveId"]}:{digest(outbox_key)}'
-    work_store.request(library, scope, advance=False)
+    # A coalescing wave holds Vision briefly so the next selection of a chain can still join it.
+    hold = max(0, math.ceil(float(wave.get('releaseAfter') or 0) - work_store.clock())) if destination == 'vision' else 0
+    work_store.request(library, scope, advance=False, delay=hold)
     store.set_dispatchable(outbox_key, dispatchable=True)
     if destination == 'vision':
         _announce_queued(store, outbox['waveId'], wave)

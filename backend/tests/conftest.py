@@ -89,6 +89,12 @@ def _sequential_table_scans_by_default(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _waves_do_not_coalesce_by_default(monkeypatch):
+    """Most wave tests step one closed intake into one wave; tests/test_wave_coalescing.py sets the hold itself."""
+    monkeypatch.setenv('WAVE_COALESCE_HOLD_SECONDS', '0')
+
+
+@pytest.fixture(autouse=True)
 def _no_manifest_cache_in_tests(monkeypatch):
     """Tests publish new manifests and expect the next read to see them."""
     import search_db
