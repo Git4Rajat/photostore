@@ -67,6 +67,9 @@ def send_stage(library,scope,revision,delay=0):
         queue={'vision':app.ipwork_queue_client,'cluster':app.clustering_queue_client,
                'index':app.index_maintenance_queue_client}[stage]
     if queue is None: raise RuntimeError('Wave stage queue unavailable')
+    if delay and stage!='vision':
+        from index_worker_throttle import align_wake_delay
+        delay=align_wake_delay(delay)
     queue.send_message(json.dumps(dict(type=TYPE,userId=library,waveId=parts[1],
         stage=stage,scope=scope,intentRevision=revision)),visibility_timeout=delay or None)
 

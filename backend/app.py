@@ -12446,6 +12446,9 @@ def _send_index_wakeup(library, scope, revision, delay=0, *, reason='pending-rec
     queue = index_maintenance_deferred_queue_client if delay else index_maintenance_queue_client
     if queue is None:
         raise RuntimeError('Index maintenance queue unavailable')
+    if delay:
+        from index_worker_throttle import align_wake_delay
+        delay = align_wake_delay(delay)
     job = _index_build_job_id(library) + (f'-{scope}' if scope != 'full' else '')
     # Publish queued status first: a fast consumer must not have its terminal
     # status overwritten by the producer after receiving the wakeup.
@@ -18436,6 +18439,11 @@ def run_index_worker() -> None:
     idle_poll = 2.0
     max_idle_poll = max(2, float(os.getenv('INDEX_WORKER_IDLE_POLL_MAX_SECONDS', '8')))
     cleanup_interval = max(60, float(os.getenv('INDEX_ARTIFACT_CLEANUP_INTERVAL_SECONDS', '900')))
+    recovery_interval = 60.0
+    # Scale-to-zero restarts every in-process timer; the stamps live in the jobs table.
+    from index_worker_throttle import PersistedThrottle
+    recovery_throttle = PersistedThrottle(jobs_table_client, 'recovery', recovery_interval)
+    cleanup_throttle = PersistedThrottle(jobs_table_client, 'cleanup', cleanup_interval)
     processing_diagnostics.ready('indexer', queue=INDEX_MAINTENANCE_QUEUE_NAME)
     def dispatch(payload, job_id, user_id, job_type):
         if job_type not in (INDEX_BUILD_JOB_TYPE, 'upload_wave_stage'):
@@ -18443,20 +18451,27 @@ def run_index_worker() -> None:
         return _handle_clustering_queue_payload(payload, job_id, user_id, job_type)
     while not stop.is_set():
         try:
-            now = time.monotonic()
-            if now - last_recovery >= 60:
-                with processing_diagnostics.phase('indexer', 'recovery', state='processing'):
-                    cleanup_due = last_cleanup is None or now - last_cleanup >= cleanup_interval
-                    recover_pending_index_work(cleanup=cleanup_due)
-                    if cleanup_due:
-                        last_cleanup = now
-                last_recovery = now
             processed = _poll_clustering_queue_once(
                 queue, INDEX_MAINTENANCE_QUEUE_NAME, INDEX_BUILD_MAX_RETRIES, deadletter, dispatch=dispatch)
+            hop_only = False
             if not processed:
-                processed = _poll_clustering_queue_once(
+                # A due deferred delivery is only moved to the main queue (~20 ms); the
+                # replica runs the real job on the next pass, so recovery waits for it.
+                processed = hop_only = _poll_clustering_queue_once(
                     deferred_queue, INDEX_MAINTENANCE_DEFERRED_QUEUE_NAME, INDEX_BUILD_MAX_RETRIES,
                     deadletter, dispatch=dispatch)
+            now = time.monotonic()
+            if not hop_only and now - last_recovery >= recovery_interval:
+                last_recovery = now
+                run, _age = recovery_throttle.claim()
+                if run:
+                    cleanup_due = last_cleanup is None or now - last_cleanup >= cleanup_interval
+                    if cleanup_due:
+                        cleanup_due, age = cleanup_throttle.claim()
+                        # A refused claim means a recent run elsewhere: wait out the rest of its interval.
+                        last_cleanup = now if cleanup_due else now - (age or 0)
+                    with processing_diagnostics.phase('indexer', 'recovery', state='processing'):
+                        recover_pending_index_work(cleanup=cleanup_due)
             if not processed:
                 stop.wait(idle_poll)
                 idle_poll = min(max_idle_poll, idle_poll * 2)
