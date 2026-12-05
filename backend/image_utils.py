@@ -86,8 +86,12 @@ def _env_int(name: str, default: int, minimum: int = 1) -> int:
         return default
 
 
-THUMBNAIL_SIZE = (120, 120)
+THUMBNAIL_SIZE = (120, 120)  # the placeholder only; real thumbnails are the tile below
 THUMBNAIL_QUALITY = 65
+# The thumbnail slot's image, same as the one the browser draws: short edge 400, long edge capped at 800, never upscaled.
+TILE_SHORT_EDGE = 400
+TILE_MAX_LONG_EDGE = 800
+TILE_QUALITY = 72
 THUMBNAIL_FORMAT = 'JPEG'
 PREVIEW_MAX_BYTES = 1_000_000
 PREVIEW_MAX_DIMENSION = 2048
@@ -187,9 +191,9 @@ def verify_image(content: bytes, filename: str) -> Optional[Exception]:
     return None
 
 
-def _save_image_to_bytes(image: Image.Image, fmt: str) -> bytes:
+def _save_image_to_bytes(image: Image.Image, fmt: str, quality: int = THUMBNAIL_QUALITY) -> bytes:
     output = io.BytesIO()
-    image.save(output, format=fmt, quality=THUMBNAIL_QUALITY, optimize=True)
+    image.save(output, format=fmt, quality=quality, optimize=True)
     output.seek(0)
     return output.read()
 
@@ -546,24 +550,33 @@ def create_placeholder_thumbnail() -> bytes:
     return _save_image_to_bytes(image, THUMBNAIL_FORMAT)
 
 
+def _tile_size(width: int, height: int) -> Tuple[int, int]:
+    scale = min(1.0, TILE_SHORT_EDGE / min(width, height), TILE_MAX_LONG_EDGE / max(width, height))
+    return max(1, round(width * scale)), max(1, round(height * scale))
+
+
+def _tile_jpeg(image: Image.Image) -> bytes:
+    size = _tile_size(*image.size)
+    if size != image.size:
+        image = image.resize(size, RESAMPLING_LANCZOS)
+    if image.mode != 'RGB':
+        image = image.convert('RGB')
+    return _save_image_to_bytes(image, THUMBNAIL_FORMAT, TILE_QUALITY)
+
+
 def create_thumbnail_data(source_bytes: bytes) -> bytes:
+    """The 400 px tile for the thumbnail slot (what the browser makes; this is the server's fallback)."""
     try:
         with Image.open(io.BytesIO(source_bytes)) as image:
-            image.draft('RGB', (max(THUMBNAIL_SIZE), max(THUMBNAIL_SIZE)))  # JPEG only; keeps both sides >= the request
+            image.draft('RGB', (TILE_SHORT_EDGE, TILE_SHORT_EDGE))  # JPEG only; keeps both sides >= the request
             image = ImageOps.exif_transpose(image)
-            image.thumbnail(THUMBNAIL_SIZE, RESAMPLING_LANCZOS)
-            if image.mode != 'RGB':
-                image = image.convert('RGB')
-            return _save_image_to_bytes(image, THUMBNAIL_FORMAT)
+            return _tile_jpeg(image)
     except Exception:
         converted = convert_image_to_jpeg(source_bytes)
         if converted != source_bytes:
             try:
                 with Image.open(io.BytesIO(converted)) as image:
-                    image.thumbnail(THUMBNAIL_SIZE, RESAMPLING_LANCZOS)
-                    if image.mode != 'RGB':
-                        image = image.convert('RGB')
-                    return _save_image_to_bytes(image, THUMBNAIL_FORMAT)
+                    return _tile_jpeg(image)
             except Exception:
                 pass
         return create_placeholder_thumbnail()

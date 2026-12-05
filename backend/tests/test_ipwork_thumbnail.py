@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import io
 
+import pytest
 from PIL import Image
 
 import ipwork_thumbnail
@@ -22,7 +23,7 @@ def _jpeg_bytes(size=(640, 480), color=(200, 50, 50)) -> bytes:
     return buffer.getvalue()
 
 
-def test_process_thumbnail_returns_small_jpeg_for_ordinary_photo():
+def test_process_thumbnail_returns_the_tile_for_ordinary_photo():
     result = ipwork_thumbnail.process_thumbnail('lib-A', 'photo.jpg', _jpeg_bytes())
 
     assert result['hasData'] is True
@@ -30,8 +31,19 @@ def test_process_thumbnail_returns_small_jpeg_for_ordinary_photo():
     thumbnail_bytes = base64.b64decode(result['data'])
     assert thumbnail_bytes.startswith(b'\xff\xd8')
     with Image.open(io.BytesIO(thumbnail_bytes)) as thumb:
-        assert thumb.width <= 120
-        assert thumb.height <= 120
+        assert thumb.size == (533, 400)  # the 640x480 source, short edge 400
+
+
+@pytest.mark.parametrize('source,expected', [
+    ((6000, 4000), (600, 400)),
+    ((4000, 6000), (400, 600)),
+    ((300, 200), (300, 200)),
+    ((9000, 1000), (800, 89)),
+])
+def test_server_thumbnail_is_the_browser_tile_size(source, expected):
+    import image_utils
+    with Image.open(io.BytesIO(image_utils.create_thumbnail_data(_jpeg_bytes(source)))) as thumb:
+        assert thumb.size == expected
 
 
 def test_process_thumbnail_falls_back_to_placeholder_for_garbage_bytes():
