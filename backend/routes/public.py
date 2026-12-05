@@ -117,10 +117,19 @@ def public_album_share_page(token: str):
     """
     entity = app._find_public_album_by_token(token)
     meta = app._public_album_share_meta(entity, token)
-    redirect_url = f'{app._get_spa_base_url()}/public/album/{app._urlquote(str(token))}'
+    spa_base = app._get_spa_base_url()
+    redirect_url = f'{spa_base}/public/album/{app._urlquote(str(token))}'
     resp = app.make_response(app._render_public_album_share_page(meta, redirect_url))
     resp.headers['Content-Type'] = 'text/html; charset=utf-8'
     resp.headers['Cache-Control'] = 'no-store'
+    # The page's own inline <style>/<script> (holding-page spinner + the health-
+    # check fetch that wakes the SPA before redirecting) need a looser policy
+    # than the app-wide default -- see _apply_security_headers in app.py, which
+    # leaves this alone (setdefault) because it's set here first.
+    resp.headers['Content-Security-Policy'] = (
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+        f"connect-src {spa_base}; frame-ancestors 'none'"
+    )
     return resp
 
 @public_bp.route('/public/albums/<token>', methods=['GET'])
