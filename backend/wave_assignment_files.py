@@ -145,6 +145,13 @@ class FileAssignmentJournal(WaveAssignmentJournal):
             self.cloud.put('local-v1', self._marker(json.loads(body)))
         return identity
 
+    def put_many(self, entries, *, defer=False):
+        """Append in order and fsync once; the mounted file is already a single sequential log."""
+        results = [self.put(key, payload, defer=True) for key, payload in entries]
+        if not defer:
+            self.flush()
+        return results
+
     def rows(self, kind):
         prefix = kind + '!'
         cursor = self.db.execute('SELECT body,digest FROM journal WHERE key>=? AND key<? ORDER BY key',

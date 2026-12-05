@@ -965,24 +965,25 @@ class _WaveAssignmentCoverage:
                 or not any(proxy is client and proxy.source == source for client, source in self.clients)
                 or current_cleanup_check(self.user) is not None):
             return _UNHANDLED
-        if name not in ('create_entity', 'update_entity'):
-            return _UNHANDLED
-        row = args[0] if args else options.get('entity')
-        if not isinstance(row, dict) or row.get('PartitionKey') != self.user or not row.get('RowKey'):
-            return _UNHANDLED
-        # The live wave adapter only creates people, and all updates carry the
-        # genuine observation ETag. Other source operations keep normal tracking.
-        if name == 'create_entity' and proxy.source != 'person':
-            return _UNHANDLED
-        if name == 'update_entity' and (not options.get('etag') or options['etag'] == '*'
-                or options.get('match_condition') != MatchConditions.IfNotModified):
-            return _UNHANDLED
+        if name == 'submit_transaction':
+            # A page-batched apply: the same operations as above, grouped by table and partition.
+            operations = args[0] if args else options.get('entity_operations')
+            if not self._transaction_covered(proxy, operations):
+                return _UNHANDLED
+            count = len(operations)
+        else:
+            if name not in ('create_entity', 'update_entity'):
+                return _UNHANDLED
+            row = args[0] if args else options.get('entity')
+            if not self._covered(proxy, name, row, options):
+                return _UNHANDLED
+            count = 1
         if self.wave_owned is None:
             import storage_utils as su
             self.wave_owned = bool(su._CTX.get('wave_owned') and su._CTX['wave_owned'](self.user))
         if not self.wave_owned:
             return _UNHANDLED
-        if self.writes >= self.limit:
+        if self.writes + count > self.limit:
             raise RuntimeError('Wave assignment coverage page exceeded its write bound')
         self.check()
         self._admit()
@@ -998,10 +999,36 @@ class _WaveAssignmentCoverage:
             add(cluster_coverage_pages=1)
             self._admit(fresh=True)  # Fence may have changed during begin.
         self.check()
-        self.writes += 1
+        self.writes += count
         from processing_metrics import add
-        add(cluster_coverage_writes=1)
+        add(cluster_coverage_writes=count)
         return method(*args, **options)
+
+    def _covered(self, proxy, name, row, options):
+        if not isinstance(row, dict) or row.get('PartitionKey') != self.user or not row.get('RowKey'):
+            return False
+        # The live wave adapter only creates people, and all updates carry the
+        # genuine observation ETag. Other source operations keep normal tracking.
+        if name == 'create_entity':
+            return proxy.source == 'person'
+        return bool(options.get('etag')) and options['etag'] != '*' \
+            and options.get('match_condition') == MatchConditions.IfNotModified
+
+    def _transaction_covered(self, proxy, operations):
+        """Only transactions made solely of operations the single-write rules accept: person creates and
+        genuine-ETag updates, all in this library's partition. Anything else keeps normal tracking."""
+        if not isinstance(operations, (list, tuple)) or not operations:
+            return False
+        for operation in operations:
+            if not isinstance(operation, (list, tuple)) or len(operation) < 2:
+                return False
+            kind, row = operation[0], operation[1]
+            options = operation[2] if len(operation) > 2 and isinstance(operation[2], dict) else {}
+            if kind not in ('create', 'update'):
+                return False
+            if not self._covered(proxy, kind + '_entity', row, options):
+                return False
+        return True
 
 
 @contextmanager
