@@ -72,15 +72,6 @@ def enabled() -> bool:
     return os.getenv('GRID_IMAGES_ENABLED', 'true').strip().lower() in ('1', 'true', 'yes')
 
 
-def browser_tile_enabled() -> bool:
-    """Kill switch: the browser makes the tile during upload preparation and writes it through a create-only SAS."""
-    return os.getenv('UPLOAD_BROWSER_GRID_TILE_ENABLED', 'false').strip().lower() in ('1', 'true', 'yes')
-
-
-# Server tiles are 15-45 KB; the browser's must stay in the same league.
-BROWSER_TILE_MAX_BYTES = 150_000
-
-
 def blob_name(physical: str) -> str:
     return f'{PREFIX}{physical}.webp'
 
@@ -133,11 +124,6 @@ def needs_grid(row: Dict, *, now: Optional[datetime] = None) -> bool:
             or served_blob(row)):
         return False
     return not _lease_live(row, now or datetime.now(timezone.utc))
-
-
-def any_needing(rows: Iterable[Dict], *, now: Optional[datetime] = None) -> bool:
-    """True when at least one row still needs a grid image; stops at the first."""
-    return any(needs_grid(row, now=now) for row in rows)
 
 
 def stamp_updates(entity: Dict, grid_record: str) -> Dict[str, str]:

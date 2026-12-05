@@ -2,14 +2,15 @@ import {extractRanges} from './metadataRanges';
 
 export const UPLOAD_PREVIEW_MAX_EDGE = 2048;
 export const UPLOAD_PREVIEW_MAX_BYTES = 1_500_000;
-export const UPLOAD_THUMBNAIL_MAX_EDGE = 120;
+// The thumbnail slot holds the 120 px thumbnail, or the 400 px tile when the server offers it (tileThumbnail).
+// MAX_EDGE is what a valid slot image may measure; UPLOAD_THUMBNAIL_EDGE is the small one drawn by default.
+export const UPLOAD_THUMBNAIL_EDGE = 120;
+export const UPLOAD_THUMBNAIL_MAX_EDGE = 800;
 export const UPLOAD_THUMBNAIL_MAX_BYTES = 512_000;
-// Mirrors backend image_utils GRID_SHORT_EDGE / GRID_MAX_LONG_EDGE / GRID_QUALITY: the sharp tile the photo grid
-// lists next to the thumbnail. Backend verification (grid_images.BROWSER_TILE_MAX_BYTES) rejects anything larger.
-export const UPLOAD_GRID_SHORT_EDGE = 400;
-export const UPLOAD_GRID_MAX_LONG_EDGE = 800;
-export const UPLOAD_GRID_QUALITY = 0.72;
-export const UPLOAD_GRID_MAX_BYTES = 150_000;
+// The tile: short edge 400, long edge capped at 800, never upscaled (what the grid's tiles need at 2x).
+export const UPLOAD_TILE_SHORT_EDGE = 400;
+export const UPLOAD_TILE_MAX_LONG_EDGE = 800;
+export const UPLOAD_TILE_MAX_BYTES = 150_000;
 
 type Source = (ImageBitmap | OffscreenCanvas);
 export interface UploadDerivative {
@@ -56,21 +57,21 @@ export async function generateUploadPreview(source: Source): Promise<UploadDeriv
 }
 
 export async function generateUploadThumbnail(source: Source): Promise<UploadDerivative> {
-    const result = await encodeUploadDerivative(source, UPLOAD_THUMBNAIL_MAX_EDGE, 0.65);
+    const result = await encodeUploadDerivative(source, UPLOAD_THUMBNAIL_EDGE, 0.65);
     if (result.blob.size > UPLOAD_THUMBNAIL_MAX_BYTES) throw new Error('Thumbnail exceeds byte cap');
     return result;
 }
 
-// Same geometry as backend create_grid_image_data: short edge 400, long edge capped at 800, never upscaled. The
-// source is already EXIF-oriented (native decode or the canvas), and the user's rotation stays CSS in the grid.
-export const uploadGridTileSize = (width: number, height: number) => {
+export const uploadTileSize = (width: number, height: number) => {
     if (![width, height].every(value => Number.isFinite(value) && value > 0)) throw new Error('Invalid image dimensions');
-    const scale = Math.min(1, UPLOAD_GRID_SHORT_EDGE / Math.min(width, height), UPLOAD_GRID_MAX_LONG_EDGE / Math.max(width, height));
+    const scale = Math.min(1, UPLOAD_TILE_SHORT_EDGE / Math.min(width, height), UPLOAD_TILE_MAX_LONG_EDGE / Math.max(width, height));
     return {width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale))};
 };
 
-export async function generateUploadGridTile(source: Source): Promise<UploadDerivative> {
-    const target = uploadGridTileSize(source.width, source.height);
+// The thumbnail slot's sharp variant: a JPEG, which every browser can encode. The source is already EXIF-oriented
+// (native decode or the canvas); the user's rotation stays CSS in the grid.
+export async function generateUploadTile(source: Source): Promise<UploadDerivative> {
+    const target = uploadTileSize(source.width, source.height);
     const make = (width: number, height: number) => {
         const canvas = new OffscreenCanvas(width, height);
         const context = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | null;
@@ -88,20 +89,19 @@ export async function generateUploadGridTile(source: Source): Promise<UploadDeri
     }
     const {canvas, context} = make(target.width, target.height);
     context.drawImage(current, 0, 0, target.width, target.height);
-    const blob = await (canvas as OffscreenCanvas & {
-        convertToBlob(options: {type: string; quality: number}): Promise<Blob>;
-    }).convertToBlob({type: 'image/webp', quality: UPLOAD_GRID_QUALITY});
-    // Safari cannot encode WebP and silently returns PNG: no tile then, and the server job makes it.
-    if (blob.type !== 'image/webp' || blob.size === 0 || blob.size > UPLOAD_GRID_MAX_BYTES) throw new Error('Grid tile unavailable');
-    return {blob, width: target.width, height: target.height, quality: UPLOAD_GRID_QUALITY};
+    for (const quality of [0.72, 0.62, 0.5]) {
+        const blob = await (canvas as OffscreenCanvas & {
+            convertToBlob(options: {type: string; quality: number}): Promise<Blob>;
+        }).convertToBlob({type: 'image/jpeg', quality});
+        if (blob.type !== 'image/jpeg' || blob.size === 0) throw new Error('JPEG encoder unavailable');
+        if (blob.size <= UPLOAD_TILE_MAX_BYTES) return {blob, width: target.width, height: target.height, quality};
+    }
+    throw new Error('Tile exceeds byte cap');
 }
 
-export function validUploadGridTile(value: unknown): value is UploadDerivative {
-    const item = value as UploadDerivative | undefined;
-    return !!item && item.blob instanceof Blob && item.blob.type === 'image/webp'
-        && item.blob.size > 0 && item.blob.size <= UPLOAD_GRID_MAX_BYTES
-        && Number.isInteger(item.width) && Number.isInteger(item.height) && item.width > 0 && item.height > 0
-        && Math.min(item.width, item.height) <= UPLOAD_GRID_SHORT_EDGE && Math.max(item.width, item.height) <= UPLOAD_GRID_MAX_LONG_EDGE;
+// The tile when asked for, else the small thumbnail; a failed tile never fails the upload (same slot, same checks).
+export async function generateUploadSlotThumbnail(source: Source, tile: boolean): Promise<UploadDerivative> {
+    return tile ? generateUploadTile(source).catch(() => generateUploadThumbnail(source)) : generateUploadThumbnail(source);
 }
 
 // Call only after native decoding; dimensions must match that decoded image.

@@ -10406,55 +10406,6 @@ def _verify_direct_derivative(metadata, kind, derivative_id, byte_cap, edge_cap)
                        byte_cap=byte_cap, edge_cap=edge_cap)
 
 
-def _apply_browser_grid_tile(metadata, payload, origin, client_asset_id):
-    """Stamp gridImage for a tile the browser wrote at its create-only grid name.
-
-    The SAS allowed one create at exactly grid_images.blob_name(photo), so after this bounded read the blob
-    cannot be replaced. Anything wrong (flag off, no tile, wrong type, too big, not a WebP) leaves the row
-    unstamped and the clustering worker's grid_images job makes the tile as before. Never raises."""
-    import grid_images
-    grid = payload.get('grid')
-    if (not isinstance(grid, dict) or grid.get('alreadyUploaded') is not True or is_video_file(metadata.get('RowKey') or '')
-            or not grid_images.enabled() or not grid_images.browser_tile_enabled()):
-        return
-    physical = str(metadata.get('anonymousImageId') or '').strip()
-    try:
-        if not physical or grid_images.served_blob(metadata):
-            return
-        import io
-        import sys
-        from PIL import Image
-        from azure.core import MatchConditions
-        from image_utils import GRID_MAX_LONG_EDGE, GRID_SHORT_EDGE
-        name = grid_images.blob_name(physical)
-        blob = _get_blob_client(_CTX['blob_thumbnail_container'], name)
-        if blob is None:
-            raise ValueError('Derivative storage is unavailable')
-        props = blob.get_blob_properties()
-        size = int(getattr(props, 'size', 0) or 0)
-        if not 0 < size <= grid_images.BROWSER_TILE_MAX_BYTES:
-            raise ValueError('Direct derivative exceeds byte limit or is empty')
-        if getattr(getattr(props, 'content_settings', None), 'content_type', '') != 'image/webp':
-            raise ValueError('Direct derivative must have image/webp content type')
-        data = blob.download_blob(offset=0, length=size, etag=props.etag,
-                                  match_condition=MatchConditions.IfNotModified).readall()
-        if len(data) != size:
-            raise ValueError('Direct derivative changed during verification')
-        with Image.open(io.BytesIO(data)) as image:
-            width, height = image.size
-            if (image.format != 'WEBP' or min(width, height) <= 0 or min(width, height) > GRID_SHORT_EDGE
-                    or max(width, height) > GRID_MAX_LONG_EDGE):
-                raise ValueError('Direct derivative exceeds pixel limit or is not WebP')
-            image.load()
-        metadata[grid_images.FIELD] = grid_images.record(name, width, height, size, 'browser')
-    except Exception as exc:
-        from upload_preparation_diagnostics import rejection_reason
-        _merge_processing_metadata(metadata, 'client_grid_rejected', {
-            'source': origin, 'clientAssetId': client_asset_id, 'rejectedAt': _utc_now(),
-            'reason': rejection_reason(exc, domain='processing'),
-        })
-
-
 def _publish_processing_derivative(metadata, kind, data=None, *, staged=False, filename=None, content_type=None):
     import sys
     from processing_fence import current_fence
@@ -10713,12 +10664,12 @@ def _apply_client_processing_results(
         try:
             thumbnail_direct_id = _client_derivative_id(metadata, thumbnail_payload)
             if thumbnail_direct_id:
-                _verify_direct_derivative(metadata, 'thumbnail', thumbnail_direct_id, 512_000, 120)
+                _verify_direct_derivative(metadata, 'thumbnail', thumbnail_direct_id, 512_000, 800)
                 metadata['derivativeId'] = thumbnail_direct_id
             elif fenced_derivatives:
                 _publish_processing_derivative(metadata, 'thumbnail', staged=True)
             else:
-                verify_jpeg(sys.modules[__name__], thumbnail_blob_name, byte_cap=512_000, edge_cap=120)
+                verify_jpeg(sys.modules[__name__], thumbnail_blob_name, byte_cap=512_000, edge_cap=800)
             thumbnail_already_uploaded = True
         except Exception as exc:
             from upload_preparation_diagnostics import rejection_reason
@@ -10889,7 +10840,6 @@ def _apply_client_processing_results(
                 'clientAssetId': client_asset_id,
                 **preview_provenance,
             })
-    _apply_browser_grid_tile(metadata, payload, origin, client_asset_id)
     if (
         not preview_already_uploaded
         and not had_preview_before
@@ -12189,7 +12139,6 @@ def finalize_uploaded_file(
         metadata['thumbnailArtifact'] = ''
         metadata['previewArtifact'] = ''
         metadata['derivativeId'] = ''
-        metadata['gridImage'] = ''
     apply_upload_hash_result(metadata, file_hash)
     metadata.setdefault('peopleIds', json.dumps([]))
 

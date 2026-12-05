@@ -334,94 +334,34 @@ def test_admin_grid_backfill_waits_for_open_uploads(http, monkeypatch):
     assert http.client.post('/api/admin/backfill/grid-images', json=dict(body, force=True)).status_code == 202
 
 
-# ---- browser-made tiles ---------------------------------------------------------
+# ---- tile in the thumbnail slot ---------------------------------------------------
 
 
-def _webp(size=(600, 400)):
+def test_wave_queues_no_grid_job_when_the_browser_made_the_tile_thumbnail(monkeypatch):
+    queue = _Queue()
+    monkeypatch.setattr(app, 'clustering_queue_client', queue)
+    monkeypatch.setenv('UPLOAD_TILE_THUMBNAIL_ENABLED', 'true')
+    assert app._enqueue_grid_images('lib', since='2027-01-15T07:55:00Z', reason='wave') is False
+    assert queue.sent == []
+    # A manual backfill still works, and so does a wave with the switch off.
+    assert app._enqueue_grid_images('lib', reason='admin_backfill') is True
+    monkeypatch.setenv('UPLOAD_TILE_THUMBNAIL_ENABLED', 'false')
+    assert app._enqueue_grid_images('lib', reason='wave') is True
+    assert [item['reason'] for item in queue.sent] == ['admin_backfill', 'wave']
+
+
+def _thumbnail_jpeg(size):
     out = io.BytesIO()
-    Image.new('RGB', size, 'teal').save(out, 'WEBP', quality=72)
+    Image.new('RGB', size, 'teal').save(out, 'JPEG', quality=70)
     return out.getvalue()
 
 
-class _TileBlob:
-    def __init__(self, data, content_type='image/webp', size=None):
-        self.data, self.content_type, self.size = data, content_type, len(data) if size is None else size
-
-    def get_blob_properties(self):
-        return SimpleNamespace(size=self.size, etag='"e1"', content_settings=SimpleNamespace(content_type=self.content_type))
-
-    def download_blob(self, **kwargs):
-        return SimpleNamespace(readall=lambda: self.data)
-
-
-def _finalize_tile(monkeypatch, blob, payload=None, *, enabled=True, row=None):
-    monkeypatch.setattr(storage_utils, '_CTX', {**storage_utils._CTX, 'blob_thumbnail_container': 'thumbs'})
-    monkeypatch.setattr(storage_utils, '_get_blob_client', lambda container, name: blob if name == 'grid/abc123.webp' else None)
-    monkeypatch.setenv('UPLOAD_BROWSER_GRID_TILE_ENABLED', 'true' if enabled else 'false')
-    metadata = dict(row or _row())
-    storage_utils._apply_browser_grid_tile(metadata, {'grid': {'alreadyUploaded': True}} if payload is None else payload,
-                                           'browser', 'asset')
-    return metadata
-
-
-def test_verified_browser_tile_is_stamped_like_a_server_made_one(monkeypatch):
-    data = _webp()
-    metadata = _finalize_tile(monkeypatch, _TileBlob(data))
-    assert grid_images.served_blob(metadata) == 'grid/abc123.webp'
-    assert json.loads(metadata['gridImage']) == {'v': 1, 'blob': 'grid/abc123.webp', 'w': 600, 'h': 400,
-                                                 'bytes': len(data), 'src': 'browser'}
-    assert not grid_images.needs_grid(metadata)   # the server job now skips it
-
-
-@pytest.mark.parametrize('blob', [
-    _TileBlob(_webp(), content_type='image/png'),
-    _TileBlob(_webp(), size=150_001),
-    _TileBlob(b'', size=0),
-    _TileBlob(b'not an image'),
-    _TileBlob(_webp((1200, 800))),            # bigger than a server tile
-    _TileBlob(_webp(), size=len(_webp()) + 1),  # blob changed between HEAD and GET
-])
-def test_unusable_browser_tiles_are_rejected_and_left_for_the_server_job(monkeypatch, blob):
-    metadata = _finalize_tile(monkeypatch, blob)
-    assert 'gridImage' not in metadata
-    assert 'client_grid_rejected' in json.loads(metadata['processing_metadata'])
-    assert grid_images.needs_grid(metadata)
-
-
-def test_browser_tile_is_ignored_when_off_unclaimed_or_for_videos(monkeypatch):
-    assert 'gridImage' not in _finalize_tile(monkeypatch, _TileBlob(_webp()), enabled=False)
-    assert 'gridImage' not in _finalize_tile(monkeypatch, _TileBlob(_webp()), payload={})
-    assert 'gridImage' not in _finalize_tile(monkeypatch, _TileBlob(_webp()), payload={'grid': {'alreadyUploaded': 'yes'}})
-    assert 'gridImage' not in _finalize_tile(monkeypatch, _TileBlob(_webp()), row=_row(RowKey='clip.mp4'))
-    assert 'gridImage' not in _finalize_tile(monkeypatch, _TileBlob(_webp()), row=_row(anonymousImageId=''))
-
-
-def test_an_existing_tile_is_not_verified_again(monkeypatch):
-    metadata = _finalize_tile(monkeypatch, _TileBlob(b'garbage'), row=_stamped())
-    assert metadata['gridImage'] == _stamped()['gridImage']
-
-
-def _wave_enqueue(monkeypatch, rows, *, flag):
-    queue = _Queue()
-    monkeypatch.setattr(app, 'clustering_queue_client', queue)
-    monkeypatch.setattr(app, 'metadata_table_client', object())
-    monkeypatch.setattr(app, '_iter_metadata_rows_for_user', lambda user_id, **kw: iter(rows))
-    monkeypatch.setenv('UPLOAD_BROWSER_GRID_TILE_ENABLED', 'true' if flag else 'false')
-    result = app._enqueue_grid_images('lib', since='2027-01-15T07:55:00Z', reason='wave')
-    return result, queue.sent
-
-
-def test_wave_with_only_stamped_photos_queues_no_grid_job(monkeypatch):
-    stamped = [dict(_stamped(), RowKey=f'IMG_{i}.jpg') for i in range(3)]
-    assert _wave_enqueue(monkeypatch, stamped, flag=True) == (False, [])
-
-
-def test_wave_still_queues_a_grid_job_for_photos_the_browser_could_not_tile(monkeypatch):
-    rows = [dict(_stamped(), RowKey='IMG_0.jpg'), _row(RowKey='IMG_1.jpg', anonymousImageId='id1')]
-    result, sent = _wave_enqueue(monkeypatch, rows, flag=True)
-    assert result is True and len(sent) == 1 and sent[0]['reason'] == 'wave'
-
-
-def test_wave_with_the_flag_off_queues_as_before(monkeypatch):
-    result, sent = _wave_enqueue(monkeypatch, [], flag=False)
-    assert result is True and len(sent) == 1
+@pytest.mark.parametrize('size,ok', [((120, 80), True), ((600, 400), True), ((400, 600), True), ((800, 80), True), ((801, 400), False)])
+def test_thumbnail_slot_accepts_a_tile_but_nothing_larger(size, ok):
+    import processing_artifacts
+    data = _thumbnail_jpeg(size)
+    if ok:
+        assert processing_artifacts.validate_derivative_bytes(data, 'thumbnail') == size
+    else:
+        with pytest.raises(ValueError):
+            processing_artifacts.validate_derivative_bytes(data, 'thumbnail')

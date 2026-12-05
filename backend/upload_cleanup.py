@@ -111,7 +111,6 @@ def _clean_row(app, store, row, check):
                     (app.BLOB_THUMBNAIL_CONTAINER, pending),
                     (app.BLOB_THUMBNAIL_CONTAINER, f'preview/{pending}.jpg'),
                     (app.BLOB_THUMBNAIL_CONTAINER, f'metadata/{pending}.bin'),
-                    (app.BLOB_THUMBNAIL_CONTAINER, f'grid/{pending}.webp'),
                     *((app.BLOB_THUMBNAIL_CONTAINER, direct_name(store.library, pending, kind, direct_id(store.library, pending)))
                       for kind in ('thumbnail', 'preview'))):
                 check()

@@ -188,7 +188,7 @@ def test_packet_exif_keeps_more_than_200_tags_and_late_gps(monkeypatch):
 
 def test_normal_direct_thumbnail_rejects_oversize_pixels(monkeypatch):
     monkeypatch.setitem(storage_utils._CTX, 'metadata_table_client', SimpleNamespace(upsert_entity=lambda row: None))
-    storage, _, _ = jpeg_storage(121, 80)
+    storage, _, _ = jpeg_storage(801, 400)   # the thumbnail slot holds a tile up to 800 px
     monkeypatch.setattr(storage_utils, '_get_blob_client', storage._get_blob_client)
     monkeypatch.setitem(storage_utils._CTX, 'blob_thumbnail_container', 'thumbs')
     row = {'anonymousImageId': 'blob-1', 'processing_metadata': '{}', 'thumbnail_status': 'pending'}
@@ -212,7 +212,7 @@ def test_direct_derivative_rejection_is_independent_without_original_fallback(mo
     monkeypatch.setitem(storage_utils._CTX, 'metadata_table_client', SimpleNamespace(upsert_entity=lambda row: writes.append(dict(row))))
     monkeypatch.setitem(storage_utils._CTX, 'blob_thumbnail_container', 'thumbs')
     healthy, _, _ = jpeg_storage(120, 80)
-    edge = 2048 if failed_kind == 'preview' else 120
+    edge = 2048 if failed_kind == 'preview' else 800
     cap = 1_500_000 if failed_kind == 'preview' else 512_000
     bad, _, _ = jpeg_storage(edge + 1 if failure == 'dimensions' else 120, 80,
         size_override=cap + 1 if failure == 'byte_limit' else None,

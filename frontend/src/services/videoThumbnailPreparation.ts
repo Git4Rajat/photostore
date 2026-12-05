@@ -1,7 +1,7 @@
 import {getFileExtension} from '../utils/photoDisplay';
 import {VIDEO_MAX_SOURCE_BYTES} from '../utils/videoMetadata';
 import {embeddedVideoJpegs} from '../utils/videoEmbeddedThumbnail';
-import {generateUploadThumbnail, uploadDerivativeSize, UPLOAD_THUMBNAIL_MAX_EDGE, type UploadDerivative} from '../utils/uploadDerivatives';
+import {generateUploadThumbnail, uploadDerivativeSize, UPLOAD_THUMBNAIL_EDGE, type UploadDerivative} from '../utils/uploadDerivatives';
 
 export const VIDEO_MAX_FRAME_PIXELS = 40_000_000;
 const aborted = () => new DOMException('Video preparation aborted', 'AbortError');
@@ -37,7 +37,7 @@ async function nativeVideoThumbnail(file: File, signal: AbortSignal): Promise<Up
         if (video.videoWidth * video.videoHeight > VIDEO_MAX_FRAME_PIXELS) throw new Error('Video resource guard');
         const position = Number.isFinite(video.duration) ? Math.min(1, video.duration * .1) : 0;
         if (position > 0) { const seeking = wait('seeked'); video.currentTime = position; await seeking; }
-        const {width, height} = uploadDerivativeSize(video.videoWidth, video.videoHeight, UPLOAD_THUMBNAIL_MAX_EDGE);
+        const {width, height} = uploadDerivativeSize(video.videoWidth, video.videoHeight, UPLOAD_THUMBNAIL_EDGE);
         const canvas = new OffscreenCanvas(width, height);
         const context = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | null;
         if (!context) throw new Error('Video canvas unavailable');
@@ -129,7 +129,7 @@ async function webCodecsVideoThumbnail(file: File, signal: AbortSignal): Promise
         if (track.displayWidth * track.displayHeight > VIDEO_MAX_FRAME_PIXELS) throw new Error('Video resource guard');
         const start = await track.getFirstTimestamp();
         const duration = await track.computeDuration();
-        const sink = new CanvasSink(track, {...(track.displayWidth >= track.displayHeight ? {width: UPLOAD_THUMBNAIL_MAX_EDGE} : {height: UPLOAD_THUMBNAIL_MAX_EDGE}), poolSize: 1});
+        const sink = new CanvasSink(track, {...(track.displayWidth >= track.displayHeight ? {width: UPLOAD_THUMBNAIL_EDGE} : {height: UPLOAD_THUMBNAIL_EDGE}), poolSize: 1});
         const frame = await sink.getCanvas(start + Math.min(1, Math.max(0, duration - start) * .1));
         if (!frame) throw new Error('Video decode unsupported');
         const pixels = await createImageBitmap(frame.canvas);

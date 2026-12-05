@@ -241,32 +241,15 @@ def test_unfenced_finalize_verifies_the_final_name_not_the_legacy_one(monkeypatc
 
 
 @pytest.mark.parametrize('batch', [False, True])
-def test_grid_tile_target_is_off_by_default(init_targets, monkeypatch, batch):
-    monkeypatch.delenv('UPLOAD_BROWSER_GRID_TILE_ENABLED', raising=False)
-    value = _init(batch, {'filename': 'photo.jpg', 'totalSize': 100, 'directToBlob': True, 'includePreview': True})
-    assert value['gridBlobUrl'] is None
+def test_tile_thumbnail_is_offered_only_when_switched_on(init_targets, monkeypatch, batch):
+    monkeypatch.delenv('UPLOAD_TILE_THUMBNAIL_ENABLED', raising=False)
+    item = {'filename': 'photo.jpg', 'totalSize': 100, 'directToBlob': True, 'includePreview': True}
+    assert _init(batch, item)['tileThumbnail'] is False
+    monkeypatch.setenv('UPLOAD_TILE_THUMBNAIL_ENABLED', 'true')
+    assert _init(batch, item)['tileThumbnail'] is True
 
 
 @pytest.mark.parametrize('batch', [False, True])
-def test_grid_tile_target_is_a_create_only_url_at_the_final_grid_name(init_targets, monkeypatch, batch):
-    import grid_images
-    monkeypatch.setenv('UPLOAD_BROWSER_GRID_TILE_ENABLED', 'true')
-    value = _init(batch, {'filename': 'photo.jpg', 'totalSize': 100, 'directToBlob': True, 'includePreview': True})
-    assert value['gridBlobUrl'] == 'final-' + grid_images.blob_name('physical')   # the create-only helper, not the write one
-
-
-@pytest.mark.parametrize('batch', [False, True])
-def test_grid_tile_is_never_offered_without_a_preview_for_videos_or_when_grid_images_are_off(init_targets, monkeypatch, batch):
-    monkeypatch.setenv('UPLOAD_BROWSER_GRID_TILE_ENABLED', 'true')
-    assert _init(batch, {'filename': 'photo.jpg', 'totalSize': 100, 'directToBlob': True})['gridBlobUrl'] is None
-    assert _init(batch, {'filename': 'clip.mp4', 'totalSize': 100, 'directToBlob': True, 'includePreview': True})['gridBlobUrl'] is None
-    monkeypatch.setenv('GRID_IMAGES_ENABLED', 'false')
-    assert _init(batch, {'filename': 'photo.jpg', 'totalSize': 100, 'directToBlob': True, 'includePreview': True})['gridBlobUrl'] is None
-
-
-@pytest.mark.parametrize('batch', [False, True])
-def test_a_failed_grid_sas_offers_no_tile_and_leaves_the_rest_of_init_alone(init_targets, monkeypatch, batch):
-    monkeypatch.setenv('UPLOAD_BROWSER_GRID_TILE_ENABLED', 'true')
-    monkeypatch.setattr(app, '_create_final_derivative_upload_blob_url', lambda name: (_ for _ in ()).throw(RuntimeError('no key')))
-    value = _init(batch, {'filename': 'photo.jpg', 'totalSize': 100, 'directToBlob': True, 'includePreview': True})
-    assert value['gridBlobUrl'] is None and value['previewBlobUrl'] == 'staging-preview/physical.jpg'
+def test_videos_keep_their_poster_thumbnail(init_targets, monkeypatch, batch):
+    monkeypatch.setenv('UPLOAD_TILE_THUMBNAIL_ENABLED', 'true')
+    assert _init(batch, {'filename': 'clip.mp4', 'totalSize': 100, 'directToBlob': True})['tileThumbnail'] is False

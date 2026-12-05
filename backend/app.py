@@ -12200,18 +12200,11 @@ def _enqueue_grid_images(user_id: str, *, cursor: str = '', since: str = '', rea
     start), so a finished wave doesn't rescan the whole library."""
     if not user_id or not grid_images.enabled() or clustering_queue_client is None:
         return False
+    from processing_artifacts import tile_thumbnail_enabled
+    if reason == 'wave' and tile_thumbnail_enabled():
+        # The browser already made the sharp tile as the thumbnail; there is no second image to make.
+        return False
     try:
-        # With browser tiles on, a wave's photos normally arrive stamped. Look before queueing, so an upload
-        # that needs nothing costs one projected scan here instead of a queue message and a worker wake-up.
-        if reason == 'wave' and not cursor and grid_images.browser_tile_enabled() and metadata_table_client is not None:
-            filters = ["preview_status eq 'done'"]
-            if grid_images.valid_since(since):
-                filters.append(f"Timestamp ge datetime'{since}'")
-            rows = _iter_metadata_rows_for_user(user_id, select=list(grid_images.SOURCE_FIELDS),
-                                                extra_filter=' and '.join(filters), purpose='grid_images.precheck')
-            if not grid_images.any_needing(rows):
-                worker_logger.info('grid images: nothing to make for library=%s reason=%s; job not queued', user_id, reason)
-                return False
         clustering_queue_client.send_message(grid_images.job_message(user_id, cursor=cursor, since=since, reason=reason, made=made))
         return True
     except Exception:

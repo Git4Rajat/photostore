@@ -17,7 +17,7 @@ export interface PreparedUpload {
 // index covers yet (services/justUploaded) instead of decoding the file a second time.
 const preparedThumbnails = new WeakMap<object, Blob>();
 export const preparedThumbnail = (prepared: object | undefined | null): Blob | undefined => (prepared ? preparedThumbnails.get(prepared) : undefined);
-export interface UploadAssetTargets {derivativeId?: string; gridBlobUrl?: string; previewBlobUrl?: string; thumbnailBlobUrl?: string; metadataBlobUrl?: string; metadataInlineMaxBytes?: number; uploadPreparationEnabled?: boolean; metadataPreparationReason?: string;}
+export interface UploadAssetTargets {derivativeId?: string; tileThumbnail?: boolean; previewBlobUrl?: string; thumbnailBlobUrl?: string; metadataBlobUrl?: string; metadataInlineMaxBytes?: number; uploadPreparationEnabled?: boolean; metadataPreparationReason?: string;}
 
 // Queued entries retain only File references; decoding and PUTs remain bounded.
 export class PreparationGate {
@@ -250,7 +250,7 @@ export class UploadPreparationPipeline {
         const assetsStarted = performance.now();
         const result: PreparedUpload = {preparationReport: report};
         const assetsPromise = targets.previewBlobUrl || targets.thumbnailBlobUrl
-            ? this.preparer.prepare(file, {signal, gridTile: !!targets.gridBlobUrl}).then(async assets => {
+            ? this.preparer.prepare(file, {signal, tileThumbnail: targets.tileThumbnail === true}).then(async assets => {
                 for (const kind of ['preview', 'thumbnail'] as const) {
                     const diagnostic = report.assets[kind];
                     if (isVideoFilename(file.name) && kind === 'preview') {
@@ -283,13 +283,6 @@ export class UploadPreparationPipeline {
                                 ...(targets.derivativeId ? {derivativeId: targets.derivativeId} : {})};
                         }
                     }));
-                    // Create-only PUT at the final grid name; the server verifies it at finalize and, without a
-                    // verified tile, the clustering worker's grid job still makes one.
-                    if (targets.gridBlobUrl && assets.gridTile && await this.put(targets.gridBlobUrl, assets.gridTile.blob, signal,
-                        {target: true, generation: 'generated', upload: 'not_attempted'}, 'thumbnail', true)) {
-                        result.clientProcessing ??= {};
-                        result.clientProcessing.grid = {alreadyUploaded: true, source: 'browser_upload'};
-                    }
                 }
             }) : Promise.resolve(null);
         const packetPromise = targets.metadataBlobUrl ? this.metadata(file, sha256, signal, report.assets.metadata).then(async packet => {

@@ -225,21 +225,24 @@ test('replaces a failed raster worker and ignores its late error during retry', 
     service.dispose();
 });
 
-test('the grid tile is requested from the worker only on demand and kept only when valid', async () => {
-    const tile = {blob: new Blob(['webp'], {type: 'image/webp'}), width: 600, height: 400, quality: .72};
-    const service = new UploadAssetPreparer(factory, 4, 30_000, 3);
-    const wanted = service.prepare(new File(['jpeg'], 'a.jpg'), {gridTile: true});
+test('the tile request reaches the worker, and a 400 px tile counts as a valid thumbnail', async () => {
+    const tile = {blob: new Blob(['jpeg'], {type: 'image/jpeg'}), width: 600, height: 400, quality: .72};
+    const service = new UploadAssetPreparer(factory);
+    const wanted = service.prepare(new File(['jpeg'], 'a.jpg'), {tileThumbnail: true});
     const plain = service.prepare(new File(['jpeg'], 'b.jpg'));
-    const invalid = service.prepare(new File(['jpeg'], 'c.jpg'), {gridTile: true});
-    expect(workers[0].postMessage).toHaveBeenCalledWith(expect.objectContaining({gridTile: true}));
-    expect(workers[1].postMessage).toHaveBeenCalledWith(expect.objectContaining({gridTile: false}));
-    complete(0, {status: 'generated', preview: jpeg(), thumbnail: jpeg(), gridTile: tile});
-    complete(1, {status: 'generated', preview: jpeg(), thumbnail: jpeg(), gridTile: tile});
-    expect(await wanted).toMatchObject({status: 'generated', gridTile: tile});
-    expect(await plain).not.toHaveProperty('gridTile');
-    complete(2, {status: 'generated', preview: jpeg(), thumbnail: jpeg(), gridTile: {...tile, width: 900}});
-    const result = await invalid;
-    expect(result.status).toBe('generated');          // a bad tile never fails the upload's other derivatives
-    expect(result).not.toHaveProperty('gridTile');
+    expect(workers[0].postMessage).toHaveBeenCalledWith(expect.objectContaining({tileThumbnail: true}));
+    expect(workers[1].postMessage).toHaveBeenCalledWith(expect.objectContaining({tileThumbnail: false}));
+    complete(0, {status: 'generated', preview: jpeg(), thumbnail: tile});
+    complete(1);
+    expect((await wanted).status).toBe('generated');
+    expect((await plain).status).toBe('generated');
+    service.dispose();
+});
+
+test('a thumbnail beyond the slot bound is still rejected', async () => {
+    const service = new UploadAssetPreparer(factory);
+    const result = service.prepare(new File(['jpeg'], 'a.jpg'), {tileThumbnail: true});
+    complete(0, {status: 'generated', preview: jpeg(), thumbnail: {...jpeg(), width: 900}});
+    expect(await result).toMatchObject({status: 'fallback'});
     service.dispose();
 });
