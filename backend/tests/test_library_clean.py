@@ -554,3 +554,56 @@ def test_orphan_sweep_only_deletes_when_asked_and_checks_the_fence_per_batch():
     assert len(blobs.blobs['images']) == 300 and not blobs.batches
     assert library_clean.sweep_orphan_blobs(held, delete=True, now=10 ** 9) == {'images': 300}
     assert not blobs.blobs['images'] and blobs.batches == [('images', 256), ('images', 44)] and len(checks) == 2
+
+
+# --- checkpoint share state ----------------------------------------------------------------------------
+
+def test_clean_removes_the_library_files_the_clustering_stage_keeps_on_the_share(tmp_path):
+    mine, other = library_clean.sha256(LIB), library_clean.sha256('someone-else')
+    for name in ('wave-baselines', 'baseline-shadow', ''):
+        (tmp_path / name / (mine if name != 'baseline-shadow' else mine + '.json.gz')).parent.mkdir(exist_ok=True)
+    (tmp_path / 'wave-baselines' / mine / 'gen-1').mkdir(parents=True)
+    (tmp_path / 'wave-baselines' / mine / 'gen-1' / 'baseline.sqlite3').write_bytes(b'x')
+    (tmp_path / 'baseline-shadow' / (mine + '.json.gz')).write_bytes(b'x')
+    (tmp_path / mine).mkdir(exist_ok=True)
+    (tmp_path / 'wave-baselines' / other).mkdir()
+    run = library_clean.Run(LIB, library_clean.Stores(tables={}, share_dir=str(tmp_path)))
+    try:
+        run.run_phase(5)
+        assert not [k for k in run.verify() if k.startswith('checkpoint_share')]
+    finally:
+        run.close()
+    assert not (tmp_path / 'wave-baselines' / mine).exists() and not (tmp_path / mine).exists()
+    assert not (tmp_path / 'baseline-shadow' / (mine + '.json.gz')).exists()
+    assert (tmp_path / 'wave-baselines' / other).exists()  # Another library's files stay.
+
+
+def test_clean_without_a_mounted_share_skips_it_and_never_follows_a_symlink(tmp_path):
+    run = library_clean.Run(LIB, library_clean.Stores(tables={}))
+    try:
+        run.run_phase(5)
+    finally:
+        run.close()
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (outside / 'keep').write_text('x')
+    share = tmp_path / 'share'
+    (share / 'wave-baselines').mkdir(parents=True)
+    (share / 'wave-baselines' / library_clean.sha256(LIB)).symlink_to(outside)
+    run = library_clean.Run(LIB, library_clean.Stores(tables={}, share_dir=str(share)))
+    try:
+        run.run_phase(5)
+    finally:
+        run.close()
+    assert (outside / 'keep').exists()
+
+
+def test_the_app_finds_the_share_root_from_either_role(monkeypatch):
+    monkeypatch.delenv('PEOPLE_FAISS_CHECKPOINT_DIR', raising=False)
+    monkeypatch.setenv('INDEX_DISK_CACHE_DIR', '/mnt/photostore/shared/index-cache')
+    assert app._checkpoint_share_dir() == '/mnt/photostore/shared'
+    monkeypatch.setenv('PEOPLE_FAISS_CHECKPOINT_DIR', '/mnt/photostore/faiss-checkpoints')
+    assert app._checkpoint_share_dir() == '/mnt/photostore/faiss-checkpoints'
+    monkeypatch.delenv('PEOPLE_FAISS_CHECKPOINT_DIR')
+    monkeypatch.delenv('INDEX_DISK_CACHE_DIR')
+    assert app._checkpoint_share_dir() is None

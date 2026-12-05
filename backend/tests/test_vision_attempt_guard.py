@@ -72,6 +72,8 @@ def test_benchmark_reads_per_photo(world, monkeypatch, enabled):
 
 
 def test_coalescing_cuts_the_wave_rows_read_per_photo(capsys):
+    if set(MEASURED) != {'false', 'true'}:
+        pytest.skip('needs test_benchmark_reads_per_photo in the same run (a -k filter deselected it)')
     off, on = MEASURED['false'], MEASURED['true']
     with capsys.disabled():
         print(f'\nphotojobs reads per photo (45 photos): off={sum(off.values()) / 45:.2f} on={sum(on.values()) / 45:.2f}')

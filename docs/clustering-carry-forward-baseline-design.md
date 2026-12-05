@@ -247,10 +247,11 @@ the wave's inputs, orphan people, decisions and a `slicetoken!*` row per yielded
   tainted and its end state is **not** published (`cluster_baseline_saved skipped=library_changed_between_slices`).
 - *Lifecycle.* An artifact is only used when its token's source revision is non-empty, which a library clean resets
   (the source-revision blob is deleted); a repopulated library gets a fresh random source revision, so a cleaned library
-  never matches its previous incarnation. The clean flow does **not** delete `wave-baselines/<sha>/`: library clean runs
-  in an app that does not mount the checkpoint share (only the cluster role does), so it cannot. A stale directory is
-  only storage and is replaced by the library's next published wave (same gap exists for `wave-journals`, `faiss-checkpoints`).
-  Generation rotation (open question 6) is therefore not needed for correctness and was not built.
+  never matches its previous incarnation. Library clean (phase 5, `library_clean.ShareState`) also deletes
+  `wave-baselines/<sha>/`, `baseline-shadow/<sha>.json.gz` and the legacy `<sha>/` FAISS checkpoint directory from the share
+  (core mounts the same share at `/mnt/photostore/shared`; root found from `PEOPLE_FAISS_CHECKPOINT_DIR`, else the parent of
+  `INDEX_DISK_CACHE_DIR`; skipped where it is not mounted; symlinks are unlinked, never followed). Wave journals are keyed
+  by wave id, not library, so they are not covered. Generation rotation (open question 6) is not needed and was not built.
 - *Forced full capture.* A baseline is rebuilt from the tables after 50 consecutive carried waves or 24 h
   (`cluster_baseline outcome=refresh_due`); constants in `wave_baseline.py`, no new setting.
 - *Shadow.* `WAVE_CLUSTER_BASELINE_SHADOW_ENABLED` still works on full captures and is skipped on carried waves.

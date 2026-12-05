@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import random
+import shutil
 import threading
 import time
 from collections import Counter, defaultdict
@@ -133,6 +134,8 @@ class Stores:
     finish_indexes: Callable[[], None] = lambda: None
     # share_snapshot.delete(container, token): removes a public album snapshot.
     delete_snapshot: Optional[Callable[[Any, str], int]] = None
+    # Root of the checkpoint file share when this process mounts it, else None.
+    share_dir: Optional[str] = None
 
     def table(self, key):
         client = self.tables.get(key)
@@ -337,6 +340,34 @@ class Photos(Entry):
         return len(run.failed_blobs)
 
 
+class ShareState(Entry):
+    """Files the clustering stage keeps per library on the checkpoint share (carried wave baseline, its shadow
+    record, the legacy FAISS checkpoint). Their tokens already stop a cleaned library from matching them; this
+    reclaims the space. Skipped where the share is not mounted."""
+    store, phase = 'checkpoint_share', 5
+
+    def __init__(self, relative, *, note):
+        self.relative, self.note = relative, note
+
+    def target(self, run):
+        root = run.stores.share_dir
+        return os.path.join(root, *self.relative(run.library)) if root else None
+
+    def wipe(self, run):
+        path = self.target(run)
+        if path is None or not os.path.lexists(path):
+            return
+        run.count('delete', self.store)
+        if os.path.islink(path) or os.path.isfile(path):
+            os.unlink(path)
+        else:
+            shutil.rmtree(path)
+
+    def remaining(self, run):
+        path = self.target(run)
+        return 1 if path is not None and os.path.lexists(path) else 0
+
+
 class Keep(Entry):
     def __init__(self, store, reason):
         self.store, self.note = store, f'kept ({reason})'
@@ -404,6 +435,9 @@ REGISTRY = [
     # (wave_catalog._copy). The index purges above do not know that prefix, so a clean left every copy behind.
     *[Prefix(container, lambda lib: f'wave-projections/{wave_digest(lib)}/', phase=5, note='wave projection copies')
       for container in ('vector_index', 'lexical_index', 'people_embedding_index', 'tag_embedding_index')],
+    ShareState(lambda lib: ('wave-baselines', sha256(lib)), note='carried wave baseline'),
+    ShareState(lambda lib: ('baseline-shadow', sha256(lib) + '.json.gz'), note='baseline shadow record'),
+    ShareState(lambda lib: (sha256(lib),), note='live FAISS checkpoint'),
     Keep('vector_index', 'delete_user_vector_index_data, purge_immutable_artifacts'),
     Keep('lexical_index', 'delete_user_lexical_index_data, purge_immutable_artifacts'),
     Keep('tag_embedding_index', 'delete_user_tag_embedding_index_data, purge_immutable_artifacts'),
