@@ -1,6 +1,6 @@
 import {Blob as NodeBlob} from 'node:buffer';
 import {
-    eligibleUploadJpeg, generateUploadPreview, generateUploadThumbnail, uploadDerivativeSize,
+    eligibleUploadJpeg, generateUploadGridTile, generateUploadPreview, uploadGridTileSize, validUploadGridTile, generateUploadThumbnail, uploadDerivativeSize,
     validUploadDerivative, UPLOAD_PREVIEW_MAX_BYTES,
 } from './uploadDerivatives';
 
@@ -102,4 +102,29 @@ test('validates worker results before accepting a derivative', () => {
     expect(validUploadDerivative({...value, width: 2049}, 2048, 1_500_000)).toBe(false);
     expect(validUploadDerivative({...value, height: 1.5}, 2048, 1_500_000)).toBe(false);
     expect(validUploadDerivative({...value, blob: new Blob([])}, 2048, 1_500_000)).toBe(false);
+});
+
+test('grid tile geometry matches the server: short edge 400, long edge capped at 800, never upscaled', () => {
+    expect(uploadGridTileSize(6000, 4000)).toEqual({width: 600, height: 400});
+    expect(uploadGridTileSize(4000, 6000)).toEqual({width: 400, height: 600});
+    expect(uploadGridTileSize(10000, 1000)).toEqual({width: 800, height: 80});
+    expect(uploadGridTileSize(300, 200)).toEqual({width: 300, height: 200});
+    expect(() => uploadGridTileSize(0, 10)).toThrow();
+});
+
+test('grid tile is a WebP at the tile size, drawn through halving steps', async () => {
+    encoder = () => new Blob(['webp'], {type: 'image/webp'});
+    const result = await generateUploadGridTile({width: 6000, height: 4000} as OffscreenCanvas);
+    expect(result).toMatchObject({width: 600, height: 400, quality: .72});
+    expect(result.blob.type).toBe('image/webp');
+    expect(encodes).toEqual([{width: 600, height: 400, quality: .72}]);
+    expect(validUploadGridTile(result)).toBe(true);
+});
+
+test('a browser that cannot encode WebP (PNG fallback) or exceeds the cap yields no tile', async () => {
+    encoder = () => new Blob(['png'], {type: 'image/png'});
+    await expect(generateUploadGridTile({width: 6000, height: 4000} as OffscreenCanvas)).rejects.toThrow();
+    encoder = () => new Blob([new Uint8Array(150_001)], {type: 'image/webp'});
+    await expect(generateUploadGridTile({width: 6000, height: 4000} as OffscreenCanvas)).rejects.toThrow();
+    expect(validUploadGridTile({blob: new Blob(['x'], {type: 'image/webp'}), width: 401, height: 500, quality: .72})).toBe(false);
 });

@@ -224,3 +224,22 @@ test('replaces a failed raster worker and ignores its late error during retry', 
     expect((await pending).status).toBe('generated');
     service.dispose();
 });
+
+test('the grid tile is requested from the worker only on demand and kept only when valid', async () => {
+    const tile = {blob: new Blob(['webp'], {type: 'image/webp'}), width: 600, height: 400, quality: .72};
+    const service = new UploadAssetPreparer(factory, 4, 30_000, 3);
+    const wanted = service.prepare(new File(['jpeg'], 'a.jpg'), {gridTile: true});
+    const plain = service.prepare(new File(['jpeg'], 'b.jpg'));
+    const invalid = service.prepare(new File(['jpeg'], 'c.jpg'), {gridTile: true});
+    expect(workers[0].postMessage).toHaveBeenCalledWith(expect.objectContaining({gridTile: true}));
+    expect(workers[1].postMessage).toHaveBeenCalledWith(expect.objectContaining({gridTile: false}));
+    complete(0, {status: 'generated', preview: jpeg(), thumbnail: jpeg(), gridTile: tile});
+    complete(1, {status: 'generated', preview: jpeg(), thumbnail: jpeg(), gridTile: tile});
+    expect(await wanted).toMatchObject({status: 'generated', gridTile: tile});
+    expect(await plain).not.toHaveProperty('gridTile');
+    complete(2, {status: 'generated', preview: jpeg(), thumbnail: jpeg(), gridTile: {...tile, width: 900}});
+    const result = await invalid;
+    expect(result.status).toBe('generated');          // a bad tile never fails the upload's other derivatives
+    expect(result).not.toHaveProperty('gridTile');
+    service.dispose();
+});

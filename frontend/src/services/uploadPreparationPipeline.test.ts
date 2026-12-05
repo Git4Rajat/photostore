@@ -50,6 +50,37 @@ test('final-name targets are written create-only and finalization echoes the der
     pipeline.dispose();
 });
 
+test('a grid tile is written create-only at its own target and claimed at finalization', async () => {
+    const pipeline = new UploadPreparationPipeline();
+    mocks.prepare.mockResolvedValue({...assets(), gridTile: {blob: new Blob(['tile'], {type: 'image/webp'}), width: 600, height: 400}});
+    const result = await pipeline.start(source(), 'a'.repeat(64), {...targets, gridBlobUrl: 'https://storage/grid'}, new AbortController().signal);
+    expect(mocks.prepare.mock.calls[0][1]).toMatchObject({gridTile: true});
+    expect(result.clientProcessing?.grid).toEqual({alreadyUploaded: true, source: 'browser_upload'});
+    const put = mocks.fetch.mock.calls.find(call => call[0] === 'https://storage/grid')!;
+    expect(put[1].headers).toMatchObject({'Content-Type': 'image/webp', 'If-None-Match': '*'});
+    pipeline.dispose();
+});
+
+test('a failed grid PUT, a missing tile or no grid target leaves no claim and does not touch the other uploads', async () => {
+    const pipeline = new UploadPreparationPipeline();
+    const tile = {blob: new Blob(['tile'], {type: 'image/webp'}), width: 600, height: 400};
+    mocks.prepare.mockResolvedValue({...assets(), gridTile: tile});
+    mocks.fetch.mockImplementation(async (url: string) => url === 'https://storage/grid' ? {ok: false, status: 403} : {ok: true, status: 201});
+    const failed = await pipeline.start(source(), 'a'.repeat(64), {...targets, gridBlobUrl: 'https://storage/grid'}, new AbortController().signal);
+    expect(failed.clientProcessing?.grid).toBeUndefined();
+    expect(failed.clientProcessing?.preview).toMatchObject({alreadyUploaded: true});
+    mocks.prepare.mockResolvedValue(assets());
+    const missing = await pipeline.start(source(), 'a'.repeat(64), {...targets, gridBlobUrl: 'https://storage/grid'}, new AbortController().signal);
+    expect(missing.clientProcessing?.grid).toBeUndefined();
+    mocks.prepare.mockResolvedValue({...assets(), gridTile: tile});
+    mocks.fetch.mockClear();
+    const untargeted = await pipeline.start(source(), 'a'.repeat(64), targets, new AbortController().signal);
+    expect(untargeted.clientProcessing?.grid).toBeUndefined();
+    expect(mocks.prepare.mock.calls.at(-1)![1]).toMatchObject({gridTile: false});
+    expect(mocks.fetch.mock.calls.map(call => call[0])).not.toContain('https://storage/grid');
+    pipeline.dispose();
+});
+
 test('staging targets send no create-only header and carry no derivative id', async () => {
     const pipeline = new UploadPreparationPipeline();
     const result = await pipeline.start(source(), 'a'.repeat(64), targets, new AbortController().signal);

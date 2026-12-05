@@ -3,17 +3,17 @@ import {preparationFailureReason} from '../utils/uploadPreparationDiagnostics';
 import {UploadWorkerReuse, discardUploadWorker} from './uploadWorkerReuse';
 import {
     UPLOAD_PREVIEW_MAX_EDGE, UPLOAD_PREVIEW_MAX_BYTES, UPLOAD_THUMBNAIL_MAX_EDGE, UPLOAD_THUMBNAIL_MAX_BYTES,
-    validUploadDerivative, type UploadDerivative,
+    validUploadDerivative, validUploadGridTile, type UploadDerivative,
 } from '../utils/uploadDerivatives';
 
 export type UploadPreparationResult = {
-    status: 'generated'; preview?: UploadDerivative; thumbnail: UploadDerivative;
+    status: 'generated'; preview?: UploadDerivative; thumbnail: UploadDerivative; gridTile?: UploadDerivative;
     runtime?: 'embedded_video_jpeg' | 'webcodecs_video' | 'native_video' | 'ffmpeg_wasm'; readBytes?: number; readCalls?: number;
 } | {status: 'fallback'; reason: string; failureReason?: string};
 
 type PreparationWorker = Pick<Worker, 'postMessage' | 'terminate' | 'onmessage' | 'onerror'>;
 type WorkerFactory = (raw: boolean, heif?: boolean) => PreparationWorker;
-interface PreparationOptions {signal?: AbortSignal; preserveEligibleJpeg?: boolean;}
+interface PreparationOptions {signal?: AbortSignal; preserveEligibleJpeg?: boolean; gridTile?: boolean;}
 interface Job {
     file: File; options: PreparationOptions; resolve: (result: UploadPreparationResult) => void;
     timer?: ReturnType<typeof setTimeout>; abort: () => void; worker?: PreparationWorker; settled: boolean; controller: AbortController;
@@ -142,14 +142,15 @@ export class UploadAssetPreparer {
                 if (result?.status === 'generated'
                     && validUploadDerivative(preview, UPLOAD_PREVIEW_MAX_EDGE, UPLOAD_PREVIEW_MAX_BYTES)
                     && validUploadDerivative(thumbnail, UPLOAD_THUMBNAIL_MAX_EDGE, UPLOAD_THUMBNAIL_MAX_BYTES)) {
-                    this.finish(job, {status: 'generated', preview, thumbnail});
+                    this.finish(job, {status: 'generated', preview, thumbnail,
+                        ...(job.options.gridTile && validUploadGridTile(result.gridTile) ? {gridTile: result.gridTile} : {})});
                 } else this.retryOrFinish(job, {status: 'fallback', reason: 'generation_failed',
                     failureReason: result?.status === 'generated' ? 'invalid_derivative' : result?.failureReason || preparationFailureReason(result?.error)});
             };
             worker.onerror = () => {
                 if (job.worker === worker) this.retryOrFinish(job, {status: 'fallback', reason: 'generation_failed', failureReason: 'worker_error'});
             };
-            worker.postMessage({file: job.file, preserveEligibleJpeg: job.options.preserveEligibleJpeg !== false, maxMegapixels: 120, maxBytes: 256 * 1024 * 1024});
+            worker.postMessage({file: job.file, gridTile: job.options.gridTile === true, preserveEligibleJpeg: job.options.preserveEligibleJpeg !== false, maxMegapixels: 120, maxBytes: 256 * 1024 * 1024});
         } catch {
             this.finish(job, {status: 'fallback', reason: 'unsupported', failureReason: 'worker_start_failed'});
         }

@@ -343,6 +343,7 @@ def init_upload():
     if final:
         derivative_id = final['derivativeId']
         thumbnail_blob_url, thumbnail_sas_expires_at, preview_blob_url = final['thumbnailBlobUrl'], final['thumbnailSasExpiresAt'], final['previewBlobUrl']
+    grid_blob_url = _grid_tile_target(anonymous_blob_name, filename, bool(data.get('includePreview') and direct), benchmark_fields)
     metadata_blob_url = None
     if data.get('includeMetadata') and direct and anonymous_blob_name and uploads_enabled(filename) and qualified_family(filename):
         try:
@@ -356,6 +357,7 @@ def init_upload():
         'thumbnailBlobUrl': thumbnail_blob_url,
         'previewBlobUrl': preview_blob_url,
         'derivativeId': derivative_id,
+        'gridBlobUrl': grid_blob_url,
         'metadataBlobUrl': metadata_blob_url,
         'metadataInlineMaxBytes': inline_max_bytes(filename),
         'metadataPreparationReason': metadata_offer_reason(data.get('includeMetadata') and direct, anonymous_blob_name, filename, metadata_blob_url),
@@ -489,6 +491,7 @@ def init_upload_batch():
         if final:
             derivative_id = final['derivativeId']
             thumbnail_blob_url, thumbnail_sas_expires_at, preview_blob_url = final['thumbnailBlobUrl'], final['thumbnailSasExpiresAt'], final['previewBlobUrl']
+        grid_blob_url = _grid_tile_target(anonymous_blob_name, filename, bool(p['include_preview']), p['benchmark_fields'])
         metadata_blob_url = None
         if p['include_metadata'] and anonymous_blob_name and uploads_enabled(filename) and qualified_family(filename):
             try:
@@ -504,6 +507,7 @@ def init_upload_batch():
             'thumbnailBlobUrl': thumbnail_blob_url,
             'previewBlobUrl': preview_blob_url,
             'derivativeId': derivative_id,
+            'gridBlobUrl': grid_blob_url,
             'metadataBlobUrl': metadata_blob_url,
             'metadataInlineMaxBytes': inline_max_bytes(filename),
             'metadataPreparationReason': metadata_offer_reason(p['include_metadata'], anonymous_blob_name, filename, metadata_blob_url),
@@ -538,6 +542,24 @@ def _direct_derivative_targets(user_id, physical, filename, include_preview, ben
         return None
     return {'derivativeId': derivative_id, 'thumbnailBlobUrl': thumbnail_url, 'thumbnailSasExpiresAt': expires_at,
             'previewBlobUrl': preview_url}
+
+
+def _grid_tile_target(physical, filename, include_preview, benchmark):
+    """Create-only SAS URL at the final grid tile name (grid_images.blob_name), or None.
+
+    Offered only to photos whose browser also makes a preview, and never for videos (no preview, so the server
+    job leaves them alone too) or isolated benchmark uploads. Finalize verifies the blob before stamping
+    gridImage; a photo whose tile never arrives keeps the clustering worker's grid_images job as the fallback.
+    """
+    import grid_images
+    if (not physical or not include_preview or benchmark or app.is_video_file(filename)
+            or not grid_images.enabled() or not grid_images.browser_tile_enabled()):
+        return None
+    try:
+        return app._create_final_derivative_upload_blob_url(grid_images.blob_name(physical))[0]
+    except Exception:
+        app.app.logger.warning('Grid tile SAS unavailable for %s', filename, exc_info=True)
+        return None
 
 
 @upload_bp.route('/upload/known-hashes', methods=['GET'])
