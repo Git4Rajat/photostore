@@ -1,6 +1,6 @@
 # Page-batched assignment apply — design
 
-Status: proposal, not implemented. Author context: forenklad2 1 TB run analysis, 2026-12-04
+Status: implemented behind `WAVE_CLUSTER_PAGE_APPLY_ENABLED` (default off); see §10. Author context: forenklad2 1 TB run analysis, 2026-12-04
 (see PRs #411 and #412 for the read-side prefetches that shipped first).
 
 ## 1. Problem and measured budget
@@ -139,3 +139,34 @@ percent of the cluster bill.
    "incremental uploads are not incremental" scaling.
 2. Right-size the cluster app (infra): ~45–50% of the remaining compute cost with no code risk.
 3. This design, once 1 and 2 show the write side is still a meaningful share.
+
+## 10. Implementation notes (2026-12-05)
+
+Code: `backend/wave_assignment_batch.py` (run decide/apply), `WaveAssignmentJournal.put_many`
+(`wave_assignment.py`, `wave_assignment_files.py`), `_WaveAssignmentCoverage` accepting `submit_transaction`
+(`automatic_index_updates.py`), tests in `backend/tests/test_wave_assignment_batch.py`.
+
+- **Which pages batch.** A page batches only when the flag is on, it has at least two faces, and its first
+  position has no decision yet (decisions are appended in order, so that means none of the page has one). A resumed
+  page, and any face whose live row is not exactly the frozen one (source fields, `rejected`, `reviewStatus`,
+  `personId`, embedding, genuine ETag), takes the serial path, so §2 rule 2 holds by construction.
+- **Re-read.** Design step 3's second read was folded into step 1: the page's live-face read happens once per page,
+  right before deciding, so the read-to-write window is the page's journaling plus its writes.
+- **Order.** decide + replay in memory, `put_many` decisions (file journal: one fsync; Table journal: transactions of
+  up to 98 rows plus the lease guard, 3 MB), person transaction(s) (creates and ETag updates together), member
+  creates per person (partition = person), face ETag-update transactions, `put_many` applied markers (deferred).
+  Chunks respect 100 operations and ~3 MB. A member-create conflict (a retried page) falls back to the per-row
+  existence check, which still refuses a member of another library.
+- **Journal compatibility.** Keys, payloads and chain digests are the serial path's; either path resumes the other's
+  journal. The Table journal's `prepare` also uses `put_many` for `input!` and `baseline!` rows when the flag is on.
+- **Open problem §6 is real, and wider than the race window.** Decisions of a whole page are durable before any of
+  its effects, so a face curated while the page's effects are unfinished (including across a crash or revision
+  rollout) can no longer be overridden: the retry raises `Cannot override curation after dependent decisions` and the
+  wave fails closed with the user's curation intact (tested). `cluster_page_conflicts` counts the ETag-conflict case;
+  `cluster_page_runs`, `cluster_page_run_faces` and `cluster_page_serial_faces` show how much of a wave batched.
+  Option C (smaller runs) is the lever if this ever shows up; option B stays unbuilt.
+- **Call counts (in-memory harness, 128 faces matching two existing people, no foreground activity).**
+  Wave table (journal and guard reads/writes): 2,214 serial, 48 batched. Source tables (faces, people, members,
+  embeddings): 526 calls serial, 30 batched. The harness guard costs one read per fenced write; production's guard
+  (`_execution_check`) costs about three reads plus the lease read, so the production wave-table saving per
+  journal write is larger. With the mounted file journal (production) the journal side saves fsyncs, not calls.

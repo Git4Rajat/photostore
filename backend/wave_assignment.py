@@ -25,8 +25,8 @@ import wave_baseline
 import wave_baseline_shadow
 
 from azure.core import MatchConditions
-from azure.core.exceptions import ResourceNotFoundError, ResourceExistsError
-from azure.data.tables import UpdateMode
+from azure.core.exceptions import ResourceNotFoundError, ResourceExistsError, ResourceModifiedError
+from azure.data.tables import TableTransactionError, UpdateMode
 
 from clustering_wave import canonical_sort_key
 from execution_lease import guard_operations
@@ -44,6 +44,9 @@ class MembershipConflict(ValueError):
     """
 
 JOURNAL_PAYLOAD_BYTES = 60_000
+# A Table transaction holds 100 operations (one is the lease guard) and 4 MiB.
+JOURNAL_TRANSACTION_ROWS = 98
+JOURNAL_TRANSACTION_BYTES = 3_000_000
 
 
 def encoded(value):
@@ -142,6 +145,52 @@ class WaveAssignmentJournal:
         self.store._retry(write)
         return digest(payload)
 
+    @processing_diagnostics.wave_phase('journal_write')
+    def put_many(self, entries, *, defer=False):
+        """Journal several immutable rows in order, in as few fenced transactions as the table allows.
+
+        Same row format, idempotency and ordering as `put`: every transaction creates a prefix-ordered chunk
+        together with the execution-lease guard, so a crash leaves a durable prefix and ownership loss
+        rejects the chunk. A chunk that hits an existing row (a retried page) is redone one `put` at a time,
+        which compares each against what is already there.
+        """
+        chunk, size, results = [], 0, []
+        def submit():
+            nonlocal chunk, size
+            if chunk:
+                self._create_chunk(chunk)
+            chunk, size = [], 0
+        for key, payload in entries:
+            body = encoded(payload)
+            estimate = len(body.encode('utf-16-le'))
+            if estimate > JOURNAL_PAYLOAD_BYTES:
+                raise ValueError('Assignment journal row exceeds byte budget')
+            if chunk and (len(chunk) >= JOURNAL_TRANSACTION_ROWS or size + estimate + 2048 > JOURNAL_TRANSACTION_BYTES):
+                submit()
+            chunk.append((key, payload, body))
+            size += estimate + 2048
+            results.append(digest(payload))
+        submit()
+        return results
+
+    def _create_chunk(self, chunk):
+        rows = [self.store._row(self.prefix + key, payload=body, digest=digest(payload))
+                for key, payload, body in chunk]
+        self.check()
+        guards = guard_operations(self.store)
+        if not guards:
+            raise RuntimeError('Wave assignment requires transaction-fenced stage ownership')
+        try:
+            self.store.table.submit_transaction([('create', row) for row in rows] + guards)
+            return
+        except (ResourceExistsError, ResourceModifiedError):
+            pass
+        except TableTransactionError as error:
+            if error.status_code not in (409, 412):
+                raise
+        for key, payload, _ in chunk:
+            self.put(key, payload)
+
     def rows(self, kind):
         prefix = self.prefix + kind + '!'
         after = ''
@@ -229,8 +278,12 @@ class WaveAssignmentJournal:
             if candidates:
                 capture_candidates()
         # Deterministic keys also detect a changed partial manifest on retry.
-        for position, row in enumerate(workspace.inputs()):
-            self.put(f'input!{position:012d}', row)
+        batched = os.getenv('WAVE_CLUSTER_PAGE_APPLY_ENABLED', 'false').lower() in ('true', '1', 'yes')
+        if batched:
+            self.put_many((f'input!{position:012d}', row) for position, row in enumerate(workspace.inputs()))
+        else:
+            for position, row in enumerate(workspace.inputs()):
+                self.put(f'input!{position:012d}', row)
         if carried:
             # The artifact digest protects the baseline rows; only the wave-sized rows are frozen here.
             frozen = [workspace.get('people', person_id) for person_id in sorted(frozen_ids)]
@@ -238,8 +291,11 @@ class WaveAssignmentJournal:
                 self._freeze_person(row, binding)
             header = self._description(workspace, binding, baseline, frozen)
         else:
-            for row in workspace.rows('candidates'):
-                self.put('baseline!' + digest(row['faceId']), row)
+            if batched:
+                self.put_many(('baseline!' + digest(row['faceId']), row) for row in workspace.rows('candidates'))
+            else:
+                for row in workspace.rows('candidates'):
+                    self.put('baseline!' + digest(row['faceId']), row)
             for row in workspace.rows('people'):
                 self._freeze_person(row, binding)
             header = self._description(workspace, binding)
@@ -452,7 +508,7 @@ def _prefetch_live_faces(assigner, library, journal, faces, guard):
     if os.getenv('WAVE_CLUSTER_LIVE_FACE_PREFETCH_ENABLED', 'true').lower() not in ('true', '1', 'yes'):
         return {}
     keys = [face['RowKey'] for position, face in faces
-            if journal.get(f'applied!{position:012d}') is None]
+            if journal is None or journal.get(f'applied!{position:012d}') is None]
     if len(keys) < 2:
         return {}
     guard.check()
@@ -500,6 +556,22 @@ def _frozen_comparison_embedding(assigner, library, live, observed):
     if fetched is not None and live['RowKey'] in fetched and _inline_embedding_missing(live):
         return assigner._embedding(library, dict(live, embedding=fetched[live['RowKey']]))
     return assigner._embedding(library, live)
+
+
+def _member_row(library, target, face, decision, decision_id):
+    return dict(PartitionKey=target, RowKey=face['RowKey'], userId=library,
+                addedAt=decision['person'].get('createdAt') or '', assignmentDecisionId=decision_id)
+
+
+def _ensure_member(assigner, library, target, row, guard):
+    try:
+        # Most assignments create a member. Create-only is the absence
+        # test; a conflict must still validate existing membership.
+        _write(assigner.member_table, row, None, guard)
+    except ResourceExistsError:
+        member = _point(assigner.member_table, target, row['RowKey'])
+        if member is None or member.get('userId') != library:
+            raise MembershipConflict('Person membership belongs to another library')
 
 
 @processing_diagnostics.wave_phase('assignment_persistence')
@@ -562,16 +634,7 @@ def _apply(assigner, library, face, decision, decision_id, guard, wave_id, obser
                 person_row[key] = decision['person'][key]
     _write(assigner.person_table, person_row, person, guard)
     if assigner.member_table is not None:
-        try:
-            # Most assignments create a member. Create-only is the absence
-            # test; a conflict must still validate existing membership.
-            _write(assigner.member_table, dict(PartitionKey=target, RowKey=face['RowKey'],
-                userId=library, addedAt=decision['person'].get('createdAt') or '',
-                assignmentDecisionId=decision_id), None, guard)
-        except ResourceExistsError:
-            member = _point(assigner.member_table, target, face['RowKey'])
-            if member is None or member.get('userId') != library:
-                raise MembershipConflict('Person membership belongs to another library')
+        _ensure_member(assigner, library, target, _member_row(library, target, face, decision, decision_id), guard)
     face_row = clean(live)
     face_row.update(personId=target, assignmentDecisionId=decision_id)
     _write(assigner.face_table, face_row, live, guard)
@@ -743,48 +806,81 @@ def run_frozen_assignment(store, wave, assigner, inputs, check, *, page_size=128
                 begun = False
                 materialized = False
                 from automatic_index_updates import wave_assignment_coverage
+                import wave_assignment_batch as batch
                 ordered = enumerate(workspace.inputs(after=position), start=position)
                 for _, page in groupby(ordered, key=lambda item: item[0] // page_size):
                     guard.boundary()
                     workspace.db.commit()
                     page = list(page)
-                    prefetched = _prefetch_live_faces(assigner, store.library, journal, page, guard)
+                    # A page with no decisions yet (prefix order: decisions are only ever appended) can be applied
+                    # in batches; a resumed page keeps the serial path, which owns the curation override rules.
+                    batched = (batch.enabled() and len(page) > 1 and journal.decision(page[0][0]) is None)
+                    prefetched = _prefetch_live_faces(assigner, store.library, None if batched else journal, page, guard)
+                    batched = batched and bool(prefetched)
                     embeddings = _prefetch_embeddings(assigner, store.library, prefetched, guard)
+                    run = []
+
+                    def serial(position, face):
+                        nonlocal chain, begun, materialized
+                        decision = journal.decision(position)
+                        if decision is None:
+                            decision = _decide(assigner, store.library, face, workspace, runtime, guard)
+                            if binding['algorithm'] in COMPACT_FORMATS:
+                                decision = _compact_decision(decision)
+                            decision.update(manifestId=digest(header), position=position, previousDigest=chain)
+                            journal.put(f'decision!{position:012d}', decision)
+                        if (decision['faceId'] != face['RowKey'] or decision['inputDigest'] != digest(face)
+                                or decision.get('manifestId') != digest(header)
+                                or decision.get('position') != position or decision.get('previousDigest') != chain):
+                            raise ValueError('Decision is bound to another frozen face')
+                        observed = {'face': prefetched[face['RowKey']]} if face['RowKey'] in prefetched else {}
+                        if embeddings:
+                            observed['embeddings'] = embeddings
+                        decision = _curation_override(journal,position,assigner,store.library,face,decision,guard,observed)
+                        identity = digest(decision)
+                        if not journal.applied(position, identity):
+                            begin()
+                            _apply(assigner, store.library, face, decision, identity, guard, wave['waveId'],observed)
+                            # Idempotent: the face stamp proves the effects landed, so this marker may
+                            # reach disk with the next decision's flush (or the page-end flush).
+                            journal.put(f'applied!{position:012d}', {'decisionId': identity}, defer=True)
+                            processing_metrics.add(cluster_faces_newly_resolved=1)
+                            materialized = True
+                        else:
+                            processing_metrics.add(cluster_faces_replayed=1)
+                        _replay(workspace, runtime, decision, guard)
+                        chain = digest([chain, position, identity])
+                        processing_diagnostics.wave_faces(processed=position + 1)
+
+                    def begin():
+                        nonlocal begun
+                        if not begun:
+                            library_guard.begin_assignment()
+                            begun = True
+
+                    def flush_run():
+                        nonlocal chain, materialized
+                        if run:
+                            chain = batch.apply_run(run, journal=journal, assigner=assigner, library=store.library,
+                                workspace=workspace, runtime=runtime, header=header, chain=chain, guard=guard,
+                                wave_id=wave['waveId'], compact=binding['algorithm'] in COMPACT_FORMATS,
+                                begin=begin, embeddings=embeddings)
+                            materialized = True
+                            run.clear()
+
                     with wave_assignment_coverage(store.library, assigner.face_table,
                             assigner.person_table, guard.check, max_faces=page_size):
                         for position, face in page:
                             guard.check()
-                            decision = journal.decision(position)
-                            if decision is None:
-                                decision = _decide(assigner, store.library, face, workspace, runtime, guard)
-                                if binding['algorithm'] in COMPACT_FORMATS:
-                                    decision = _compact_decision(decision)
-                                decision.update(manifestId=digest(header), position=position, previousDigest=chain)
-                                journal.put(f'decision!{position:012d}', decision)
-                            if (decision['faceId'] != face['RowKey'] or decision['inputDigest'] != digest(face)
-                                    or decision.get('manifestId') != digest(header)
-                                    or decision.get('position') != position or decision.get('previousDigest') != chain):
-                                raise ValueError('Decision is bound to another frozen face')
-                            observed = {'face': prefetched[face['RowKey']]} if face['RowKey'] in prefetched else {}
-                            if embeddings:
-                                observed['embeddings'] = embeddings
-                            decision = _curation_override(journal,position,assigner,store.library,face,decision,guard,observed)
-                            identity = digest(decision)
-                            if not journal.applied(position, identity):
-                                if not begun:
-                                    library_guard.begin_assignment()
-                                    begun = True
-                                _apply(assigner, store.library, face, decision, identity, guard, wave['waveId'],observed)
-                                # Idempotent: the face stamp proves the effects landed, so this marker may
-                                # reach disk with the next decision's flush (or the page-end flush).
-                                journal.put(f'applied!{position:012d}', {'decisionId': identity}, defer=True)
-                                processing_metrics.add(cluster_faces_newly_resolved=1)
-                                materialized = True
-                            else:
-                                processing_metrics.add(cluster_faces_replayed=1)
-                            _replay(workspace, runtime, decision, guard)
-                            chain = digest([chain, position, identity])
-                            processing_diagnostics.wave_faces(processed=position + 1)
+                            live = prefetched.get(face['RowKey'])
+                            if batched and batch.eligible(assigner, store.library, face, live, embeddings):
+                                run.append((position, face, live))
+                                continue
+                            flush_run()
+                            if batched:
+                                processing_metrics.add(cluster_page_serial_faces=1)
+                            serial(position, face)
+                        flush_run()
                     journal.flush()
                     # Coverage must close successfully before recording execution
                     # progress or saving a resumable page. Replay alone is not

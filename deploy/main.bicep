@@ -101,6 +101,9 @@ param uploadMetadataInlineEnabled bool = false
 @description('Let the browser write the thumbnail and preview once, at the final derived/v1 name, through a create-only SAS, so the server records a receipt instead of re-uploading both (IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
 param directDerivativeUploadEnabled bool = false
 
+@description('Group-commit cluster decisions and write the people, members and face stamps of each page in coalesced Table transactions instead of per face (WAVE_CLUSTER_PAGE_APPLY_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
+param waveClusterPageApplyEnabled bool = false
+
 @description('Read the face and embedding partitions on a background thread during the cluster cold scan so SDK paging overlaps the consumer (PEOPLE_FAISS_COLD_READAHEAD_ENABLED). Default true: matches the code default, so a template deploy changes nothing.')
 param peopleFaissColdReadaheadEnabled bool = true
 
@@ -211,6 +214,7 @@ module app 'resources.bicep' = {
     waveCoalesceMaxSeconds: waveCoalesceMaxSeconds
     uploadMetadataInlineEnabled: uploadMetadataInlineEnabled
     directDerivativeUploadEnabled: directDerivativeUploadEnabled
+    waveClusterPageApplyEnabled: waveClusterPageApplyEnabled
     peopleFaissColdReadaheadEnabled: peopleFaissColdReadaheadEnabled
     visionModelThreads: visionModelThreads
     libraryRevisionUnownedFaceWritesExempt: libraryRevisionUnownedFaceWritesExempt
