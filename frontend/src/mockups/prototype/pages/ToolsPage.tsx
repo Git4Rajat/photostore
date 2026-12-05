@@ -15,7 +15,7 @@ import {
     type ActionResult, type BackfillBatch, type QueueResponse,
 } from '../toolsActions';
 import {
-    BACKFILL_PATH, INDEX_KINDS, REPAIRS, REPAIR_GROUPS, TOOLS_SECTIONS,
+    BACKFILL_PATH, INDEX_KINDS, REPAIRS, REPAIR_GROUPS, STEP_NAMES, TOOLS_SECTIONS,
     confirmCopy, describeHistoryEntry, indexNeedsAttention, indexPill,
     type HistoryEntry, type IndexDetail, type Pill, type RepairDef, type ToolsSection,
 } from '../toolsCatalog';
@@ -91,6 +91,7 @@ const ToolsPage: React.FC = () => {
     // null is the phone's list of jobs; a desktop always has one tab open.
     const [section, setSection] = useState<ToolsSection | null>(workbenchFilenames.length ? 'Workbench' : null);
     const current: ToolsSection | null = phone ? section : (section ?? 'Health');
+    const [wbSteps, setWbSteps] = useState<string[]>(['Text in photos', 'Faces']);
     const [wbSelection, setWbSelection] = useState<string[]>(workbenchFilenames);
     const [history, setHistory] = useState<HistoryEntry[]>([]);
     const [historyLoading, setHistoryLoading] = useState(false);
@@ -196,6 +197,8 @@ const ToolsPage: React.FC = () => {
         void loadHistory();
     }, [current]);
 
+    const toggleWbStep = (name: string) =>
+        setWbSteps((prev) => (prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]));
     const toggleWbSelect = (id: string) =>
         setWbSelection((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
     const toggleIn = (setter: React.Dispatch<React.SetStateAction<string[]>>) => (name: string) =>
@@ -216,6 +219,35 @@ const ToolsPage: React.FC = () => {
             ...(result ? { outcome: result.outcome, detail: result.detail ?? '' } : {}),
         }).catch(() => { /* logging must never block the run */ });
     };
+
+    const runWorkbench = async () => {
+        const steps = wbSteps.map((name) => STEP_NAMES[name]).filter(Boolean);
+        if (!steps.length || !wbSelection.length) return;
+        setPendingNow('workbench');
+        try {
+            const res = await postAdmin<{ queued?: number; failed?: number }>('/api/admin/reprocess/photos', { filenames: wbSelection, steps });
+            const queued = res?.queued ?? 0;
+            const failed = res?.failed ?? 0;
+            recordAction(wbSteps, 'selected', wbSelection, 'reprocess', failed ? { outcome: 'failed', detail: `${failed} not queued` } : { outcome: 'success' });
+            toast(failed
+                ? `Queued ${queued}, ${failed} could not be queued · ${wbSteps.join(', ')}`
+                : `Sent ${queued} photo${queued === 1 ? '' : 's'} to server processing · ${wbSteps.join(', ')}`, undefined, undefined, failed ? 'error' : 'info');
+        } catch (error) {
+            const message = failureReason(error, 'Couldn’t start processing');
+            recordAction(wbSteps, 'selected', wbSelection, 'reprocess', { outcome: 'failed', detail: message });
+            toast(message, undefined, undefined, 'error');
+        } finally {
+            setPendingNow(null);
+        }
+    };
+
+    const stepChips = (names: string[], toggle: (name: string) => void) => (
+        <div className="tl-chips">
+            {Object.keys(STEP_NAMES).map((name) => (
+                <button key={name} type="button" className={`tl-chip${names.includes(name) ? ' on' : ''}`} aria-pressed={names.includes(name)} onClick={() => toggle(name)}>{name}</button>
+            ))}
+        </div>
+    );
 
     const runProcessPending = async () => {
         setPendingNow('process');
@@ -444,10 +476,19 @@ const ToolsPage: React.FC = () => {
     const workbench = (
         <>
             <p className="tl-lbl">
-                Search or sort your library to see how each photo's processing steps did. Each tile shows the steps and
+                Search or sort your library, tick photos and re-run steps on them. Each tile shows the steps and
                 an <InfoGlyph className="pt-inline-icon" /> for its date, camera and tags.
             </p>
             <WorkbenchGrid pinned={workbenchFilenames} selection={wbSelection} onToggleSelect={toggleWbSelect} onSelectMany={setWbSelection} />
+            <div className="tl-bar">
+                <b>{wbSelection.length} selected</b>
+                {stepChips(wbSteps, toggleWbStep)}
+                <span className="tl-grow" />
+                {wbSelection.length > 0 && <button type="button" className="tl-link" onClick={() => setWbSelection([])}>Clear</button>}
+                <button type="button" className="btn btn-primary" disabled={!wbSteps.length || !wbSelection.length || pendingNow === 'workbench'} aria-busy={pendingNow === 'workbench' || undefined} onClick={() => void runWorkbench()}>
+                    {pendingNow === 'workbench' ? 'Sending…' : `Re-run ${wbSteps.length} ${wbSteps.length === 1 ? 'step' : 'steps'} on ${wbSelection.length} ${wbSelection.length === 1 ? 'photo' : 'photos'}`}
+                </button>
+            </div>
         </>
     );
 
@@ -604,7 +645,7 @@ const ToolsPage: React.FC = () => {
 
     const sectionLine: Record<ToolsSection, string> = {
         Health: healthSummary(),
-        Workbench: 'See how each photo was processed',
+        Workbench: 'Re-run steps on photos you pick',
         Repair: 'Library-wide fixes',
         History: history.length ? `Last: ${describeHistoryEntry(history[0]).sub.split(' · ').find((p) => /^(Today|Yesterday|\d)/.test(p)) ?? 'see what was run'}` : 'What was run, and how it went',
         Diagnostics: 'Why faces are not grouping',

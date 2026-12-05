@@ -2,6 +2,17 @@
 export const TOOLS_SECTIONS = ['Health', 'Workbench', 'Repair', 'History', 'Diagnostics'] as const;
 export type ToolsSection = typeof TOOLS_SECTIONS[number];
 
+/** Plain step names -> the server processing steps, in pipeline order. */
+export const STEP_NAMES: Record<string, string> = {
+    Preview: 'preview',
+    Thumbnails: 'thumbnail',
+    'Date & camera': 'exif',
+    'Text in photos': 'ocr',
+    Tags: 'ai_vision',
+    Places: 'map_detection',
+    Faces: 'face',
+};
+
 export const INDEX_KINDS: Array<{ kind: string; title: string; note: string }> = [
     { kind: 'sort', title: 'Photo order', note: 'Sorting by date' },
     { kind: 'lexical', title: 'Search', note: 'Words and tags' },

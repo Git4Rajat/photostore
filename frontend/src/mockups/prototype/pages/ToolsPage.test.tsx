@@ -65,12 +65,17 @@ describe('Tools on a desktop', () => {
         expect(mocks.postTools).toHaveBeenCalledWith('/api/tools/indexes/rebuild/albums', {});
     });
 
-    it('shows the workbench grid with no browser re-run controls', () => {
+    it('re-runs chosen steps on selected photos on the server', async () => {
+        mocks.postAdmin.mockResolvedValue({ queued: 1, failed: 0 });
         render(<ToolsPage />);
         fireEvent.click(screen.getByRole('tab', { name: 'Workbench' }));
-        expect(screen.getByText(/photo a/)).toBeTruthy();
-        expect(screen.queryByRole('button', { name: /Re-run/ })).toBeNull();
-        expect(screen.queryByText(/in this browser/i)).toBeNull();
+        const run = screen.getByRole('button', { name: /Re-run 2 steps on 0 photos/ }) as HTMLButtonElement;
+        expect(run.disabled).toBe(true);
+        fireEvent.click(screen.getByText(/photo a/));
+        const ready = screen.getByRole('button', { name: 'Re-run 2 steps on 1 photo' }) as HTMLButtonElement;
+        expect(ready.disabled).toBe(false);
+        await act(async () => { fireEvent.click(ready); });
+        expect(mocks.postAdmin).toHaveBeenCalledWith('/api/admin/reprocess/photos', { filenames: ['a.jpg'], steps: ['ocr', 'face'] });
     });
 
     it('opens the Workbench for a deep link', () => {
