@@ -1,13 +1,13 @@
 import {getFileExtension} from '../utils/photoDisplay';
 import {VIDEO_MAX_SOURCE_BYTES} from '../utils/videoMetadata';
 import {embeddedVideoJpegs} from '../utils/videoEmbeddedThumbnail';
-import {generateUploadSlotThumbnail, uploadDerivativeSize, uploadTileSize, UPLOAD_THUMBNAIL_EDGE, UPLOAD_TILE_SHORT_EDGE, type UploadDerivative} from '../utils/uploadDerivatives';
+import {generateUploadSlotThumbnail, uploadTileSize, UPLOAD_TILE_SHORT_EDGE, type UploadDerivative} from '../utils/uploadDerivatives';
 
 export const VIDEO_MAX_FRAME_PIXELS = 40_000_000;
 const aborted = () => new DOMException('Video preparation aborted', 'AbortError');
 
-// `tile`: the server offered the 400 px tile for the thumbnail slot, so frames are read at tile size, not 120 px.
-async function nativeVideoThumbnail(file: File, signal: AbortSignal, tile = false): Promise<UploadDerivative> {
+// Frames are read at tile size (400 px short edge), the size of the thumbnail slot's image.
+async function nativeVideoThumbnail(file: File, signal: AbortSignal): Promise<UploadDerivative> {
     if (signal.aborted) throw aborted();
     const video = document.createElement('video');
     const url = URL.createObjectURL(file);
@@ -38,19 +38,18 @@ async function nativeVideoThumbnail(file: File, signal: AbortSignal, tile = fals
         if (video.videoWidth * video.videoHeight > VIDEO_MAX_FRAME_PIXELS) throw new Error('Video resource guard');
         const position = Number.isFinite(video.duration) ? Math.min(1, video.duration * .1) : 0;
         if (position > 0) { const seeking = wait('seeked'); video.currentTime = position; await seeking; }
-        const {width, height} = tile ? uploadTileSize(video.videoWidth, video.videoHeight)
-            : uploadDerivativeSize(video.videoWidth, video.videoHeight, UPLOAD_THUMBNAIL_EDGE);
+        const {width, height} = uploadTileSize(video.videoWidth, video.videoHeight);
         const canvas = new OffscreenCanvas(width, height);
         const context = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | null;
         if (!context) throw new Error('Video canvas unavailable');
         context.drawImage(video, 0, 0, width, height);
-        return await generateUploadSlotThumbnail(canvas, tile);
+        return await generateUploadSlotThumbnail(canvas);
     } finally {
         video.pause(); video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url);
     }
 }
 
-export async function wasmVideoThumbnail(file: File, signal: AbortSignal, tile = false): Promise<UploadDerivative & {readBytes?: number; readCalls?: number}> {
+export async function wasmVideoThumbnail(file: File, signal: AbortSignal): Promise<UploadDerivative & {readBytes?: number; readCalls?: number}> {
     if (signal.aborted) throw aborted();
     const {FFmpeg} = await import('@ffmpeg/ffmpeg');
     const ffmpeg = new FFmpeg();
@@ -94,8 +93,7 @@ export async function wasmVideoThumbnail(file: File, signal: AbortSignal, tile =
             const code = await ffmpeg.exec(['-v', 'error', '-threads', '1', '-ss', position, '-i', '/input/' + source.name,
                 '-map', '0:v:0', '-frames:v', '1', '-an', '-sn', '-dn', '-vf',
                 // Display aspect ratio includes non-square pixels and decoder autorotation.
-                tile ? `scale='if(gte(dar,1),max(1,round(${UPLOAD_TILE_SHORT_EDGE}*dar)),${UPLOAD_TILE_SHORT_EDGE})':'if(gte(dar,1),${UPLOAD_TILE_SHORT_EDGE},max(1,round(${UPLOAD_TILE_SHORT_EDGE}/dar)))',setsar=1`
-                    : "scale='if(gte(dar,1),120,max(1,round(120*dar)))':'if(gte(dar,1),max(1,round(120/dar)),120)',setsar=1",
+                `scale='if(gte(dar,1),max(1,round(${UPLOAD_TILE_SHORT_EDGE}*dar)),${UPLOAD_TILE_SHORT_EDGE})':'if(gte(dar,1),${UPLOAD_TILE_SHORT_EDGE},max(1,round(${UPLOAD_TILE_SHORT_EDGE}/dar)))',setsar=1`,
                 '-q:v', '4', '/thumbnail.jpg'], 10000);
             if (code !== 0) continue;
             let bytes;
@@ -103,7 +101,7 @@ export async function wasmVideoThumbnail(file: File, signal: AbortSignal, tile =
             catch { continue; } // Successful seek may reach EOF without producing a frame.
             if (!(bytes instanceof Uint8Array) || !bytes.length) continue;
             const pixels = await createImageBitmap(new Blob([bytes], {type: 'image/jpeg'}));
-            try { return await generateUploadSlotThumbnail(pixels, tile); } finally { pixels.close(); }
+            try { return await generateUploadSlotThumbnail(pixels); } finally { pixels.close(); }
         }
         throw new Error('Video decode unsupported');
     } finally { signal.removeEventListener('abort', abort); ffmpeg.terminate(); }
@@ -114,7 +112,7 @@ const WEBCODECS_BUDGET_MS = 6000;
 // Demuxes only the container index and the first keyframe (a few Blob.slice
 // reads) and decodes it with the platform's hardware decoder via WebCodecs.
 // Tens of milliseconds instead of waiting on a <video> element or FFmpeg WASM.
-async function webCodecsVideoThumbnail(file: File, signal: AbortSignal, tile = false): Promise<UploadDerivative> {
+async function webCodecsVideoThumbnail(file: File, signal: AbortSignal): Promise<UploadDerivative> {
     if (signal.aborted) throw aborted();
     if (typeof VideoDecoder === 'undefined') throw new Error('Video decode unsupported');
     const {Input, BlobSource, ALL_FORMATS, CanvasSink} = await import('mediabunny');
@@ -132,21 +130,20 @@ async function webCodecsVideoThumbnail(file: File, signal: AbortSignal, tile = f
         if (track.displayWidth * track.displayHeight > VIDEO_MAX_FRAME_PIXELS) throw new Error('Video resource guard');
         const start = await track.getFirstTimestamp();
         const duration = await track.computeDuration();
-        // The tile is sized by its short edge; the thumbnail by its long edge.
+        // The tile is sized by its short edge.
         const landscape = track.displayWidth >= track.displayHeight;
-        const sink = new CanvasSink(track, {...(tile ? (landscape ? {height: UPLOAD_TILE_SHORT_EDGE} : {width: UPLOAD_TILE_SHORT_EDGE})
-            : (landscape ? {width: UPLOAD_THUMBNAIL_EDGE} : {height: UPLOAD_THUMBNAIL_EDGE})), poolSize: 1});
+        const sink = new CanvasSink(track, {...(landscape ? {height: UPLOAD_TILE_SHORT_EDGE} : {width: UPLOAD_TILE_SHORT_EDGE}), poolSize: 1});
         const frame = await sink.getCanvas(start + Math.min(1, Math.max(0, duration - start) * .1));
         if (!frame) throw new Error('Video decode unsupported');
         const pixels = await createImageBitmap(frame.canvas);
-        try { return await generateUploadSlotThumbnail(pixels, tile); } finally { pixels.close(); }
+        try { return await generateUploadSlotThumbnail(pixels); } finally { pixels.close(); }
     })();
     work.catch(() => undefined);
     try { return await Promise.race([work, stop]); }
     finally { clearTimeout(timer); signal.removeEventListener('abort', onAbort!); input.dispose(); }
 }
 
-export async function prepareVideoThumbnail(file: File, signal: AbortSignal, tile = false): Promise<{
+export async function prepareVideoThumbnail(file: File, signal: AbortSignal): Promise<{
     thumbnail: UploadDerivative; runtime: 'embedded_video_jpeg' | 'webcodecs_video' | 'native_video' | 'ffmpeg_wasm'; readBytes?: number; readCalls?: number;
 }> {
     if (signal.aborted) throw aborted();
@@ -157,23 +154,23 @@ export async function prepareVideoThumbnail(file: File, signal: AbortSignal, til
             pixels = await createImageBitmap(image.blob);
             if (signal.aborted) throw aborted();
             if (pixels.width <= 0 || pixels.height <= 0 || pixels.width * pixels.height > VIDEO_MAX_FRAME_PIXELS) continue;
-            const thumbnail = await generateUploadSlotThumbnail(pixels, tile);
+            const thumbnail = await generateUploadSlotThumbnail(pixels);
             if (signal.aborted) throw aborted();
             return {thumbnail, runtime: 'embedded_video_jpeg', readBytes: image.readBytes, readCalls: image.readCalls};
         } catch {
             if (signal.aborted) throw aborted();
         } finally { pixels?.close(); }
     }
-    try { return {thumbnail: await webCodecsVideoThumbnail(file, signal, tile), runtime: 'webcodecs_video'}; }
+    try { return {thumbnail: await webCodecsVideoThumbnail(file, signal), runtime: 'webcodecs_video'}; }
     catch (error) {
         if (signal.aborted) throw aborted();
         if (error instanceof Error && error.message.includes('resource guard')) throw error;
     }
-    try { return {thumbnail: await nativeVideoThumbnail(file, signal, tile), runtime: 'native_video'}; }
+    try { return {thumbnail: await nativeVideoThumbnail(file, signal), runtime: 'native_video'}; }
     catch (error) {
         if (signal.aborted) throw aborted();
         if (error instanceof Error && error.message.includes('resource guard')) throw error;
-        const thumbnail = await wasmVideoThumbnail(file, signal, tile);
+        const thumbnail = await wasmVideoThumbnail(file, signal);
         return {thumbnail, runtime: 'ffmpeg_wasm', readBytes: thumbnail.readBytes, readCalls: thumbnail.readCalls};
     }
 }

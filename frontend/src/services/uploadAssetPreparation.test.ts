@@ -225,23 +225,18 @@ test('replaces a failed raster worker and ignores its late error during retry', 
     service.dispose();
 });
 
-test('the tile request reaches the worker, and a 400 px tile counts as a valid thumbnail', async () => {
+test('a 400 px tile counts as a valid thumbnail', async () => {
     const tile = {blob: new Blob(['jpeg'], {type: 'image/jpeg'}), width: 600, height: 400, quality: .72};
     const service = new UploadAssetPreparer(factory);
-    const wanted = service.prepare(new File(['jpeg'], 'a.jpg'), {tileThumbnail: true});
-    const plain = service.prepare(new File(['jpeg'], 'b.jpg'));
-    expect(workers[0].postMessage).toHaveBeenCalledWith(expect.objectContaining({tileThumbnail: true}));
-    expect(workers[1].postMessage).toHaveBeenCalledWith(expect.objectContaining({tileThumbnail: false}));
+    const wanted = service.prepare(new File(['jpeg'], 'a.jpg'));
     complete(0, {status: 'generated', preview: jpeg(), thumbnail: tile});
-    complete(1);
     expect((await wanted).status).toBe('generated');
-    expect((await plain).status).toBe('generated');
     service.dispose();
 });
 
 test('a thumbnail beyond the slot bound is still rejected', async () => {
     const service = new UploadAssetPreparer(factory);
-    const result = service.prepare(new File(['jpeg'], 'a.jpg'), {tileThumbnail: true});
+    const result = service.prepare(new File(['jpeg'], 'a.jpg'));
     complete(0, {status: 'generated', preview: jpeg(), thumbnail: {...jpeg(), width: 900}});
     expect(await result).toMatchObject({status: 'fallback'});
     service.dispose();

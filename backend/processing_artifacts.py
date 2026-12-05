@@ -14,8 +14,8 @@ from azure.core.exceptions import ResourceExistsError, ResourceModifiedError, Ht
 from azure.storage.blob import ContentSettings
 import processing_metrics
 
-# The thumbnail slot holds either the 120 px thumbnail or, with tile_thumbnail_enabled(), a 400 px-short-edge tile
-# (long edge capped at 800); the bound is the larger.
+# The thumbnail slot holds the browser's 400 px-short-edge tile (long edge capped at 800), or the 120 px thumbnail
+# when the tile could not be made; the bound is the larger.
 LIMITS = {'thumbnail': (512_000, 800), 'preview': (1_500_000, 2048)}
 
 
@@ -26,12 +26,6 @@ def upload_response_enabled():
 def direct_upload_enabled():
     """Kill switch: the browser writes the final derivative name itself (create-only SAS)."""
     return os.getenv('IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED', 'false').lower() in ('1', 'true', 'yes')
-
-
-def tile_thumbnail_enabled():
-    """Kill switch: the browser fills the thumbnail slot with the sharp 400 px tile the grid shows (JPEG), so no
-    no separate grid image is made."""
-    return os.getenv('UPLOAD_TILE_THUMBNAIL_ENABLED', 'false').lower() in ('1', 'true', 'yes')
 
 
 def direct_id(library, photo):
