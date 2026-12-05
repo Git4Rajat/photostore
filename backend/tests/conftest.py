@@ -8,6 +8,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # No background flush timer in unit tests (they flush explicitly or through the reader).
 os.environ.setdefault('DIRTY_FLUSH_DELAY_SECONDS', '0')
+# Suites drive fake clocks; wall-clock grid alignment of deferred delays is tested directly.
+os.environ.setdefault('WAKE_DELAY_ALIGN_SECONDS', '0')
 
 # app.py registers only a subset of blueprints per-process, keyed off the
 # APP_ROLE env var (tools/upload/admin/extras each get their own slim

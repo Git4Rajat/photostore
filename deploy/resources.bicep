@@ -653,6 +653,8 @@ var backendEnv = [
   { name: 'INDEX_MAINTENANCE_QUEUE_NAME', value: 'photostore-index-maintenance' }
   { name: 'INDEX_MAINTENANCE_DEFERRED_QUEUE_NAME', value: 'photostore-index-maintenance-deferred' }
   { name: 'IPWORKER_DEFERRED_QUEUE_NAME', value: 'photostore-ipwork-deferred' }
+  // Deferred deliveries round up to this wall-clock grid so one replica activation drains several.
+  { name: 'WAKE_DELAY_ALIGN_SECONDS', value: '30' }
   { name: 'INDEX_BUILD_ROLES', value: 'index-worker' }
   // Inline merge (see backend/inline_index_merge.py): lets `core` finish a
   // small CRUD-triggered people/albums/sort/access rebuild itself, through a
@@ -1434,7 +1436,9 @@ resource indexWorker 'Microsoft.App/containerApps@2025-01-01' = if (dedicatedInd
       scale: {
         minReplicas: 0
         maxReplicas: 1
-        cooldownPeriod: 60
+        // 60s -> 30s (1 TB run: 36-44 s idle tail after every cold start). Claimed messages still
+        // count under the 'all' strategy, so an in-flight job is never scaled away.
+        cooldownPeriod: 30
         pollingInterval: 30
         rules: indexMaintenanceScaleRules
       }
@@ -1977,7 +1981,9 @@ resource cluster 'Microsoft.App/containerApps@2025-01-01' = {
         // Lowered from 300s: measured ~50% of billed replica-time was
         // idle-cooldown tail (docs/benchmarks/cluster-false-starts-20261030.md).
         // Background worker, no user-facing cold-start latency to protect.
-        cooldownPeriod: 60
+        // 60s -> 30s (1 TB run): 160 wakes, median 180 s apart, each paid a ~52 s idle tail;
+        // gaps under 60 s were rare so the tail was nearly all billed idle.
+        cooldownPeriod: 30
         // Queued and claimed work keep this worker active. Once queues drain,
         // scale to zero; checkpoints support the next cold start.
         minReplicas: clusterMinReplicas
