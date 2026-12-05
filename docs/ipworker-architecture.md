@@ -850,3 +850,17 @@ and propagate to the existing sweep-iteration handler. Lock denial skips scans,
 and a phase failure skips later phases in that iteration, unchanged. Sweep
 durations help distinguish maintenance work from queue processing and storage
 cost without introducing any extra storage requests.
+
+## 11. Cold-start model loading is offline (2026-12-05)
+
+Every model the worker pre-warms is baked into the image; `HF_HUB_OFFLINE=1` is
+set in `backend/ipworker.Dockerfile`, so startup makes no network request. Before
+this, `warm_clip` fetched ~580 MB from huggingface.co on each scale-from-zero
+(393 s, 984 s and 2,280 s on forenklad2, 2026-12-04) while the replica was billed
+and not polling `ipwork`. `backend/scripts/check_ipworker_offline.sh <image>`
+loads CLIP with `--network none` and fails if it cannot. Measured locally with
+no network: `warm_clip` 1.6 s, `warm_clip_onnx` 4.9 s, all face models and the
+vocabulary under 0.3 s; whole warm-up 9 s. The image is 5.5 GB, of which the
+CLIP cache is 578 MB. The `faiss-checkpoints` Azure Files share
+(`workercache…` account) is mounted by core, indexer, archive and cluster only,
+never vision, so it is unrelated to model weights and stays.
