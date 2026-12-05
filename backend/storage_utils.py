@@ -10664,12 +10664,12 @@ def _apply_client_processing_results(
         try:
             thumbnail_direct_id = _client_derivative_id(metadata, thumbnail_payload)
             if thumbnail_direct_id:
-                _verify_direct_derivative(metadata, 'thumbnail', thumbnail_direct_id, 512_000, 120)
+                _verify_direct_derivative(metadata, 'thumbnail', thumbnail_direct_id, 512_000, 800)
                 metadata['derivativeId'] = thumbnail_direct_id
             elif fenced_derivatives:
                 _publish_processing_derivative(metadata, 'thumbnail', staged=True)
             else:
-                verify_jpeg(sys.modules[__name__], thumbnail_blob_name, byte_cap=512_000, edge_cap=120)
+                verify_jpeg(sys.modules[__name__], thumbnail_blob_name, byte_cap=512_000, edge_cap=800)
             thumbnail_already_uploaded = True
         except Exception as exc:
             from upload_preparation_diagnostics import rejection_reason

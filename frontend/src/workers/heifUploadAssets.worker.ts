@@ -1,8 +1,8 @@
 import {decodeHeic} from '../utils/decodeHeic';
-import {generateUploadPreview, generateUploadThumbnail} from '../utils/uploadDerivatives';
+import {generateUploadPreview, generateUploadSlotThumbnail} from '../utils/uploadDerivatives';
 import {preparationFailureReason} from '../utils/uploadPreparationDiagnostics';
 
-self.onmessage = async ({data: {file, maxMegapixels = 120, maxBytes = 256 * 1024 * 1024}}: MessageEvent) => {
+self.onmessage = async ({data: {file, tileThumbnail = false, maxMegapixels = 120, maxBytes = 256 * 1024 * 1024}}: MessageEvent) => {
     try {
         if (file.size > maxBytes) throw new Error('Resource guard: HEIF byte limit');
         const decoded = await decodeHeic(await file.arrayBuffer(), maxMegapixels);
@@ -11,7 +11,7 @@ self.onmessage = async ({data: {file, maxMegapixels = 120, maxBytes = 256 * 1024
         if (!context) throw new Error('Canvas context unavailable');
         context.putImageData(new ImageData(new Uint8ClampedArray(decoded.buffer), decoded.width, decoded.height), 0, 0);
         const preview = await generateUploadPreview(canvas);
-        const thumbnail = await generateUploadThumbnail(canvas);
+        const thumbnail = await generateUploadSlotThumbnail(canvas, tileThumbnail === true);
         self.postMessage({status: 'generated', preview, thumbnail, source: 'browser_heif'});
     } catch (error) {
         self.postMessage({status: 'fallback', reason: 'generation_failed', failureReason: preparationFailureReason(error)});

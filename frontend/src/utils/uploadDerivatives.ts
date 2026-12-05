@@ -2,8 +2,15 @@ import {extractRanges} from './metadataRanges';
 
 export const UPLOAD_PREVIEW_MAX_EDGE = 2048;
 export const UPLOAD_PREVIEW_MAX_BYTES = 1_500_000;
-export const UPLOAD_THUMBNAIL_MAX_EDGE = 120;
+// The thumbnail slot holds the 120 px thumbnail, or the 400 px tile when the server offers it (tileThumbnail).
+// MAX_EDGE is what a valid slot image may measure; UPLOAD_THUMBNAIL_EDGE is the small one drawn by default.
+export const UPLOAD_THUMBNAIL_EDGE = 120;
+export const UPLOAD_THUMBNAIL_MAX_EDGE = 800;
 export const UPLOAD_THUMBNAIL_MAX_BYTES = 512_000;
+// The tile: short edge 400, long edge capped at 800, never upscaled (what the grid's tiles need at 2x).
+export const UPLOAD_TILE_SHORT_EDGE = 400;
+export const UPLOAD_TILE_MAX_LONG_EDGE = 800;
+export const UPLOAD_TILE_MAX_BYTES = 150_000;
 
 type Source = (ImageBitmap | OffscreenCanvas);
 export interface UploadDerivative {
@@ -50,9 +57,51 @@ export async function generateUploadPreview(source: Source): Promise<UploadDeriv
 }
 
 export async function generateUploadThumbnail(source: Source): Promise<UploadDerivative> {
-    const result = await encodeUploadDerivative(source, UPLOAD_THUMBNAIL_MAX_EDGE, 0.65);
+    const result = await encodeUploadDerivative(source, UPLOAD_THUMBNAIL_EDGE, 0.65);
     if (result.blob.size > UPLOAD_THUMBNAIL_MAX_BYTES) throw new Error('Thumbnail exceeds byte cap');
     return result;
+}
+
+export const uploadTileSize = (width: number, height: number) => {
+    if (![width, height].every(value => Number.isFinite(value) && value > 0)) throw new Error('Invalid image dimensions');
+    const scale = Math.min(1, UPLOAD_TILE_SHORT_EDGE / Math.min(width, height), UPLOAD_TILE_MAX_LONG_EDGE / Math.max(width, height));
+    return {width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale))};
+};
+
+// The thumbnail slot's sharp variant: a JPEG, which every browser can encode. The source is already EXIF-oriented
+// (native decode or the canvas); the user's rotation stays CSS in the grid.
+export async function generateUploadTile(source: Source): Promise<UploadDerivative> {
+    const target = uploadTileSize(source.width, source.height);
+    const make = (width: number, height: number) => {
+        const canvas = new OffscreenCanvas(width, height);
+        const context = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | null;
+        if (!context) throw new Error('Canvas context unavailable');
+        context.imageSmoothingEnabled = true;
+        context.imageSmoothingQuality = 'high';
+        return {canvas, context};
+    };
+    // Halve towards the target so a 12 MP source is not averaged from a single 20x draw.
+    let current: Source = source;
+    while (current.width / 2 >= target.width * 1.5 && current.height / 2 >= target.height * 1.5) {
+        const {canvas, context} = make(Math.round(current.width / 2), Math.round(current.height / 2));
+        context.drawImage(current, 0, 0, canvas.width, canvas.height);
+        current = canvas;
+    }
+    const {canvas, context} = make(target.width, target.height);
+    context.drawImage(current, 0, 0, target.width, target.height);
+    for (const quality of [0.72, 0.62, 0.5]) {
+        const blob = await (canvas as OffscreenCanvas & {
+            convertToBlob(options: {type: string; quality: number}): Promise<Blob>;
+        }).convertToBlob({type: 'image/jpeg', quality});
+        if (blob.type !== 'image/jpeg' || blob.size === 0) throw new Error('JPEG encoder unavailable');
+        if (blob.size <= UPLOAD_TILE_MAX_BYTES) return {blob, width: target.width, height: target.height, quality};
+    }
+    throw new Error('Tile exceeds byte cap');
+}
+
+// The tile when asked for, else the small thumbnail; a failed tile never fails the upload (same slot, same checks).
+export async function generateUploadSlotThumbnail(source: Source, tile: boolean): Promise<UploadDerivative> {
+    return tile ? generateUploadTile(source).catch(() => generateUploadThumbnail(source)) : generateUploadThumbnail(source);
 }
 
 // Call only after native decoding; dimensions must match that decoded image.

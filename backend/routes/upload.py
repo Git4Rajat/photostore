@@ -356,6 +356,7 @@ def init_upload():
         'thumbnailBlobUrl': thumbnail_blob_url,
         'previewBlobUrl': preview_blob_url,
         'derivativeId': derivative_id,
+        'tileThumbnail': _tile_thumbnail_offered(anonymous_blob_name, filename, benchmark_fields),
         'metadataBlobUrl': metadata_blob_url,
         'metadataInlineMaxBytes': inline_max_bytes(filename),
         'metadataPreparationReason': metadata_offer_reason(data.get('includeMetadata') and direct, anonymous_blob_name, filename, metadata_blob_url),
@@ -504,6 +505,7 @@ def init_upload_batch():
             'thumbnailBlobUrl': thumbnail_blob_url,
             'previewBlobUrl': preview_blob_url,
             'derivativeId': derivative_id,
+            'tileThumbnail': _tile_thumbnail_offered(anonymous_blob_name, filename, p['benchmark_fields']),
             'metadataBlobUrl': metadata_blob_url,
             'metadataInlineMaxBytes': inline_max_bytes(filename),
             'metadataPreparationReason': metadata_offer_reason(p['include_metadata'], anonymous_blob_name, filename, metadata_blob_url),
@@ -517,6 +519,16 @@ def init_upload_batch():
         })
     upload_results(results)
     return app.jsonify({'results': results})
+
+def _tile_thumbnail_offered(physical, filename, benchmark):
+    """True when the browser should draw the 400 px tile as this upload's thumbnail instead of the 120 px one.
+
+    Photos and videos alike (a video's tile is its poster frame). Isolated benchmark uploads verify the legacy
+    120 px size and keep it. A browser that cannot make the tile still uploads the small thumbnail, which is valid
+    in the same slot, so the answer never depends on the browser."""
+    from processing_artifacts import tile_thumbnail_enabled
+    return bool(physical and not benchmark and tile_thumbnail_enabled())
+
 
 def _direct_derivative_targets(user_id, physical, filename, include_preview, benchmark):
     """Create-only SAS URLs at the final derivative names, or None when the browser should use the staging names.

@@ -17,7 +17,7 @@ export interface PreparedUpload {
 // index covers yet (services/justUploaded) instead of decoding the file a second time.
 const preparedThumbnails = new WeakMap<object, Blob>();
 export const preparedThumbnail = (prepared: object | undefined | null): Blob | undefined => (prepared ? preparedThumbnails.get(prepared) : undefined);
-export interface UploadAssetTargets {derivativeId?: string; previewBlobUrl?: string; thumbnailBlobUrl?: string; metadataBlobUrl?: string; metadataInlineMaxBytes?: number; uploadPreparationEnabled?: boolean; metadataPreparationReason?: string;}
+export interface UploadAssetTargets {derivativeId?: string; tileThumbnail?: boolean; previewBlobUrl?: string; thumbnailBlobUrl?: string; metadataBlobUrl?: string; metadataInlineMaxBytes?: number; uploadPreparationEnabled?: boolean; metadataPreparationReason?: string;}
 
 // Queued entries retain only File references; decoding and PUTs remain bounded.
 export class PreparationGate {
@@ -250,7 +250,7 @@ export class UploadPreparationPipeline {
         const assetsStarted = performance.now();
         const result: PreparedUpload = {preparationReport: report};
         const assetsPromise = targets.previewBlobUrl || targets.thumbnailBlobUrl
-            ? this.preparer.prepare(file, {signal}).then(async assets => {
+            ? this.preparer.prepare(file, {signal, tileThumbnail: targets.tileThumbnail === true}).then(async assets => {
                 for (const kind of ['preview', 'thumbnail'] as const) {
                     const diagnostic = report.assets[kind];
                     if (isVideoFilename(file.name) && kind === 'preview') {

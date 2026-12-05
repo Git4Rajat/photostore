@@ -332,3 +332,36 @@ def test_admin_grid_backfill_waits_for_open_uploads(http, monkeypatch):
     assert response.status_code == 409 and response.get_json()['code'] == 'upload_in_progress'
     assert http.queued == []
     assert http.client.post('/api/admin/backfill/grid-images', json=dict(body, force=True)).status_code == 202
+
+
+# ---- tile in the thumbnail slot ---------------------------------------------------
+
+
+def test_wave_queues_no_grid_job_when_the_browser_made_the_tile_thumbnail(monkeypatch):
+    queue = _Queue()
+    monkeypatch.setattr(app, 'clustering_queue_client', queue)
+    monkeypatch.setenv('UPLOAD_TILE_THUMBNAIL_ENABLED', 'true')
+    assert app._enqueue_grid_images('lib', since='2027-01-15T07:55:00Z', reason='wave') is False
+    assert queue.sent == []
+    # A manual backfill still works, and so does a wave with the switch off.
+    assert app._enqueue_grid_images('lib', reason='admin_backfill') is True
+    monkeypatch.setenv('UPLOAD_TILE_THUMBNAIL_ENABLED', 'false')
+    assert app._enqueue_grid_images('lib', reason='wave') is True
+    assert [item['reason'] for item in queue.sent] == ['admin_backfill', 'wave']
+
+
+def _thumbnail_jpeg(size):
+    out = io.BytesIO()
+    Image.new('RGB', size, 'teal').save(out, 'JPEG', quality=70)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize('size,ok', [((120, 80), True), ((600, 400), True), ((400, 600), True), ((800, 80), True), ((801, 400), False)])
+def test_thumbnail_slot_accepts_a_tile_but_nothing_larger(size, ok):
+    import processing_artifacts
+    data = _thumbnail_jpeg(size)
+    if ok:
+        assert processing_artifacts.validate_derivative_bytes(data, 'thumbnail') == size
+    else:
+        with pytest.raises(ValueError):
+            processing_artifacts.validate_derivative_bytes(data, 'thumbnail')

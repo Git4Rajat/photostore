@@ -1,6 +1,6 @@
 import {Blob as NodeBlob} from 'node:buffer';
 import {
-    eligibleUploadJpeg, generateUploadPreview, generateUploadThumbnail, uploadDerivativeSize,
+    eligibleUploadJpeg, generateUploadPreview, generateUploadSlotThumbnail, generateUploadTile, uploadTileSize, generateUploadThumbnail, uploadDerivativeSize,
     validUploadDerivative, UPLOAD_PREVIEW_MAX_BYTES,
 } from './uploadDerivatives';
 
@@ -102,4 +102,30 @@ test('validates worker results before accepting a derivative', () => {
     expect(validUploadDerivative({...value, width: 2049}, 2048, 1_500_000)).toBe(false);
     expect(validUploadDerivative({...value, height: 1.5}, 2048, 1_500_000)).toBe(false);
     expect(validUploadDerivative({...value, blob: new Blob([])}, 2048, 1_500_000)).toBe(false);
+});
+
+test('tile geometry: short edge 400, long edge capped at 800, never upscaled', () => {
+    expect(uploadTileSize(6000, 4000)).toEqual({width: 600, height: 400});
+    expect(uploadTileSize(4000, 6000)).toEqual({width: 400, height: 600});
+    expect(uploadTileSize(10000, 1000)).toEqual({width: 800, height: 80});
+    expect(uploadTileSize(300, 200)).toEqual({width: 300, height: 200});
+    expect(() => uploadTileSize(0, 10)).toThrow();
+});
+
+test('the tile is a JPEG at tile size, lowering quality only to meet the byte cap', async () => {
+    encoder = (_, __, quality) => new Blob([new Uint8Array(quality === .72 ? 150_001 : 40_000)], {type: 'image/jpeg'});
+    const result = await generateUploadTile({width: 6000, height: 4000} as OffscreenCanvas);
+    expect(result).toMatchObject({width: 600, height: 400, quality: .62});
+    expect(result.blob.type).toBe('image/jpeg');
+    expect(encodes.map(item => item.quality)).toEqual([.72, .62]);
+    encoder = () => new Blob([new Uint8Array(150_001)], {type: 'image/jpeg'});
+    await expect(generateUploadTile({width: 6000, height: 4000} as OffscreenCanvas)).rejects.toThrow();
+});
+
+test('the thumbnail slot gets the tile on request and the small thumbnail otherwise or when the tile fails', async () => {
+    encoder = (width, height) => new Blob([new Uint8Array(width > 200 ? 10 : 5)], {type: 'image/jpeg'});
+    expect((await generateUploadSlotThumbnail({width: 6000, height: 4000} as OffscreenCanvas, true))).toMatchObject({width: 600, height: 400});
+    expect((await generateUploadSlotThumbnail({width: 6000, height: 4000} as OffscreenCanvas, false))).toMatchObject({width: 120, height: 80});
+    encoder = (width, height) => width > 200 ? new Blob([new Uint8Array(150_001)], {type: 'image/jpeg'}) : new Blob(['t'], {type: 'image/jpeg'});
+    expect((await generateUploadSlotThumbnail({width: 6000, height: 4000} as OffscreenCanvas, true))).toMatchObject({width: 120, height: 80});
 });

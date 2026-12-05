@@ -110,6 +110,8 @@ param waveCoalesceMaxSeconds int = 900
 param uploadMetadataInlineEnabled bool = false
 @description('Let the browser write the thumbnail and preview once, at the final derived/v1 name, through a create-only SAS, so the server records a receipt instead of re-uploading both (IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
 param directDerivativeUploadEnabled bool = false
+@description('Let the browser draw the sharp 400 px JPEG tile as the thumbnail of each photo, so there is no separate grid image and the clustering worker queues no grid_images job (UPLOAD_TILE_THUMBNAIL_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
+param tileThumbnailEnabled bool = false
 
 @description('Group-commit cluster decisions and write the people, members and face stamps of each page in coalesced Table transactions instead of per face (WAVE_CLUSTER_PAGE_APPLY_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
 param waveClusterPageApplyEnabled bool = false
@@ -641,6 +643,7 @@ var backendEnv = [
   { name: 'WAVE_COALESCE_MAX_SECONDS', value: string(waveCoalesceMaxSeconds) }
   { name: 'UPLOAD_METADATA_INLINE_ENABLED', value: uploadMetadataInlineEnabled ? 'true' : 'false' }
   { name: 'IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED', value: directDerivativeUploadEnabled ? 'true' : 'false' }
+  { name: 'UPLOAD_TILE_THUMBNAIL_ENABLED', value: tileThumbnailEnabled ? 'true' : 'false' }
   { name: 'WAVE_CLUSTER_PAGE_APPLY_ENABLED', value: waveClusterPageApplyEnabled ? 'true' : 'false' }
   { name: 'LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT', value: libraryRevisionUnownedFaceWritesExempt ? 'true' : 'false' }
   { name: 'INVITEE_LIBRARY_ACTIVE', value: inviteeLibraryActive ? 'true' : 'false' }

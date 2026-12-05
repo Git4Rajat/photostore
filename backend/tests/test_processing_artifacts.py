@@ -94,7 +94,7 @@ def test_source_changed_after_upload_does_not_publish_a_pointer(blobs, monkeypat
     assert any(blob.data for blob in objects.values())  # Unreferenced orphan is safe.
 
 
-@pytest.mark.parametrize('data', [b'not jpeg', jpeg(edge=121)])
+@pytest.mark.parametrize('data', [b'not jpeg', jpeg(edge=801)])
 def test_invalid_thumbnail_never_becomes_a_pointer(blobs, data):
     (metadata, *_, fence), _ = blobs
     row = metadata.get_entity('lib', 'photo.jpg')
@@ -631,7 +631,7 @@ def test_another_photos_id_is_not_accepted_and_falls_back_to_the_legacy_names(bl
     assert row['derivativeId'] not in json.loads(row['thumbnailArtifact'])['blob']
 
 
-@pytest.mark.parametrize('data', [b'not jpeg', jpeg(edge=121)])
+@pytest.mark.parametrize('data', [b'not jpeg', jpeg(edge=801)])
 def test_invalid_direct_thumbnail_never_becomes_a_pointer(blobs, data):
     from processing_artifacts import promote_prepared
     (metadata, *_, fence), objects = blobs

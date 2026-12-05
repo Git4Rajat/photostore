@@ -1,6 +1,6 @@
 import { LibRaw } from '@colorhythm/libraw-wasm';
 import wasmUrl from '@colorhythm/libraw-wasm/libraw.wasm?url';
-import { generateUploadPreview, generateUploadThumbnail } from '../utils/uploadDerivatives';
+import { generateUploadPreview, generateUploadSlotThumbnail } from '../utils/uploadDerivatives';
 
 const clock = () => performance.now();
 
@@ -36,7 +36,7 @@ const containsNikonHeMarker = buffer => {
 // let it handle these bodies instead of shipping a cropped-wrong preview.
 const ACTIVE_AREA_UNKNOWN_MODELS = new Set(['DSC-RX1RM3']);
 
-self.onmessage = async ({ data: { file, maxMegapixels = 120, maxBytes = Infinity } }) => {
+self.onmessage = async ({ data: { file, tileThumbnail = false, maxMegapixels = 120, maxBytes = Infinity } }) => {
   const start = clock();
   const result = { filename: file.name, originalBytes: file.size, source: 'sensor_raw', embeddedAllowed: false };
   let decoder;
@@ -109,7 +109,7 @@ self.onmessage = async ({ data: { file, maxMegapixels = 120, maxBytes = Infinity
     }
     context.putImageData(new ImageData(rgba, image.width, image.height), 0, 0);
     const generatedPreview = await generateUploadPreview(canvas);
-    const generatedThumbnail = await generateUploadThumbnail(canvas);
+    const generatedThumbnail = await generateUploadSlotThumbnail(canvas, tileThumbnail === true);
     result.encodeMs = clock() - encodeStart;
     result.preview = { bytes: generatedPreview.blob.size, width: generatedPreview.width, height: generatedPreview.height, quality: generatedPreview.quality };
     result.thumbnail = { bytes: generatedThumbnail.blob.size, width: generatedThumbnail.width, height: generatedThumbnail.height, quality: generatedThumbnail.quality };

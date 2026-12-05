@@ -12200,6 +12200,10 @@ def _enqueue_grid_images(user_id: str, *, cursor: str = '', since: str = '', rea
     start), so a finished wave doesn't rescan the whole library."""
     if not user_id or not grid_images.enabled() or clustering_queue_client is None:
         return False
+    from processing_artifacts import tile_thumbnail_enabled
+    if reason == 'wave' and tile_thumbnail_enabled():
+        # The browser already made the sharp tile as the thumbnail; there is no second image to make.
+        return False
     try:
         clustering_queue_client.send_message(grid_images.job_message(user_id, cursor=cursor, since=since, reason=reason, made=made))
         return True
