@@ -1,7 +1,8 @@
 # Carry-forward baseline for wave clustering — design
 
-Status: proposal, not implemented. Updated 2026-12-04 with the mutation-hook audit (#417), the
-writer-side exemption (#419) and the shadow check (#416): see §2a for what changed. Context: forenklad2 1 TB run, 1–3 Dec 2026. Follows the
+Status: **implemented behind `WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED` (default false)** — see §11 for what
+shipped, what differs from this design and how to measure it. #419 (the writer-side exemption) and #416 (the shadow check)
+are merged, both default off. Updated 2026-12-04 with the mutation-hook audit (#417): see §2a. Context: forenklad2 1 TB run, 1–3 Dec 2026. Follows the
 read-side prefetches (#411, #412) and the page-batched apply design (#413), which concluded that
 the per-wave baseline work is the larger lever.
 
@@ -229,3 +230,66 @@ photos a wave costs 113 s of `snapshot_prepare` alone, and would keep growing.
    If it does not rotate, use an explicit field written by the clean flow.
 7. How many full captures the policy fingerprint causes in practice (one per deploy per library) and
    whether that is acceptable for libraries large enough for a capture to take minutes.
+
+## 11. Implementation (2026-12-05) and measurement plan
+
+**Shipped** (`backend/wave_baseline.py`, `wave_assignment.py`): binding algorithm
+`canonical-faiss-v3-baseline-ref`, artifact on the checkpoint share under `wave-baselines/<sha256(library)>/gen-*`
+(slim `baseline.sqlite3` without vectors + native FAISS checkpoint + manifest, published last by renaming
+`MANIFEST.json`; current and previous generation kept), policy fingerprint (§3a), full-capture fallback on every miss,
+and resume of a carried wave as artifact + journal replay (no `resume_save`/`resume_restore`; the journal holds only
+the wave's inputs, orphan people, decisions and a `slicetoken!*` row per yielded slice).
+
+**Differences from the design above**
+- *Slice chain instead of the stale-token argument.* A wave's lease token is re-read at every slice, so an edit made
+  between slices would have been published as part of the end state. Each yielded slice now records the token it ended
+  with; a slice that starts from a different token (foreign edit, or a crash after the first write) marks the wave
+  tainted and its end state is **not** published (`cluster_baseline_saved skipped=library_changed_between_slices`).
+- *Lifecycle.* An artifact is only used when its token's source revision is non-empty, which a library clean resets
+  (the source-revision blob is deleted), so a cleaned library never matches. The clean flow does **not** yet delete
+  `wave-baselines/<sha>/` (nor `wave-journals`, `faiss-checkpoints`): that is a follow-up, as is the `generation`
+  rotation (open question 6) and the forced full capture every K waves / 24 h (§4.4). Both are safety nets on top of
+  the token, not what makes a hit correct.
+- *Shadow.* `WAVE_CLUSTER_BASELINE_SHADOW_ENABLED` still works on full captures and is skipped on carried waves.
+- *In-flight carried waves* resume against exactly the artifact sha they froze; if that file is gone the wave fails
+  with `Frozen wave baseline is unavailable` rather than re-capturing (its decisions depended on the old baseline).
+- *Not implemented:* the page-batched apply (`clustering-page-batched-apply-design.md`). Per-face `assignment_persistence`
+  is untouched; its estimated prize was 2.0–2.3k s of 20.4k s (~12%).
+
+**Enabling (🔴 infra/template redeploy, ask first, never during active uploads).** Both are template parameters, so a
+redeploy of `deploy/azuredeploy.json` is required: `libraryRevisionUnownedFaceWritesExempt=true` (#419; without it every
+upload batch moves the token and the artifact never hits) and `waveClusterBaselineCarryForwardEnabled=true`. The code
+default is false, so deploying the new template/image without changing the parameters changes nothing.
+
+**Telemetry added:** `cluster_baseline` (`outcome`: `carried`, `no_artifact`, `token_changed`, `policy_changed`,
+`corrupt`, `runtime_unavailable`, `no_share`), `cluster_baseline_saved` (faces/people, `skipped`, `error`), and
+`cluster_wave_phase` phases `baseline_open`, `baseline_stage`, `baseline_save`.
+
+**Measurement plan — 400-file wave on a ~60k-photo library** (use the live environment the user names; not forenklad2).
+1. Run one wave with the flag off as the control (or reuse wave C/D: cluster 127–131 s, `snapshot_prepare` 102–105 s,
+   `journal_write` 40 s, matching 0.7 s). Enable the flag; the first wave after enabling is a full capture
+   (`no_artifact`) and publishes the artifact. Wait for it before measuring.
+2. Upload a 400-file set and let the wave finish with no foreground edits. Expect `cluster_baseline outcome=carried`.
+3. Compare phases for the exact wave:
+
+```kusto
+ContainerAppConsoleLogs_CL
+| where TimeGenerated > ago(6h)
+| parse Log_s with * 'processing telemetry ' j
+| extend d = parse_json(j)
+| where tostring(d.event) in ("cluster_wave_phase", "cluster_wave_summary", "cluster_baseline", "cluster_baseline_saved")
+| where tostring(d.wave_id) == "<WAVE_ID>"
+| project TimeGenerated, event=tostring(d.event), phase=tostring(d.phase), outcome=tostring(d.outcome),
+          seconds=todouble(d.milliseconds)/1000.0, calls=tolong(d.storage_calls), skipped=tostring(d.skipped)
+| order by TimeGenerated asc
+```
+   (Adjust the `parse` line to the log format the other queries in `docs/upload-diagnostics.md` use if it differs.)
+4. Pass criteria: `snapshot_prepare` < ~10 s and flat across waves as the library grows (was 22 → 113 s); `journal_open`,
+   `resume_restore`, `resume_save`, `journal_write` and `runtime_build` per wave independent of library size;
+   `baseline_open` is the new O(library) cost — report it (artifact copy + runtime restore) and judge it against the
+   saved `snapshot_prepare`; decisions identical (`cluster_baseline_saved` shows faces/people growing by exactly the
+   wave's new faces). Then repeat with (a) a rename or reject of a face between waves → expect `token_changed` and one
+   full capture, and (b) a deploy → `policy_changed`.
+5. Watch for `error=true` on `cluster_baseline_saved` (share write problems) and for `cluster_baseline` outcomes other than
+   `carried` during an upload-only sequence: a high `token_changed` rate means something still publishes revisions
+   during uploads (see #416 shadow data, §2a).

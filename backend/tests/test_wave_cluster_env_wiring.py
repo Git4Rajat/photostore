@@ -7,6 +7,7 @@ SWITCHES = {
     'waveClusterLiveFacePrefetchEnabled': ('WAVE_CLUSTER_LIVE_FACE_PREFETCH_ENABLED', True),
     'waveClusterEmbeddingPrefetchEnabled': ('WAVE_CLUSTER_EMBEDDING_PREFETCH_ENABLED', True),
     'waveClusterBaselineShadowEnabled': ('WAVE_CLUSTER_BASELINE_SHADOW_ENABLED', False),
+    'waveClusterBaselineCarryForwardEnabled': ('WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED', False),
     'peopleFaissColdReadaheadEnabled': ('PEOPLE_FAISS_COLD_READAHEAD_ENABLED', True),
 }
 

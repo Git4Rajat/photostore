@@ -82,6 +82,9 @@ param waveClusterEmbeddingPrefetchEnabled bool = true
 @description('Record and compare the carry-forward baseline in shadow mode (telemetry only, no behaviour change) (WAVE_CLUSTER_BASELINE_SHADOW_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
 param waveClusterBaselineShadowEnabled bool = false
 
+@description('Reuse the previous wave's end state as the next wave's clustering baseline instead of rescanning the library (WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED). Needs LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT to hit during uploads. Default false: matches the code default, so a template deploy changes nothing.')
+param waveClusterBaselineCarryForwardEnabled bool = false
+
 @description('Read the face and embedding partitions on a background thread during the cluster cold scan so SDK paging overlaps the consumer (PEOPLE_FAISS_COLD_READAHEAD_ENABLED). Default true: matches the code default, so a template deploy changes nothing.')
 param peopleFaissColdReadaheadEnabled bool = true
 
@@ -186,6 +189,7 @@ module app 'resources.bicep' = {
     waveClusterLiveFacePrefetchEnabled: waveClusterLiveFacePrefetchEnabled
     waveClusterEmbeddingPrefetchEnabled: waveClusterEmbeddingPrefetchEnabled
     waveClusterBaselineShadowEnabled: waveClusterBaselineShadowEnabled
+    waveClusterBaselineCarryForwardEnabled: waveClusterBaselineCarryForwardEnabled
     peopleFaissColdReadaheadEnabled: peopleFaissColdReadaheadEnabled
     visionModelThreads: visionModelThreads
     libraryRevisionUnownedFaceWritesExempt: libraryRevisionUnownedFaceWritesExempt

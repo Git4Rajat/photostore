@@ -17,9 +17,11 @@ import json
 import os
 import sqlite3
 import tempfile
+import time
 
 import processing_diagnostics
 import processing_metrics
+import wave_baseline
 import wave_baseline_shadow
 
 from azure.core import MatchConditions
@@ -156,7 +158,8 @@ class WaveAssignmentJournal:
             after = page[-1]['RowKey']
 
     @processing_diagnostics.wave_phase('snapshot_prepare')
-    def prepare(self, workspace, inputs, assigner, binding, baseline_revision):
+    def prepare(self, workspace, inputs, assigner, binding, baseline_revision, baseline=None):
+        """baseline is the carried artifact reference of a v3 wave; its rows are already in the workspace."""
         header = self.get('manifest')
         if header is not None:
             if header['binding'] != binding:
@@ -165,15 +168,26 @@ class WaveAssignmentJournal:
                 workspace.input(row)
             for row in self.rows('baseline'):
                 workspace.put('candidates', row['faceId'], row)
+            frozen = []
             for row in self.rows('person'):
                 row = self._restore_person(row, binding)
                 workspace.put('people', row['RowKey'], row)
-            if self._description(workspace, binding) != header:
+                frozen.append(row)
+            if isinstance(binding, dict) and binding.get('algorithm') == BASELINE_ALGORITHM:
+                if header.get('baseline') != baseline:
+                    raise ValueError('Frozen wave baseline reference changed')
+                if self._description(workspace, binding, baseline, frozen) != header:
+                    raise ValueError('Frozen assignment manifest coverage mismatch')
+            elif self._description(workspace, binding) != header:
                 raise ValueError('Frozen assignment manifest coverage mismatch')
             return header
+        carried = isinstance(binding, dict) and binding.get('algorithm') == BASELINE_ALGORITHM
+        if carried and baseline is None:
+            raise ValueError('A carried-baseline wave needs its baseline reference')
         # A failed initial capture cannot silently switch to a different
         # library baseline. No assignment effects exist before publication.
-        self.put('capture', dict(binding=binding, baselineRevision=json.loads(encoded(baseline_revision))))
+        self.put('capture', dict(binding=binding, baselineRevision=json.loads(encoded(baseline_revision)),
+                                 **(dict(baseline=baseline) if carried else {})))
         # Input iterator reads only immutable receipt snapshots, never live rows.
         for row in inputs():
             self.check()
@@ -184,6 +198,7 @@ class WaveAssignmentJournal:
         parallel = os.getenv('WAVE_CLUSTER_PERSON_READ_BATCH_ENABLED', 'true').lower() in ('true', '1', 'yes')
         window_size, workers = (56, 4) if parallel else (14, 1)
         person_ids = (assigner.person_id(self.store.library, face['RowKey']) for face in workspace.inputs())
+        frozen_ids = set()
         while keys := list(islice(person_ids, window_size)):
             self.check()
             people = read_entities(assigner.person_table, self.store.library, keys, workers=workers)
@@ -191,8 +206,9 @@ class WaveAssignmentJournal:
             for person_id, person in people.items():
                 if person is not None:
                     workspace.put('people', person_id, clean(person))
-        # Empty waves need no candidate scan.
-        if workspace.count('inputs'):
+                    frozen_ids.add(person_id)
+        # Empty waves need no candidate scan; a carried baseline is the scan's result.
+        if workspace.count('inputs') and not carried:
             candidates = []
             def capture_candidates():
                 self.check()
@@ -215,18 +231,25 @@ class WaveAssignmentJournal:
         # Deterministic keys also detect a changed partial manifest on retry.
         for position, row in enumerate(workspace.inputs()):
             self.put(f'input!{position:012d}', row)
-        for row in workspace.rows('candidates'):
-            self.put('baseline!' + digest(row['faceId']), row)
-        for row in workspace.rows('people'):
-            self._freeze_person(row, binding)
-        header = self._description(workspace, binding)
+        if carried:
+            # The artifact digest protects the baseline rows; only the wave-sized rows are frozen here.
+            frozen = [workspace.get('people', person_id) for person_id in sorted(frozen_ids)]
+            for row in frozen:
+                self._freeze_person(row, binding)
+            header = self._description(workspace, binding, baseline, frozen)
+        else:
+            for row in workspace.rows('candidates'):
+                self.put('baseline!' + digest(row['faceId']), row)
+            for row in workspace.rows('people'):
+                self._freeze_person(row, binding)
+            header = self._description(workspace, binding)
         # Publish only after all referenced rows are durable. No decisions yet.
         self.put('manifest', header)
         return header
 
     def _freeze_person(self, row, binding):
         key = 'person!' + digest(row['RowKey'])
-        if (not isinstance(binding, dict) or binding.get('algorithm') != COMPACT_ALGORITHM
+        if (not isinstance(binding, dict) or binding.get('algorithm') not in COMPACT_FORMATS
                 or len(encoded(row).encode('utf-16-le')) <= JOURNAL_PAYLOAD_BYTES):
             self.put(key, row)
             return
@@ -247,7 +270,7 @@ class WaveAssignmentJournal:
     def _restore_person(self, payload, binding):
         if 'RowKey' in payload:
             return payload  # Original journals and small v2 snapshots.
-        if (not isinstance(binding, dict) or binding.get('algorithm') != COMPACT_ALGORITHM
+        if (not isinstance(binding, dict) or binding.get('algorithm') not in COMPACT_FORMATS
                 or payload.get('snapshotFormat') != 'person-members-v1'):
             raise ValueError('Unsupported frozen person encoding')
         person = dict(payload['person'])
@@ -270,15 +293,24 @@ class WaveAssignmentJournal:
         return dict(person, faceIds=membership)
 
     @staticmethod
-    def _description(workspace, binding):
+    def _description(workspace, binding, baseline=None, people=None):
         chain = digest(['assignment-manifest-v1', binding])
-        for kind, rows in [('person', workspace.rows('people')),
-                           ('baseline', workspace.rows('candidates')), ('input', workspace.inputs())]:
+        if baseline is None:
+            sections = [('person', workspace.rows('people')),
+                        ('baseline', workspace.rows('candidates')), ('input', workspace.inputs())]
+        else:
+            # Carried baseline: the reference stands for the rows; only the wave's own people are listed.
+            chain = digest([chain, 'baseline-ref', baseline])
+            sections = [('person', sorted(people, key=lambda row: row['RowKey'])), ('input', workspace.inputs())]
+        for kind, rows in sections:
             for row in rows:
                 chain = digest([chain, kind, row])
-        return dict(schemaVersion=1, binding=binding, digest=chain,
-            faceCount=workspace.count('inputs'), baselineCount=workspace.count('candidates'),
-            personCount=workspace.count('people'))
+        header = dict(schemaVersion=1, binding=binding, digest=chain, faceCount=workspace.count('inputs'),
+            baselineCount=workspace.count('candidates') if baseline is None else baseline['faceCount'],
+            personCount=workspace.count('people') if baseline is None else len(people))
+        if baseline is not None:
+            header['baseline'] = baseline
+        return header
 
     def decision(self, position):
         return self.get(f'decision!{position:012d}')
@@ -304,6 +336,8 @@ def _runtime_rows(workspace, guard):
 
 LEGACY_ALGORITHM = 'canonical-faiss-v1'
 COMPACT_ALGORITHM = 'canonical-faiss-v2-membership-delta'
+BASELINE_ALGORITHM = 'canonical-faiss-v3-baseline-ref'
+COMPACT_FORMATS = (COMPACT_ALGORITHM, BASELINE_ALGORITHM)
 MEMBERSHIP_DELTA = 'append-face-v1'
 
 
@@ -588,6 +622,30 @@ class AssignmentYield(RuntimeError):
     """A journal-safe continuation after a bounded amount of new work."""
 
 
+def _baseline_taint(journal, token, recorded):
+    """True when the library may have changed since this wave's workspace last matched it.
+
+    A carried baseline is only reusable if nothing but this wave touched the library between its
+    capture and its end: each slice records the token it ended with, and the next slice must start
+    from exactly that token. A crash after the first write also lands here, conservatively.
+    """
+    if recorded is None:
+        return False
+    expected = None
+    for row in journal.rows('slicetoken'):
+        expected = row['token']
+    if expected is None:
+        expected = json.loads(encoded(recorded.get('baselineRevision') or
+                                      (journal.get('capture') or {}).get('baselineRevision')))
+    return expected != token
+
+
+def _record_slice_token(journal, token):
+    if token is not None:
+        # A retried slice may end with another token, so the key is unique per attempt, ordered by time.
+        journal.put(f'slicetoken!{time.time_ns():020d}', dict(token=token))
+
+
 def run_frozen_assignment(store, wave, assigner, inputs, check, *, page_size=128, progress=lambda count: None, local_journal=False, should_yield=lambda: False):
     """One logical pass; page_size changes neither decisions nor recovery IDs.
 
@@ -632,26 +690,53 @@ def run_frozen_assignment(store, wave, assigner, inputs, check, *, page_size=128
                 # compact membership deltas during replay/rollback.
                 recorded = journal.get('manifest') or journal.get('capture')
                 if (recorded is not None and isinstance(recorded.get('binding'), dict)
-                        and recorded['binding'].get('algorithm') == LEGACY_ALGORITHM):
-                    binding['algorithm'] = LEGACY_ALGORITHM
-                from wave_assignment_resume import restore, save
-                with processing_diagnostics.wave_phase_scope('resume_restore'):
-                    resumed = restore(journal, workspace, binding, directory, config)
+                        and recorded['binding'].get('algorithm') in (LEGACY_ALGORITHM, BASELINE_ALGORITHM)):
+                    binding['algorithm'] = recorded['binding']['algorithm']
+                carried = binding['algorithm'] == BASELINE_ALGORITHM
+                baseline = recorded.get('baseline') if carried else None
+                token = wave_baseline.token(library_guard) if wave_baseline.enabled() else None
+                if recorded is None and token is not None:
+                    # Fresh wave: reuse the previous wave's end state when it is provably still the library.
+                    with processing_diagnostics.wave_phase_scope('baseline_open'):
+                        opened, miss = wave_baseline.open_baseline(config, store.library, workspace, directory,
+                            current_token=token, wanted_policy=wave_baseline.policy(binding))
+                    processing_diagnostics.emit('cluster_baseline', wave_id=wave['waveId'],
+                                                outcome='carried' if opened else miss)
+                    if opened:
+                        baseline, runtime = opened
+                        binding['algorithm'] = BASELINE_ALGORITHM
+                        carried = True
+                elif carried:
+                    # An in-flight carried wave resumes against exactly the artifact it froze.
+                    with processing_diagnostics.wave_phase_scope('baseline_open'):
+                        opened, miss = wave_baseline.open_baseline(config, store.library, workspace, directory,
+                            sha=baseline['artifactSha256'])
+                    if not opened:
+                        raise ValueError('Frozen wave baseline is unavailable: ' + str(miss))
+                    runtime = opened[1]
+                taint = _baseline_taint(journal, token, recorded) if token is not None else True
+                resumed = None
+                if not carried:
+                    from wave_assignment_resume import restore
+                    with processing_diagnostics.wave_phase_scope('resume_restore'):
+                        resumed = restore(journal, workspace, binding, directory, config)
                 if resumed is not None:
                     processing_metrics.add(cluster_resume_hits=1)
                     header, runtime, position, chain = resumed
                 else:
                     processing_metrics.add(cluster_resume_misses=1)
                     header = journal.prepare(workspace, inputs, assigner, binding,
-                        getattr(library_guard, 'checkpoint_revision', None))
-                    wave_baseline_shadow.check_capture(config, store.library, wave['waveId'],
-                                                       library_guard, workspace)
+                        getattr(library_guard, 'checkpoint_revision', None), baseline)
+                    if not carried:
+                        wave_baseline_shadow.check_capture(config, store.library, wave['waveId'],
+                                                           library_guard, workspace)
                     guard.check()
-                    runtime = LiveFaceIndex(directory + '/runtime', config=config.index_config,
-                        candidates=config.candidates, nprobe=config.nprobe,
-                        delta_limit=config.delta_limit, threads=config.threads)
-                    with processing_diagnostics.wave_phase_scope('runtime_build'):
-                        runtime.build(_runtime_rows(workspace, guard))
+                    if runtime is None:
+                        runtime = LiveFaceIndex(directory + '/runtime', config=config.index_config,
+                            candidates=config.candidates, nprobe=config.nprobe,
+                            delta_limit=config.delta_limit, threads=config.threads)
+                        with processing_diagnostics.wave_phase_scope('runtime_build'):
+                            runtime.build(_runtime_rows(workspace, guard))
                     position, chain = 0, digest(['wave-decisions-v1', digest(header)])
                 processing_diagnostics.wave_faces(total=header['faceCount'])
                 guard.check()
@@ -672,7 +757,7 @@ def run_frozen_assignment(store, wave, assigner, inputs, check, *, page_size=128
                             decision = journal.decision(position)
                             if decision is None:
                                 decision = _decide(assigner, store.library, face, workspace, runtime, guard)
-                                if binding['algorithm'] == COMPACT_ALGORITHM:
+                                if binding['algorithm'] in COMPACT_FORMATS:
                                     decision = _compact_decision(decision)
                                 decision.update(manifestId=digest(header), position=position, previousDigest=chain)
                                 journal.put(f'decision!{position:012d}', decision)
@@ -708,13 +793,31 @@ def run_frozen_assignment(store, wave, assigner, inputs, check, *, page_size=128
                         with processing_diagnostics.wave_phase_scope('checkpoint'):
                             progress(position + 1)
                     if materialized and position + 1 < header['faceCount'] and should_yield():
-                        with processing_diagnostics.wave_phase_scope('resume_save'):
-                            save(journal, workspace, runtime, header, position + 1, chain, directory)
+                        if wave_baseline.enabled():
+                            _record_slice_token(journal, wave_baseline.token(library_guard))
+                        # A carried wave's resume state is the artifact plus the journaled decisions: replaying
+                        # them is wave-sized, copying the workspace would be library-sized.
+                        if not carried:
+                            from wave_assignment_resume import save
+                            with processing_diagnostics.wave_phase_scope('resume_save'):
+                                save(journal, workspace, runtime, header, position + 1, chain, directory)
                         raise AssignmentYield('Cluster assignment checkpointed for continuation')
                     materialized = False
                 guard.check()
-                wave_baseline_shadow.record_end_state(config, store.library, wave['waveId'],
-                                                      library_guard, workspace)
+                if not carried:
+                    wave_baseline_shadow.record_end_state(config, store.library, wave['waveId'],
+                                                          library_guard, workspace)
+                if wave_baseline.enabled():
+                    end_token = wave_baseline.token(library_guard)
+                    if taint or end_token is None:
+                        processing_diagnostics.emit('cluster_baseline_saved', wave_id=wave['waveId'],
+                                                    skipped='library_changed_between_slices')
+                    else:
+                        with processing_diagnostics.wave_phase_scope('baseline_save'):
+                            staged = wave_baseline.stage(config, store.library, wave['waveId'], end_token,
+                                                         binding, workspace, runtime, directory)
+                            guard.check()  # Never publish a baseline after losing the library lease.
+                            wave_baseline.publish(staged, wave['waveId'])
                 return journal.finish(header, chain)
             finally:
                 if runtime is not None:
