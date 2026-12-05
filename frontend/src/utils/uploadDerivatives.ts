@@ -2,8 +2,8 @@ import {extractRanges} from './metadataRanges';
 
 export const UPLOAD_PREVIEW_MAX_EDGE = 2048;
 export const UPLOAD_PREVIEW_MAX_BYTES = 1_500_000;
-// The thumbnail slot holds the 120 px thumbnail, or the 400 px tile when the server offers it (tileThumbnail).
-// MAX_EDGE is what a valid slot image may measure; UPLOAD_THUMBNAIL_EDGE is the small one drawn by default.
+// The thumbnail slot holds the 400 px tile, or the 120 px thumbnail when the tile cannot be made.
+// MAX_EDGE is what a valid slot image may measure; UPLOAD_THUMBNAIL_EDGE is the small fallback.
 export const UPLOAD_THUMBNAIL_EDGE = 120;
 export const UPLOAD_THUMBNAIL_MAX_EDGE = 800;
 export const UPLOAD_THUMBNAIL_MAX_BYTES = 512_000;
@@ -99,9 +99,9 @@ export async function generateUploadTile(source: Source): Promise<UploadDerivati
     throw new Error('Tile exceeds byte cap');
 }
 
-// The tile when asked for, else the small thumbnail; a failed tile never fails the upload (same slot, same checks).
-export async function generateUploadSlotThumbnail(source: Source, tile: boolean): Promise<UploadDerivative> {
-    return tile ? generateUploadTile(source).catch(() => generateUploadThumbnail(source)) : generateUploadThumbnail(source);
+// The tile, else the small thumbnail; a failed tile never fails the upload (same slot, same checks).
+export async function generateUploadSlotThumbnail(source: Source): Promise<UploadDerivative> {
+    return generateUploadTile(source).catch(() => generateUploadThumbnail(source));
 }
 
 // Call only after native decoding; dimensions must match that decoded image.

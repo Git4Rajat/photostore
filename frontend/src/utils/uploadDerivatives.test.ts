@@ -122,10 +122,9 @@ test('the tile is a JPEG at tile size, lowering quality only to meet the byte ca
     await expect(generateUploadTile({width: 6000, height: 4000} as OffscreenCanvas)).rejects.toThrow();
 });
 
-test('the thumbnail slot gets the tile on request and the small thumbnail otherwise or when the tile fails', async () => {
+test('the thumbnail slot gets the tile, or the small thumbnail when the tile fails', async () => {
     encoder = (width, height) => new Blob([new Uint8Array(width > 200 ? 10 : 5)], {type: 'image/jpeg'});
-    expect((await generateUploadSlotThumbnail({width: 6000, height: 4000} as OffscreenCanvas, true))).toMatchObject({width: 600, height: 400});
-    expect((await generateUploadSlotThumbnail({width: 6000, height: 4000} as OffscreenCanvas, false))).toMatchObject({width: 120, height: 80});
+    expect((await generateUploadSlotThumbnail({width: 6000, height: 4000} as OffscreenCanvas))).toMatchObject({width: 600, height: 400});
     encoder = (width, height) => width > 200 ? new Blob([new Uint8Array(150_001)], {type: 'image/jpeg'}) : new Blob(['t'], {type: 'image/jpeg'});
-    expect((await generateUploadSlotThumbnail({width: 6000, height: 4000} as OffscreenCanvas, true))).toMatchObject({width: 120, height: 80});
+    expect((await generateUploadSlotThumbnail({width: 6000, height: 4000} as OffscreenCanvas))).toMatchObject({width: 120, height: 80});
 });

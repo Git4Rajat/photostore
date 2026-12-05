@@ -1,7 +1,7 @@
 import {eligibleUploadJpeg, generateUploadPreview, generateUploadSlotThumbnail} from '../utils/uploadDerivatives';
 import {preparationFailureReason} from '../utils/uploadPreparationDiagnostics';
 
-self.onmessage = async ({data: {file, tileThumbnail = false, preserveEligibleJpeg = true, maxMegapixels = 120, maxBytes = 256 * 1024 * 1024}}: MessageEvent) => {
+self.onmessage = async ({data: {file, preserveEligibleJpeg = true, maxMegapixels = 120, maxBytes = 256 * 1024 * 1024}}: MessageEvent) => {
     let bitmap: ImageBitmap | undefined;
     try {
         if (file.size > maxBytes) throw new Error('Resource guard: raster byte limit');
@@ -12,7 +12,7 @@ self.onmessage = async ({data: {file, tileThumbnail = false, preserveEligibleJpe
         const preview = preserveEligibleJpeg && file.size < encoded.blob.size && await eligibleUploadJpeg(file, bitmap.width, bitmap.height)
             ? {blob: file.slice(0, file.size, 'image/jpeg'), width: bitmap.width, height: bitmap.height, quality: null, passthrough: true}
             : encoded;
-        const thumbnail = await generateUploadSlotThumbnail(bitmap, tileThumbnail === true);
+        const thumbnail = await generateUploadSlotThumbnail(bitmap);
         self.postMessage({status: 'generated', preview, thumbnail, source: 'browser_raster'});
     } catch (error) {
         self.postMessage({status: 'fallback', reason: 'generation_failed', failureReason: preparationFailureReason(error)});

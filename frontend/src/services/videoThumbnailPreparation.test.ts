@@ -7,7 +7,7 @@ vi.mock('@ffmpeg/ffmpeg', () => ({FFmpeg: class {
     mount = mocks.mount; terminate = mocks.terminate; createDir = mocks.createDir;
 }}));
 vi.mock('../utils/uploadDerivatives', async () => ({...await vi.importActual('../utils/uploadDerivatives'), generateUploadThumbnail: mocks.encode,
-    generateUploadSlotThumbnail: (source: unknown, tile: boolean) => (mocks.slot(tile), mocks.encode(source))}));
+    generateUploadSlotThumbnail: (source: unknown) => (mocks.slot(), mocks.encode(source))}));
 import {prepareVideoThumbnail, wasmVideoThumbnail, VIDEO_MAX_FRAME_PIXELS} from './videoThumbnailPreparation';
 
 beforeEach(() => {
@@ -144,20 +144,16 @@ test('retains native/WASM fallback after every embedded candidate fails decoding
     } finally { create.mockRestore(); }
 });
 
-test('a tile request makes FFmpeg scale to a 400 px short edge and draws the slot image as a tile', async () => {
-    await wasmVideoThumbnail(new File(['video'], 'clip.mkv'), new AbortController().signal, true);
+test('FFmpeg scales to a 400 px short edge and the slot image is drawn as a tile', async () => {
+    await wasmVideoThumbnail(new File(['video'], 'clip.mkv'), new AbortController().signal);
     const filter = mocks.exec.mock.calls[0][0][mocks.exec.mock.calls[0][0].indexOf('-vf') + 1];
     expect(filter).toContain('round(400*dar)');
     expect(filter).not.toContain('120');
-    expect(mocks.slot).toHaveBeenLastCalledWith(true);
-    mocks.exec.mockClear();
-    await wasmVideoThumbnail(new File(['video'], 'clip.mkv'), new AbortController().signal);
-    expect(mocks.exec.mock.calls[0][0][mocks.exec.mock.calls[0][0].indexOf('-vf') + 1]).toContain('120*dar');
-    expect(mocks.slot).toHaveBeenLastCalledWith(false);
+    expect(mocks.slot).toHaveBeenCalled();
 });
 
-test('an embedded poster is made into a tile when asked', async () => {
+test('an embedded poster goes through the slot image too', async () => {
     mocks.embedded.mockImplementation(async function* () { yield {blob: new Blob(['x']), readBytes: 1, readCalls: 1}; });
-    await prepareVideoThumbnail(new File(['video'], 'clip.mp4'), new AbortController().signal, true);
-    expect(mocks.slot).toHaveBeenLastCalledWith(true);
+    await prepareVideoThumbnail(new File(['video'], 'clip.mp4'), new AbortController().signal);
+    expect(mocks.slot).toHaveBeenCalled();
 });
