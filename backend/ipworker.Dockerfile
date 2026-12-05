@@ -71,6 +71,17 @@ RUN python -c "import open_clip; open_clip.create_model_and_transforms('ViT-B-32
     HF_HUB_OFFLINE=1 python -c "import open_clip; open_clip.create_model_and_transforms('ViT-B-32-quickgelu', pretrained='openai'); open_clip.get_tokenizer('ViT-B-32-quickgelu')"
 ENV HF_HUB_OFFLINE=1
 
+# CLIP checkpoint (vision_utils._load_model defaults: ViT-B-32-quickgelu /
+# openai). Without this, every new container pulled ~350 MB from Hugging Face
+# on first load, and a failed pull silently fell back to hash embeddings.
+# HF_HUB_OFFLINE=1 afterwards makes a missing/mismatched file fail instead of
+# downloading; changing OPENCLIP_MODEL/OPENCLIP_PRETRAINED requires updating
+# the build step below to match.
+ENV HF_HOME=/app/hf-cache
+RUN python -c "import open_clip; open_clip.create_model_and_transforms('ViT-B-32-quickgelu', pretrained='openai'); open_clip.get_tokenizer('ViT-B-32-quickgelu')" \
+    && test -n "$(find /app/hf-cache -type f -size +100M)"
+ENV HF_HUB_OFFLINE=1
+
 # Weight downloads sit above the source COPYs below so a code-only change
 # reuses these cached layers instead of re-fetching ~270 MB per build.
 # Same .onnx weights the frontend ships (frontend/public/models/browser-ai),
