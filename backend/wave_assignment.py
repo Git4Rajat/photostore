@@ -911,7 +911,8 @@ def run_frozen_assignment(store, wave, assigner, inputs, check, *, page_size=128
                     else:
                         with processing_diagnostics.wave_phase_scope('baseline_save'):
                             staged = wave_baseline.stage(config, store.library, wave['waveId'], end_token,
-                                                         binding, workspace, runtime, directory)
+                                                         binding, workspace, runtime, directory,
+                                                         chain=(baseline.get('chain', 0) + 1) if carried else 0)
                             guard.check()  # Never publish a baseline after losing the library lease.
                             wave_baseline.publish(staged, wave['waveId'])
                 return journal.finish(header, chain)

@@ -210,3 +210,23 @@ def test_disabled_by_default_changes_nothing(tmp_path, monkeypatch):
     assert comparable(assignment_snapshot(h)) == expected
     assert outcome(seen) == []
     assert not (tmp_path / 'share' / 'wave-baselines').exists()
+
+
+@pytest.mark.parametrize('limit', ['chain', 'age'])
+def test_a_baseline_is_rebuilt_from_the_tables_after_too_many_carries_or_too_long(tmp_path, token, monkeypatch, limit):
+    expected = oracle()
+    seen = events(monkeypatch)
+    # A full capture publishes chain 0, so one carry is allowed before a refresh is due.
+    monkeypatch.setattr(wave_baseline, 'MAX_CARRIED_WAVES', 0 if limit == 'chain' else 50)
+    if limit == 'age':
+        monkeypatch.setattr(wave_baseline, 'MAX_AGE_SECONDS', -1)
+    h, _ = two_waves(tmp_path)
+    assert comparable(assignment_snapshot(h)) == expected
+    assert outcome(seen) == ['no_artifact', 'refresh_due']
+
+
+def test_the_carry_count_grows_with_each_carried_wave_and_resets_on_a_full_capture(tmp_path, token):
+    two_waves(tmp_path)
+    root = next((tmp_path / 'share' / 'wave-baselines').iterdir())
+    current = json.loads((root / json.loads((root / 'MANIFEST.json').read_text())['generation'] / 'manifest.json').read_text())
+    assert current['chain'] == 1 and current['createdAt'] > 0

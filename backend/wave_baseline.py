@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import time
 import uuid
 
 import processing_diagnostics
@@ -28,6 +29,10 @@ MATCHER_FIELDS = ('threshold', 'margin', 'candidates', 'nprobe', 'deltaLimit', '
 POLICY_ENVIRONMENT = ('UPLOAD_WAVE_DEPLOYMENT_ID', 'SUSPICIOUS_FACE_CONFIDENCE')
 POLICY_ENVIRONMENT_PREFIXES = ('FACE_CLUSTER_', 'IPWORKER_FACE_CLUSTER_')
 RETAINED_GENERATIONS = 2
+# Safety net on top of the token: every so often rebuild the baseline from the tables, so a state
+# that no hook could see (manual table edits, external scripts) cannot persist indefinitely.
+MAX_CARRIED_WAVES = 50
+MAX_AGE_SECONDS = 24 * 3600
 
 
 def enabled():
@@ -106,6 +111,9 @@ def _reason(manifest, library, current, wanted_policy):
     # nothing proves a stored state belongs to this incarnation of the library.
     if current is None or not current[0] or manifest.get('token') != current:
         return 'token_changed'
+    if (manifest.get('chain', 0) >= MAX_CARRIED_WAVES
+            or time.time() - manifest.get('createdAt', 0) > MAX_AGE_SECONDS):
+        return 'refresh_due'
     return None
 
 
@@ -159,7 +167,7 @@ def open_baseline(config, library, workspace, local, *, current_token=None, want
             restored.backup(workspace.db)
         reference = dict(token=manifest['token'], artifactSha256=manifest['sqliteSha256'],
                          faceCount=manifest['faceCount'], personCount=manifest['personCount'],
-                         policy=manifest['policy'])
+                         policy=manifest['policy'], chain=manifest.get('chain', 0))
         return (reference, runtime), None
     except BaseException:
         if runtime is not None:
@@ -168,8 +176,11 @@ def open_baseline(config, library, workspace, local, *, current_token=None, want
 
 
 @processing_diagnostics.wave_phase('baseline_stage')
-def stage(config, library, wave_id, final_token, binding, workspace, runtime, local):
-    """Build the next artifact locally and on the share, unpublished. None when it cannot be built."""
+def stage(config, library, wave_id, final_token, binding, workspace, runtime, local, chain=0):
+    """Build the next artifact, unpublished (None if it cannot be built).
+
+    chain counts the consecutive waves that carried this baseline; 0 after a full capture.
+    """
     try:
         root = _root(config, library)
         if root is None or final_token is None or not final_token[0]:
@@ -199,7 +210,8 @@ def stage(config, library, wave_id, final_token, binding, workspace, runtime, lo
             os.fsync(copy.fileno())
         runtime.save_checkpoint(target / 'runtime', source_revision=_runtime_revision(sha, wanted))
         manifest = dict(format=BASELINE_FORMAT, libraryId=library, generation=generation, token=final_token,
-                        policy=wanted, faceCount=faces, personCount=people, sqliteSha256=sha, waveId=wave_id)
+                        policy=wanted, faceCount=faces, personCount=people, sqliteSha256=sha, waveId=wave_id,
+                        chain=chain, createdAt=time.time())
         with (target / 'manifest.json').open('x', encoding='utf-8') as stream:
             json.dump(manifest, stream)
             stream.flush()
