@@ -155,7 +155,7 @@ own values in `resources.bicep`:
 | `web` | 0.25 vCPU / 0.5 Gi | — | 0 / 2 | — |
 
 Queue apps are not HTTP-scaled. KEDA `azure-queue` rules wake them:
-- `cluster` (2 vCPU / 4 Gi): one replica max; rules on `photostore-clustering`
+- `cluster` (1 vCPU / 2 Gi since 2026-12-05; was 2 / 4): one replica max; rules on `photostore-clustering`
   and `photostore-library-ops` (`queueLengthStrategy: all`, so claimed work keeps
   the replica up).
 - `vision` (2 vCPU / 4 Gi): one replica max, `IPWORKER_CONCURRENCY=3` per
