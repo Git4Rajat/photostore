@@ -346,7 +346,7 @@ def _save_person_labels(user_id, person_ids, name):
 
     def _load(pid):
         try:
-            return table.get_entity(partition_key=user_id, row_key=pid, select=columns)
+            return table.get_entity(partition_key=user_id, row_key=pid)
         except app.ResourceNotFoundError:
             return None
 
