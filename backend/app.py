@@ -3637,6 +3637,15 @@ def _merge_persons_group(user_id: str, person_id: str, merge_ids: List, base: Di
     """Merge by re-tagging: every row of each merged person (its own and its shards) joins the target's group
     and takes the group's name. No face or membership row moves, so nothing can overflow, and undo only has
     to put the saved rows back. The People list, detail, photos and rename already treat a group as one person."""
+    _gm_started = _gm_mark = time.perf_counter()
+    _gm_stages: Dict[str, float] = {}
+
+    def _gm_stage(label: str) -> None:
+        nonlocal _gm_mark
+        now = time.perf_counter()
+        _gm_stages[label] = round(now - _gm_mark, 3)
+        _gm_mark = now
+
     group_ids = set(_person_group_ids(user_id, person_id))
     retag: List[Dict] = []
     seen = set(group_ids)
@@ -3669,6 +3678,7 @@ def _merge_persons_group(user_id: str, person_id: str, merge_ids: List, base: Di
         # '' clears a column the merge added when undo upserts (merge semantics)
         return dict(row, groupId=str(row.get('groupId') or ''), shardIds=str(row.get('shardIds') or ''))
 
+    _gm_stage('read_rows')
     snapshots = [_restorable(row) for row in retag]
     merge_id = str(uuid.uuid4())
     blob_name = f'{user_id}/{merge_id}.json'
@@ -3680,11 +3690,14 @@ def _merge_persons_group(user_id: str, person_id: str, merge_ids: List, base: Di
         'mergedNames': json.dumps([str(row.get('name')) for row in snapshots if row.get('name')]),
         'payloadBlobName': blob_name, 'createdAt': datetime.now(timezone.utc).isoformat(),
     })
+    _gm_stage('write_record')
     # The record is durable before any row changes, so a crash part-way can always be undone.
     for row in retag:
         person_table_client.upsert_entity({'PartitionKey': user_id, 'RowKey': row['RowKey'],
                                            'groupId': person_id, 'shardIds': ''}, mode='merge')
+    _gm_stage('retag_rows')
     _set_group_pointer(user_id, person_id, add=[str(row['RowKey']) for row in retag])
+    _gm_stage('group_pointer')
     # Names reach the photos' metadata through the same recoverable label intent a rename uses (the index
     # worker rewrites the affected photos), not inside this request: that per-photo work is what made big
     # merges outlive the 240 s ingress limit.
@@ -3692,8 +3705,12 @@ def _merge_persons_group(user_id: str, person_id: str, merge_ids: List, base: Di
     if group_name != str(base.get('name') or '').strip():
         renames[person_id] = group_name
     _apply_person_names(user_id, renames)
+    _gm_stage('names')
     _resync_person_rule_albums_for_many(user_id, [str(m) for m in merge_ids])
     _resync_person_rule_albums(user_id, person_id)
+    _gm_stage('album_resync')
+    app.logger.info('group merge timing person=%s retagged=%d renamed=%d elapsed=%.3fs stages=%s', person_id, len(retag),
+                    len(renames), time.perf_counter() - _gm_started, json.dumps(_gm_stages))
     return {'mergeId': merge_id}
 
 

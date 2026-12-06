@@ -340,16 +340,23 @@ def label_person(person_id: str):
     name = data.get('name', '')
     if not isinstance(name, str):
         return app.jsonify({'error': 'Invalid name'}), 400
+    _t0 = app.time.perf_counter()
     person = _save_person_label(user_id, person_id, name)
     if person is None:
         return app.jsonify({'error': 'Not found'}), 404
-    for shard_id in app._person_shard_ids(user_id, person_id):
+    _t1 = app.time.perf_counter()
+    shard_ids = app._person_shard_ids(user_id, person_id)
+    for shard_id in shard_ids:
         try:
             _save_person_label(user_id, shard_id, name)       # the group shares one name (also for name search)
         except Exception:
             app.app.logger.warning('Could not label overflow person %s', shard_id, exc_info=True)
+    _t2 = app.time.perf_counter()
     app._apply_live_album_rename(user_id, person_id, name)
+    _t3 = app.time.perf_counter()
     queued = app.publish_person_label_intent(user_id, person_id, person)
+    app.app.logger.info('label timing save=%.3fs shards=%d shard_save=%.3fs album_rename=%.3fs publish=%.3fs',
+                        _t1 - _t0, len(shard_ids), _t2 - _t1, _t3 - _t2, app.time.perf_counter() - _t3)
     return app.jsonify({'success': True, 'personId': person_id, 'name': name, 'autoAssignedFaces': 0,
                         'propagateJobId': None, 'indexRefreshPending': not queued})
 
