@@ -10904,6 +10904,77 @@ MAX_JSON_BODY_BYTES = int(os.getenv('MAX_JSON_BODY_BYTES', str(16 * 1024 * 1024)
 MAX_AUTH_BODY_BYTES = int(os.getenv('MAX_AUTH_BODY_BYTES', str(64 * 1024)))
 
 
+import sys
+import ordering_utils
+import write_behind
+
+
+@app.before_request
+def _write_behind_gate():
+    """Acknowledge bulk edits from memory and apply them behind the response (see write_behind.py);
+    hold any other request from a library until its queued edits are applied."""
+    if not write_behind.ENABLED or request.environ.get(write_behind.REPLAY_ENVIRON_KEY):
+        return None
+    path = request.path
+    if not path.startswith('/api/'):
+        return None
+    if request.method != 'POST':
+        write_behind.barrier(sys.modules[__name__])
+        return None
+    me = sys.modules[__name__]
+    route = path.rstrip('/')
+    data = request.get_json(silent=True) or {}
+    if route in ('/api/photos/delete', '/api/photos/rate-multiple', '/api/photos/set-capture-date'):
+        names, errors = [], []
+        raw = data.get('filenames', [])
+        if isinstance(raw, list) and raw:
+            seen = set()
+            for filename in raw:
+                safe = _validate_media_filename(filename)
+                if not safe:
+                    errors.append(f'{filename}: Invalid filename')
+                elif safe not in seen:
+                    seen.add(safe)
+                    names.append(safe)
+        if not names or len(names) > BULK_MUTATION_MAX_ITEMS or len(names) >= BULK_MUTATION_ASYNC_THRESHOLD:
+            return write_behind.barrier(me)
+        if route == '/api/photos/delete':
+            return write_behind.accept(me, 'delete', {'deleted': names, 'errors': errors, 'success': True}) \
+                or write_behind.barrier(me)
+        if route == '/api/photos/rate-multiple':
+            rating = data.get('rating', 0)
+            if not isinstance(rating, int) or isinstance(rating, bool) or rating < 0 or rating > 5:
+                return write_behind.barrier(me)
+            return write_behind.accept(me, 'rate', {'rated': names, 'rating': rating, 'errors': errors, 'success': True}) \
+                or write_behind.barrier(me)
+        raw_date = data.get('date')
+        stored = '' if raw_date in (None, '') else str(raw_date).strip()
+        if stored:
+            parsed = ordering_utils.parse_user_capture_date(raw_date)
+            if parsed is None or parsed.date() > datetime.now(timezone.utc).date() + timedelta(days=1):
+                return write_behind.barrier(me)
+        return write_behind.accept(me, 'set-date', {'updated': names, 'date': stored or None, 'errors': errors, 'success': True}) \
+            or write_behind.barrier(me)
+    parts = route.split('/')
+    if len(parts) == 5 and parts[:3] == ['', 'api', 'persons'] and parts[4] == 'merge':
+        merge_ids = data.get('mergeIds', [])
+        if not isinstance(merge_ids, list) or not _people_features_available():
+            return write_behind.barrier(me)
+        merge_id = write_behind.new_merge_id()
+        return write_behind.accept(
+            me, 'merge', {'success': True, 'personId': parts[3], 'mergeId': merge_id, 'autoAssignedFaces': 0,
+                          'propagateJobId': None},
+            environ={'photostore.merge_id': merge_id}) or write_behind.barrier(me)
+    if len(parts) == 6 and parts[:4] == ['', 'api', 'persons', 'merge'] and parts[5] == 'undo':
+        if not _people_features_available():
+            return write_behind.barrier(me)
+        return write_behind.accept(me, 'undo', {'success': True, 'mergeId': parts[4]}) or write_behind.barrier(me)
+    return write_behind.barrier(me)
+
+
+write_behind.register_shutdown_drain()
+
+
 @app.before_request
 def _limit_json_body_size():
     length = request.content_length
@@ -14147,7 +14218,8 @@ def _merge_persons_core(
     # Writing base + merged snapshots up front guarantees undo_merge can always
     # bring the original people (and their names) back; the record is finalised
     # with the real faceMap once reassignment completes.
-    merge_id = str(uuid.uuid4())
+    # A write-behind acknowledgement has already told the caller this id (see write_behind.py).
+    merge_id = (request.environ.get('photostore.merge_id') if has_request_context() else None) or str(uuid.uuid4())
     merged_snapshots = []
     for mid in merge_ids:
         try:

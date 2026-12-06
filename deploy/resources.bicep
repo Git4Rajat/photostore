@@ -94,6 +94,8 @@ param waveClusterBaselineShadowEnabled bool = false
 
 @description('Reuse the previous wave end state as the next wave clustering baseline instead of rescanning the library (WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED). Needs LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT to hit during uploads. Default true in the template (the code default stays false).')
 param waveClusterBaselineCarryForwardEnabled bool = true
+@description('Acknowledge merge, undo, delete, rate and set-date edits from memory and apply them in the background (WRITE_BEHIND_ENABLED). An edit accepted but not yet applied is lost if the replica is killed, and a failure after the acknowledgement is only logged. Off by default.')
+param writeBehindEnabled bool = false
 @description('Seconds a closed upload intake stays open to the next selection of the chain, and how long Vision release waits for it (WAVE_COALESCE_HOLD_SECONDS). Several selections inside the hold share one wave, so cluster and index pay their per-wave setup once. 0 = one wave per closed intake. Default 90: matches the code default, so a template deploy changes nothing.')
 @minValue(0)
 @maxValue(3600)
@@ -636,6 +638,7 @@ var backendEnv = [
   { name: 'PEOPLE_FAISS_COLD_READAHEAD_ENABLED', value: peopleFaissColdReadaheadEnabled ? 'true' : 'false' }
   { name: 'WAVE_CLUSTER_BASELINE_SHADOW_ENABLED', value: waveClusterBaselineShadowEnabled ? 'true' : 'false' }
   { name: 'WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED', value: waveClusterBaselineCarryForwardEnabled ? 'true' : 'false' }
+  { name: 'WRITE_BEHIND_ENABLED', value: writeBehindEnabled ? 'true' : 'false' }
   { name: 'WAVE_COALESCE_HOLD_SECONDS', value: string(waveCoalesceHoldSeconds) }
   { name: 'WAVE_COALESCE_MAX_FILES', value: string(waveCoalesceMaxFiles) }
   { name: 'WAVE_COALESCE_MAX_SECONDS', value: string(waveCoalesceMaxSeconds) }
