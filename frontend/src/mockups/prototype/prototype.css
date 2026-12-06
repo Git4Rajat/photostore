@@ -1158,6 +1158,8 @@
 .pt-side-item em { font-style: normal; font-size: 12px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
 .pt-side-item:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .pt-side-thumb { width: 18px; height: 18px; border-radius: 5px; flex: none; object-fit: cover; background: var(--lg-edge); }
+/* The empty-album placeholder is a span too, so `.pt-side-item > span` (flex: 1) would stretch it into a wide bar. */
+.pt-side-item > .pt-side-thumb { flex: none; overflow: visible; }
 .pt-side-group { font-size: 11.5px; font-weight: 700; color: var(--muted); padding: 14px 10px 4px; }
 /* Every album, scrolling on its own so the sections above and the foot stay put. */
 .pt-side-albums { display: flex; flex-direction: column; gap: 2px; flex: 0 1 auto; min-height: 0; overflow-y: auto; }
