@@ -63,7 +63,7 @@ export const AppSidebar: React.FC = () => {
                         const src = a.coverThumbnailUrl ? covers[a.coverThumbnailUrl] : undefined;
                         return (
                             <button key={a.id} type="button" className={`pt-side-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined} onClick={() => navigate('albums', { albumId: a.id })}>
-                                {src ? <img className="pt-side-thumb" src={src} alt="" loading="lazy" /> : <span className="pt-side-thumb" aria-hidden="true" />}
+                                {src ? <img className="pt-side-thumb" src={src} alt="" loading="lazy" /> : <span className="pt-side-thumb empty" aria-hidden="true"><AlbumsIcon /></span>}
                                 <span>{albumDisplayName(a.name)}</span>
                                 {a.photoCount ? <em>{a.photoCount.toLocaleString()}</em> : null}
                             </button>
