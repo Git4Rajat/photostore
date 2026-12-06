@@ -342,19 +342,30 @@ def _save_person_labels(user_id, person_ids, name):
     new_named = bool(name.strip()) and not app._is_unnamed_name(name)
     results = {}
 
+    columns = ['name', 'labelPending', 'labelMembershipPending']
+
     def _load(pid):
         try:
-            return table.get_entity(partition_key=user_id, row_key=pid)
+            return table.get_entity(partition_key=user_id, row_key=pid, select=columns)
         except app.ResourceNotFoundError:
             return None
 
     def _single(pid):
         return _save_person_label(user_id, pid, name)
 
+    if len(ids) >= 20:
+        # One light partition read instead of a point read per row; the ETags come with it.
+        wanted = set(ids)
+        rows = {str(r['RowKey']): r for r in table.query_entities(
+            f"PartitionKey eq '{app._escape_odata(user_id)}'", select=['RowKey', *columns]) if str(r['RowKey']) in wanted}
+        loaded = lambda group: [rows.get(pid) for pid in group]
+    else:
+        loaded = lambda group: app._io_pool_map(_load, group, workers=app.DELETE_IO_CONCURRENCY)
+
     for start in range(0, len(ids), app.SOFT_DELETE_TRANSACTION_SIZE):
         group = ids[start:start + app.SOFT_DELETE_TRANSACTION_SIZE]
         operations, written, fallback, named_state_changes = [], {}, [], False
-        for pid, person in zip(group, app._io_pool_map(_load, group, workers=app.DELETE_IO_CONCURRENCY)):
+        for pid, person in zip(group, loaded(group)):
             if person is None:
                 results[pid] = None
                 continue
@@ -363,10 +374,13 @@ def _save_person_labels(user_id, person_ids, name):
                 continue
             old_named = app._person_entity_is_named(person)
             named_state_changes = named_state_changes or old_named != new_named
-            changed = dict(person, name=name, labelPending=str(app.uuid.uuid4()),
-                           labelMembershipPending=bool(person.get('labelMembershipPending') or old_named != new_named))
+            # Only the label columns are sent: the row's embedding and membership stay as they are, and the
+            # ETag guards the rest.
+            changed = {'PartitionKey': user_id, 'RowKey': pid, 'name': name, 'labelPending': str(app.uuid.uuid4()),
+                       'labelMembershipPending': bool(person.get('labelMembershipPending') or old_named != new_named)}
             operations.append(('update', changed, {
-                'etag': person.metadata['etag'], 'match_condition': app.MatchConditions.IfNotModified}))
+                'mode': app.UpdateMode.MERGE, 'etag': person.metadata['etag'],
+                'match_condition': app.MatchConditions.IfNotModified}))
             written[pid] = changed
         if operations:
             revision_required = (named_state_changes and app.PEOPLE_ASSIGNMENT_ENGINE == 'faiss'
