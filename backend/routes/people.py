@@ -353,6 +353,9 @@ def _save_person_labels(user_id, person_ids, name):
     def _single(pid):
         return _save_person_label(user_id, pid, name)
 
+    _clock = app.time.perf_counter
+    _stats = {'read': 0.0, 'mark': 0.0, 'tx': 0.0, 'fallback': 0.0}
+    _t = _clock()
     if len(ids) >= 20:
         # One light partition read instead of a point read per row; the ETags come with it.
         wanted = set(ids)
@@ -361,6 +364,7 @@ def _save_person_labels(user_id, person_ids, name):
         loaded = lambda group: [rows.get(pid) for pid in group]
     else:
         loaded = lambda group: app._io_pool_map(_load, group, workers=app.DELETE_IO_CONCURRENCY)
+    _stats['read'] += _clock() - _t
 
     for start in range(0, len(ids), app.SOFT_DELETE_TRANSACTION_SIZE):
         group = ids[start:start + app.SOFT_DELETE_TRANSACTION_SIZE]
@@ -388,8 +392,10 @@ def _save_person_labels(user_id, person_ids, name):
             if revision_required:
                 from clustering_lease import mark_library_changed
                 mark_library_changed(app.blob_service_client, app.BLOB_PEOPLE_EMBEDDING_INDEX_CONTAINER, user_id)
+            _t = _clock()
             try:
                 table.submit_transaction(operations)
+                _stats['tx'] += _clock() - _t
                 results.update(written)
             except Exception:
                 app.app.logger.info('Label transaction for %s lost a race; %d rows one by one', user_id, len(written),
@@ -399,8 +405,13 @@ def _save_person_labels(user_id, person_ids, name):
                 if revision_required:
                     mark_library_changed(app.blob_service_client, app.BLOB_PEOPLE_EMBEDDING_INDEX_CONTAINER, user_id)
         if fallback:
+            _t = _clock()
             results.update(zip(fallback, app._io_pool_map(_single, fallback, workers=app.DELETE_IO_CONCURRENCY)))
+            _stats['fallback'] += _clock() - _t
+    _t = _clock()
     app._invalidate_people_scan_cache(user_id)
+    app.app.logger.info('label batch timing rows=%d read=%.3fs tx=%.3fs fallback=%.3fs invalidate=%.3fs', len(ids),
+                        _stats['read'], _stats['tx'], _stats['fallback'], _clock() - _t)
     return results
 
 
