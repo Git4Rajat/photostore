@@ -48,6 +48,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -181,8 +182,26 @@ def suspension_snapshot(meta: Dict) -> Optional[Dict]:
     }
 
 
+# How long a replica may reuse an account/membership lookup. Revocation, token
+# version bumps, removal and account deletion done on another replica take effect
+# here within this many seconds; on the same replica they take effect immediately.
+AUTH_CACHE_SECONDS = 3.0
+
+_AUTH_MUTATORS = (
+    'create_user', 'set_user_email', 'set_user_password', 'set_current_library', 'delete_user',
+    'bump_token_version', 'revoke_session', 'create_library', 'delete_library', 'add_membership',
+    'remove_membership', 'delete_all_memberships', 'ensure_personal_library', 'transfer_ownership',
+    'consume_reset_token',
+)
+
+
 class LibraryStore:
     """Reads/writes the account, library, membership, invite, and audit tables."""
+
+    # Per-process memo of the per-request auth lookups (see get_user_cached).
+    # Class-level so stores built without __init__ (tests) still work; the
+    # first use gives each instance its own dict.
+    _auth_cache_lock = threading.Lock()
 
     def __init__(
         self,
@@ -258,6 +277,40 @@ class LibraryStore:
         if not user_id or not library_id:
             return None
         return self._get_checked(self.memberships, _MEMBER_LIB_PREFIX + str(library_id), str(user_id))
+
+    def _cached_checked(self, key: tuple, loader):
+        now = time.monotonic()
+        with self._auth_cache_lock:
+            cache = self.__dict__.setdefault('_auth_cache', {})
+            hit = cache.get(key)
+        if hit and now - hit[0] < AUTH_CACHE_SECONDS:
+            return dict(hit[1]) if hit[1] is not None else None
+        value = loader()  # raises on a storage error: failures are never cached
+        with self._auth_cache_lock:
+            cache = self.__dict__.setdefault('_auth_cache', {})
+            if len(cache) > 20000:
+                cache.clear()
+            cache[key] = (now, dict(value) if value is not None else None)
+        return value
+
+    def get_user_cached(self, user_id: str) -> Optional[Dict]:
+        """get_user_checked, memoised for AUTH_CACHE_SECONDS per process. Writes made
+        through this store drop the memo at once; a change made by another replica
+        (token-version bump, sign-out, account delete) is seen within the TTL."""
+        if not user_id:
+            return None
+        return self._cached_checked(('u', str(user_id)), lambda: self.get_user_checked(user_id))
+
+    def get_membership_cached(self, user_id: str, library_id: str) -> Optional[Dict]:
+        """get_membership_checked with the same short memo and invalidation."""
+        if not user_id or not library_id:
+            return None
+        return self._cached_checked(
+            ('m', str(user_id), str(library_id)), lambda: self.get_membership_checked(user_id, library_id))
+
+    def invalidate_auth_cache(self) -> None:
+        with self._auth_cache_lock:
+            self.__dict__.setdefault('_auth_cache', {}).clear()
 
     def get_user_by_email(self, email: str) -> Optional[Dict]:
         norm = normalize_email(email)
@@ -1189,3 +1242,20 @@ class LibraryStore:
         except Exception:
             # Audit is best-effort; never fail the operation because logging failed.
             pass
+
+
+def _invalidating(fn):
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return fn(self, *args, **kwargs)
+        finally:
+            self.invalidate_auth_cache()
+    return wrapper
+
+
+for _name in _AUTH_MUTATORS:
+    if hasattr(LibraryStore, _name):
+        setattr(LibraryStore, _name, _invalidating(getattr(LibraryStore, _name)))
