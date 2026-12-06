@@ -1,4 +1,4 @@
-"""The unowned-face revision exemption is one deployment parameter, off by default, so a template deploy changes nothing."""
+"""The unowned-face revision exemption is one deployment parameter, on by default in the template (the code default stays off)."""
 import json
 from pathlib import Path
 
@@ -12,10 +12,10 @@ def _template():
     return template, deployment, deployment['properties']['template']
 
 
-def test_parameter_defaults_to_false_everywhere_and_is_passed_through():
+def test_parameter_defaults_to_true_everywhere_and_is_passed_through():
     template, deployment, module = _template()
-    assert template['parameters'][NAME]['defaultValue'] is False
-    assert module['parameters'][NAME]['defaultValue'] is False
+    assert template['parameters'][NAME]['defaultValue'] is True
+    assert module['parameters'][NAME]['defaultValue'] is True
     assert deployment['properties']['parameters'][NAME]['value'] == f"[parameters('{NAME}')]"
 
 
@@ -29,4 +29,4 @@ def test_every_backend_role_gets_the_env_var_from_it():
 
 def test_bicep_sources_declare_it():
     for filename in ('main.bicep', 'resources.bicep'):
-        assert f'param {NAME} bool = false' in (ROOT / 'deploy' / filename).read_text()
+        assert f'param {NAME} bool = true' in (ROOT / 'deploy' / filename).read_text()

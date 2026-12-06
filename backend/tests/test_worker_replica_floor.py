@@ -6,7 +6,7 @@ from pathlib import Path
 def test_core_can_negotiate_index_push_without_waking_indexer():
     template = json.loads((Path(__file__).parents[2] / 'deploy' / 'azuredeploy.json').read_text())
     module = next(r for r in template['resources']
-                  if r['type'] == 'Microsoft.Resources/deployments')['properties']['template']
+                  if r['type'] == 'Microsoft.Resources/deployments' and r['name'] == 'photostore-resources')['properties']['template']
     grant = next(r for r in module['resources']
                  if r.get('copy', {}).get('name') == 'indexPushRoles')
     # The dedicated index-worker app also receives the push grant, but only
@@ -22,7 +22,7 @@ def test_compiled_worker_scales_to_zero_by_default():
     assert parameter['defaultValue'] == 0
     assert (parameter['minValue'], parameter['maxValue']) == (0, 0)
     deployment = next(r for r in template['resources']
-                      if r['type'] == 'Microsoft.Resources/deployments')
+                      if r['type'] == 'Microsoft.Resources/deployments' and r['name'] == 'photostore-resources')
     assert deployment['properties']['parameters']['clusterMinReplicas']['value'] == (
         "[parameters('clusterMinReplicas')]")
     module = deployment['properties']['template']
@@ -44,7 +44,7 @@ def test_dedicated_index_queue_wakes_an_isolated_single_publisher_sidecar():
     template = json.loads((Path(__file__).parents[2] / 'deploy' / 'azuredeploy.json').read_text())
     assert template['parameters']['dedicatedIndexWorker']['defaultValue'] is True
     assert template['parameters']['dedicatedIndexWorker']['allowedValues'] == [True]
-    module = next(r for r in template['resources'] if r['type'] == 'Microsoft.Resources/deployments')['properties']['template']
+    module = next(r for r in template['resources'] if r['type'] == 'Microsoft.Resources/deployments' and r['name'] == 'photostore-resources')['properties']['template']
     indexer = next(r for r in module['resources'] if r.get('name') == "[variables('indexerAppName')]")
     spec = indexer['properties']['template']
     assert spec['terminationGracePeriodSeconds'] == 180
@@ -72,7 +72,7 @@ def test_dedicated_index_queue_wakes_an_isolated_single_publisher_sidecar():
 def test_all_container_apps_allow_scale_to_zero_by_default():
     template = json.loads((Path(__file__).parents[2] / 'deploy' / 'azuredeploy.json').read_text())
     deployment = next(r for r in template['resources']
-                      if r['type'] == 'Microsoft.Resources/deployments')
+                      if r['type'] == 'Microsoft.Resources/deployments' and r['name'] == 'photostore-resources')
     module = deployment['properties']['template']
     apps = [r for r in module['resources'] if r['type'].lower() == 'microsoft.app/containerapps']
     assert len(apps) == 9
@@ -88,7 +88,7 @@ def test_every_queue_scaler_counts_claimed_work_until_ack():
     root = Path(__file__).parents[2]
     template = json.loads((root / 'deploy' / 'azuredeploy.json').read_text())
     module = next(r for r in template['resources']
-                  if r['type'] == 'Microsoft.Resources/deployments')['properties']['template']
+                  if r['type'] == 'Microsoft.Resources/deployments' and r['name'] == 'photostore-resources')['properties']['template']
     seen = set()
     # Deferred queues hold delayed retries that are invisible by design, so
     # they must not keep a worker awake; every other queue counts claimed work.
