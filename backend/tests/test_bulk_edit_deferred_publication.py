@@ -13,7 +13,11 @@ def _patch(monkeypatch, events):
     monkeypatch.setattr(app, '_require_user_id', lambda *a, **k: ('owner', None))
     monkeypatch.setattr(app, '_validate_media_filename', lambda name: name if name in NAMES else None)
     monkeypatch.setattr(app, '_get_metadata_entity', lambda uid, name: {'RowKey': name})
-    monkeypatch.setattr(app, '_update_metadata_entity_fields', lambda uid, name, fields: events.append(('write', name)) or fields)
+    def batch(uid, names, fields):
+        events.extend(('write', n) for n in names)
+        return {n: 'saved' for n in names}
+
+    monkeypatch.setattr(app, '_update_metadata_entities_batch', batch)
 
     @contextlib.contextmanager
     def deferred(user_id):

@@ -4236,6 +4236,110 @@ def _update_metadata_entity_fields(
     return None
 
 
+def _update_metadata_entities_batch(user_id: str, filenames: List[str], updates: Dict) -> Dict[str, str]:
+    """Apply the same field updates to many metadata rows, one Table transaction per group.
+
+    Returns name -> 'saved' | 'not_found' | 'error'. Writing row by row costs one tracked source write
+    (one index-coverage reservation, contended by every other writer) per photo, which is why bulk
+    set-date and rate took about 0.4 s a photo however many threads ran. Here a group of rows commits
+    in one transaction with one reservation, like _soft_delete_rows. A group that loses an ETag race
+    is re-read and retried, then falls back to _update_metadata_entity_fields row by row; rows whose
+    state needs that path's finer handling (no ETag, already holding the values with an index intent
+    pending) go straight to it.
+    """
+    outcomes: Dict[str, str] = {}
+    if metadata_table_client is None:
+        return {name: 'error' for name in filenames}
+    names = list(dict.fromkeys(str(n) for n in filenames if str(n)))
+
+    def _load(name: str):
+        try:
+            return name, metadata_table_client.get_entity(partition_key=user_id, row_key=name), None
+        except ResourceNotFoundError:
+            return name, None, None
+        except Exception as exc:
+            return name, None, exc
+
+    def _row_by_row(group: List[str]) -> None:
+        for name, saved in zip(group, _io_pool_map(
+                lambda n: _update_metadata_entity_fields(user_id, n, updates), group, workers=DELETE_SOURCE_WRITE_CONCURRENCY)):
+            outcomes[name] = 'saved' if saved is not None else 'error'
+
+    def _publish(committed: List[Dict]) -> None:
+        for _delivery in range(3):
+            try:
+                _invalidate_metadata_scan_cache(user_id)
+                if storage_utils_module.DURABLE_INDEX_UPDATES:
+                    for entity in committed:
+                        storage_utils_module.publish_metadata_index_intent(user_id, str(entity['RowKey']), entity)
+                elif metadata_updates_affect_search_indexes(updates):
+                    touch_user_search_indexes_state(
+                        user_id, filenames=[str(e['RowKey']) for e in committed],
+                        touch_albums=storage_utils_module.metadata_updates_affect_album_covers(updates),
+                    )
+                elif metadata_updates_affect_sort_index(updates):
+                    touch_user_sort_index_dirty(user_id, [str(e['RowKey']) for e in committed])
+                return
+            except Exception:
+                if _delivery == 2:
+                    app.logger.warning('Metadata saved; index refresh pending for %d rows of %s', len(committed), user_id, exc_info=True)
+                else:
+                    time.sleep(0.05 * (2 ** _delivery))
+
+    for start in range(0, len(names), SOFT_DELETE_TRANSACTION_SIZE):
+        remaining = names[start:start + SOFT_DELETE_TRANSACTION_SIZE]
+        fallback: List[str] = []
+        for _attempt in range(SOFT_DELETE_TRANSACTION_ATTEMPTS):
+            loaded = list(_io_pool_map(_load, remaining, workers=DELETE_IO_CONCURRENCY))
+            operations, pending, per_row = [], [], []
+            for name, entity, failure in loaded:
+                if failure is not None:
+                    app.logger.warning('Could not read %s/%s for a bulk metadata update', user_id, name, exc_info=failure)
+                    outcomes[name] = 'error'
+                elif entity is None:
+                    outcomes[name] = 'not_found'
+                elif str(entity.get('processing_state') or '').strip().lower() == 'deleted':
+                    outcomes[name] = 'error'  # matches the per-row path, which treats a deleted photo as unsaveable
+                else:
+                    version = getattr(entity, 'metadata', {}).get('etag')
+                    already = all(entity.get(k) == v for k, v in updates.items())
+                    if not version or version == '*' or already:
+                        per_row.append(name)
+                        continue
+                    changed = {k: v for k, v in updates.items() if entity.get(k) != v}
+                    entity.update(updates)
+                    complete = _photo_processing_complete(entity)
+                    if entity.get('processing_complete') != complete:
+                        changed['processing_complete'] = complete
+                    storage_utils_module.prepare_metadata_index_intent(entity, changed)
+                    entity['last_processing_update'] = datetime.now(timezone.utc).isoformat()
+                    entity['processing_complete'] = complete
+                    operations.append(('update', entity, {
+                        'mode': UpdateMode.MERGE, 'etag': version, 'match_condition': MatchConditions.IfNotModified}))
+                    pending.append(entity)
+            fallback.extend(per_row)
+            remaining = []
+            if operations:
+                try:
+                    metadata_table_client.submit_transaction(operations)
+                except Exception:
+                    # Atomic: nothing was written, so the whole group is re-read and tried again.
+                    app.logger.info('Bulk metadata transaction for %s lost a race (attempt %s); %s rows',
+                                    user_id, _attempt + 1, len(pending), exc_info=True)
+                    remaining = [str(e['RowKey']) for e in pending]
+                    pending = []
+            if pending:
+                for entity in pending:
+                    outcomes[str(entity['RowKey'])] = 'saved'
+                _publish(pending)
+            if not remaining:
+                break
+        fallback.extend(remaining)  # lost every attempt: the per-row path reports each row's own failure
+        if fallback:
+            _row_by_row(list(dict.fromkeys(fallback)))
+    return outcomes
+
+
 def _clustering_job_types() -> set:
     return {'people_recluster', 'people_cluster', 'people_propagate', 'people_propagate_batch'}
 

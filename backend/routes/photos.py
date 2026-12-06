@@ -1544,29 +1544,15 @@ def rate_multiple_photos():
     if not valid_names:
         return app.jsonify({'rated': rated, 'errors': errors, 'success': False})
 
-    def _rate_one(safe_name: str) -> app.Tuple[str, str]:
-        try:
-            metadata = app._get_metadata_entity(user_id, safe_name)
-            if not metadata:
-                return safe_name, 'Not found'
-            saved = app._update_metadata_entity_fields(user_id, safe_name, {'rating': rating})
-            return safe_name, '' if saved is not None else 'Could not save rating'
-        except Exception:
-            app.app.logger.exception('Could not save rating for %s', safe_name)
-            return safe_name, 'Could not save rating'
+    with app.storage_utils_module.deferred_index_publication(user_id):
+        outcomes = app._update_metadata_entities_batch(user_id, valid_names, {'rating': rating})
 
-    # One index publication for the whole request instead of one per photo (each per-photo
-    # publish touches every shared index state and schedules a rebuild; see
-    # storage_utils.deferred_index_publication).
-    with app.storage_utils_module.deferred_index_publication(user_id), \
-            ThreadPoolExecutor(max_workers=app.DELETE_IO_CONCURRENCY) as executor:
-        results = list(executor.map(_rate_one, valid_names))
-
-    for safe_name, error in results:
-        if not error:
+    for safe_name in valid_names:
+        outcome = outcomes.get(safe_name, 'error')
+        if outcome == 'saved':
             rated.append(safe_name)
         else:
-            errors.append(f'{safe_name}: {error}')
+            errors.append(f"{safe_name}: {'Not found' if outcome == 'not_found' else 'Could not save rating'}")
 
     return app.jsonify({'rated': rated, 'rating': rating, 'errors': errors, 'success': len(rated) > 0})
 
@@ -1604,28 +1590,17 @@ def set_capture_date_multiple():
     if not valid_names:
         return app.jsonify({'updated': updated, 'errors': errors, 'success': False})
 
-    def _set_one(safe_name: str) -> app.Tuple[str, str]:
-        try:
-            if not app._get_metadata_entity(user_id, safe_name):
-                return safe_name, 'Not found'
-            saved = app._update_metadata_entity_fields(user_id, safe_name, {ordering_utils.USER_CAPTURE_FIELD: stored})
-            return safe_name, '' if saved is not None else 'Could not save date'
-        except Exception:
-            app.app.logger.exception('Could not save capture date for %s', safe_name)
-            return safe_name, 'Could not save date'
+    # One transaction per group of rows, and one index publication for the request (see
+    # app._update_metadata_entities_batch and storage_utils.deferred_index_publication).
+    with app.storage_utils_module.deferred_index_publication(user_id):
+        outcomes = app._update_metadata_entities_batch(user_id, valid_names, {ordering_utils.USER_CAPTURE_FIELD: stored})
 
-    # One index publication for the whole request instead of one per photo (each per-photo
-    # publish touches every shared index state and schedules a rebuild; see
-    # storage_utils.deferred_index_publication).
-    with app.storage_utils_module.deferred_index_publication(user_id), \
-            ThreadPoolExecutor(max_workers=app.DELETE_IO_CONCURRENCY) as executor:
-        results = list(executor.map(_set_one, valid_names))
-
-    for safe_name, error in results:
-        if not error:
+    for safe_name in valid_names:
+        outcome = outcomes.get(safe_name, 'error')
+        if outcome == 'saved':
             updated.append(safe_name)
         else:
-            errors.append(f'{safe_name}: {error}')
+            errors.append(f"{safe_name}: {'Not found' if outcome == 'not_found' else 'Could not save date'}")
 
     return app.jsonify({'updated': updated, 'date': stored or None, 'errors': errors, 'success': len(updated) > 0})
 

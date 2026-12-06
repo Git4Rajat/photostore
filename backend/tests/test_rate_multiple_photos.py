@@ -18,10 +18,17 @@ def _patch_common(monkeypatch, known_filenames):
     )
 
 
+def _batch(monkeypatch, known, recorded):
+    def fake(uid, names, fields):
+        recorded.extend((n, fields) for n in names)
+        return {n: ('saved' if n in known else 'not_found') for n in names}
+    monkeypatch.setattr(app, '_update_metadata_entities_batch', fake)
+
+
 def test_rates_every_valid_photo(monkeypatch):
     _patch_common(monkeypatch, {'a.jpg', 'b.jpg'})
     updated = []
-    monkeypatch.setattr(app, '_update_metadata_entity_fields', lambda uid, name, fields: updated.append((name, fields)) or fields)
+    _batch(monkeypatch, {'a.jpg', 'b.jpg'}, updated)
 
     with app.app.test_request_context('/photos/rate-multiple', method='POST', json={'filenames': ['a.jpg', 'b.jpg'], 'rating': 4}):
         response = rate_multiple_photos()
@@ -36,7 +43,7 @@ def test_rates_every_valid_photo(monkeypatch):
 
 def test_reports_errors_for_missing_photos(monkeypatch):
     _patch_common(monkeypatch, {'a.jpg'})
-    monkeypatch.setattr(app, '_update_metadata_entity_fields', lambda uid, name, fields: fields)
+    _batch(monkeypatch, {'a.jpg'}, [])
 
     with app.app.test_request_context('/photos/rate-multiple', method='POST', json={'filenames': ['a.jpg', 'missing.jpg'], 'rating': 5}):
         response = rate_multiple_photos()

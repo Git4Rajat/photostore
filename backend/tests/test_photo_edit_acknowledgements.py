@@ -64,6 +64,9 @@ def test_committed_edit_is_not_replayed_when_publication_delivery_fails(edit_tab
 
 
 def test_bulk_rating_acknowledges_only_committed_files(edit_table, monkeypatch):
+    # The group transaction keeps losing, so each row falls back to its own write; b.jpg's fails.
+    monkeypatch.setattr(edit_table, 'submit_transaction',
+        lambda operations: (_ for _ in ()).throw(ResourceModifiedError('changed')))
     original = app._update_metadata_entity_fields
     monkeypatch.setattr(app, '_update_metadata_entity_fields',
         lambda uid, name, fields: None if name == 'b.jpg' else original(uid, name, fields))
