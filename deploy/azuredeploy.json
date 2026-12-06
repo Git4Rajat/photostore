@@ -154,9 +154,9 @@
     },
     "waveClusterBaselineCarryForwardEnabled": {
       "type": "bool",
-      "defaultValue": false,
+      "defaultValue": true,
       "metadata": {
-        "description": "Reuse the previous wave end state as the next wave clustering baseline instead of rescanning the library (WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED). Needs LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT to hit during uploads. Default false: matches the code default, so a template deploy changes nothing."
+        "description": "Reuse the previous wave end state as the next wave clustering baseline instead of rescanning the library (WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED). Needs LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT to hit during uploads. Default true in the template (the code default stays false)."
       }
     },
     "waveCoalesceHoldSeconds": {
@@ -200,9 +200,9 @@
     },
     "waveClusterPageApplyEnabled": {
       "type": "bool",
-      "defaultValue": false,
+      "defaultValue": true,
       "metadata": {
-        "description": "Group-commit cluster decisions and write the people, members and face stamps of each page in coalesced Table transactions instead of per face (WAVE_CLUSTER_PAGE_APPLY_ENABLED). Default false: matches the code default, so a template deploy changes nothing."
+        "description": "Group-commit cluster decisions and write the people, members and face stamps of each page in coalesced Table transactions instead of per face (WAVE_CLUSTER_PAGE_APPLY_ENABLED). Default true in the template (the code default stays false)."
       }
     },
     "peopleFaissColdReadaheadEnabled": {
@@ -232,9 +232,9 @@
     },
     "libraryRevisionUnownedFaceWritesExempt": {
       "type": "bool",
-      "defaultValue": false,
+      "defaultValue": true,
       "metadata": {
-        "description": "Skip the library source-revision publication for face writes whose replaced row and new row are both unowned (LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT). Today every upload face batch changes the revision, which invalidates the live FAISS checkpoint and any carried-forward wave baseline. Assigned, curated or rejected faces still publish. Default false: no behaviour change."
+        "description": "Skip the library source-revision publication for face writes whose replaced row and new row are both unowned (LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT). Today every upload face batch changes the revision, which invalidates the live FAISS checkpoint and any carried-forward wave baseline. Assigned, curated or rejected faces still publish. Default true in the template (the code default stays false)."
       }
     },
     "inviteeLibraryActive": {
@@ -742,9 +742,9 @@
             },
             "waveClusterBaselineCarryForwardEnabled": {
               "type": "bool",
-              "defaultValue": false,
+              "defaultValue": true,
               "metadata": {
-                "description": "Reuse the previous wave end state as the next wave clustering baseline instead of rescanning the library (WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED). Needs LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT to hit during uploads. Default false: matches the code default, so a template deploy changes nothing."
+                "description": "Reuse the previous wave end state as the next wave clustering baseline instead of rescanning the library (WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED). Needs LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT to hit during uploads. Default true in the template (the code default stays false)."
               }
             },
             "waveCoalesceHoldSeconds": {
@@ -788,9 +788,9 @@
             },
             "waveClusterPageApplyEnabled": {
               "type": "bool",
-              "defaultValue": false,
+              "defaultValue": true,
               "metadata": {
-                "description": "Group-commit cluster decisions and write the people, members and face stamps of each page in coalesced Table transactions instead of per face (WAVE_CLUSTER_PAGE_APPLY_ENABLED). Default false: matches the code default, so a template deploy changes nothing."
+                "description": "Group-commit cluster decisions and write the people, members and face stamps of each page in coalesced Table transactions instead of per face (WAVE_CLUSTER_PAGE_APPLY_ENABLED). Default true in the template (the code default stays false)."
               }
             },
             "peopleFaissColdReadaheadEnabled": {
@@ -820,9 +820,9 @@
             },
             "libraryRevisionUnownedFaceWritesExempt": {
               "type": "bool",
-              "defaultValue": false,
+              "defaultValue": true,
               "metadata": {
-                "description": "Skip the library source-revision publication for face writes whose replaced row and new row are both unowned (LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT). Today every upload face batch changes the revision, which invalidates the live FAISS checkpoint and any carried-forward wave baseline. Assigned, curated or rejected faces still publish. Default false: no behaviour change."
+                "description": "Skip the library source-revision publication for face writes whose replaced row and new row are both unowned (LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT). Today every upload face batch changes the revision, which invalidates the live FAISS checkpoint and any carried-forward wave baseline. Assigned, curated or rejected faces still publish. Default true in the template (the code default stays false)."
               }
             },
             "inviteeLibraryActive": {
