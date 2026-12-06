@@ -1011,6 +1011,15 @@ def undo_merge(merge_id: str):
             app._delete_blob_if_present(app.BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
         return app.jsonify({'success': True, 'mergeId': merge_id})
 
+    _u0 = _um = app.time.perf_counter()
+    _ustages = {}
+
+    def _ustage(label):
+        nonlocal _um
+        now = app.time.perf_counter()
+        _ustages[label] = round(now - _um, 3)
+        _um = now
+
     affected_face_ids = set(str(fid) for fid in face_map.keys())
     try:
         affected_face_ids.update(str(fid) for fid in app.json.loads(base.get('faceIds', '[]') or '[]'))
@@ -1024,6 +1033,7 @@ def undo_merge(merge_id: str):
 
     app._write_entities_in_transactions(app.person_table_client, [
         row for row in [base, *merged] if row and 'PartitionKey' in row and 'RowKey' in row])
+    _ustage('person_rows')
 
     # Repopulate photopersonmembers to match the just-restored faceIds arrays
     # -- _merge_persons_core's own dual-write moved these rows onto the merge
@@ -1051,6 +1061,8 @@ def undo_merge(merge_id: str):
                 for fid, original_pid in face_map.items() if str(original_pid or '') != base_person_id and fid
             ], operation='delete')
 
+    _ustage('members')
+
     def _restored_face(item):
         fid, original_pid = item
         try:
@@ -1070,7 +1082,9 @@ def undo_merge(merge_id: str):
             return None
 
     restored_faces = [row for row in app._io_pool_map(_restored_face, list(face_map.items()), workers=16) if row]
+    _ustage('read_faces')
     app._write_entities_in_transactions(app.face_table_client, restored_faces)
+    _ustage('write_faces')
 
     affected_person_ids = set()
     if base.get('RowKey'):
@@ -1080,9 +1094,12 @@ def undo_merge(merge_id: str):
             affected_person_ids.add(str(m['RowKey']))
     # One face scan for all of them (the restores above invalidated the cache), not one per person.
     restored_summary = app._load_user_face_summary_by_id(user_id) if affected_person_ids else None
+    _ustage('scan')
     app._io_pool_map(lambda person_id: app._update_person_rep_embedding(user_id, person_id, face_summary=restored_summary),
                      sorted(affected_person_ids), workers=4)
+    _ustage('rep_embeddings')
     app._rebuild_metadata_faces_for_filenames(user_id, app._filenames_for_face_ids(user_id, list(affected_face_ids)))
+    _ustage('metadata_rewrite')
 
     # The merge drained (rather than redirected) any live album that was
     # following a merged-away person, so each restored person -- base and
@@ -1099,6 +1116,9 @@ def undo_merge(merge_id: str):
         pass
     if blob_name:
         app._delete_blob_if_present(app.BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
+    _ustage('resync_and_cleanup')
+    app.app.logger.info('undo timing faces=%d people=%d elapsed=%.3fs stages=%s', len(face_map), len(affected_person_ids),
+                        app.time.perf_counter() - _u0, app.json.dumps(_ustages))
 
     return app.jsonify({'success': True, 'mergeId': merge_id})
 
