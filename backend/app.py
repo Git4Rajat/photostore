@@ -13104,6 +13104,49 @@ def publish_person_label_intents(user_id, persons: Dict[str, Dict]) -> bool:
         return False
 
 
+# Most face ids a person row carries as its "rewrite only these photos" hint. Beyond it the hint is dropped and the
+# worker rewrites the person's whole photo set, which is always safe (just more work).
+PERSON_REWRITE_HINT_MAX_IDS = 800
+
+
+def _defer_person_rewrite(user_id: str, person_id: str, *, face_ids=None, membership: bool = True, rep: bool = True) -> bool:
+    """Leave a person's photo-metadata rewrite and/or representative embedding to the index worker.
+
+    A merge or undo only needs its face, member and person rows written before it answers; recomputing the
+    embedding and rewriting each photo's face list is what made it take seconds. The work is recorded on the
+    person row (the same durable label intent a rename uses, so recovery and acknowledgement already exist):
+    ``labelMembershipPending`` plus an optional ``labelRewriteFaceIds`` hint naming the faces whose photos
+    changed (no hint = every photo of the person), and ``labelRepPending`` for the embedding. A second request
+    before the worker runs adds to the first's hint, and a full rewrite already owed stays full.
+
+    Returns False when the intent could not be recorded and published; the caller then does the work itself."""
+    token = str(uuid.uuid4())
+
+    def _mutate(person: Dict) -> Optional[Dict]:
+        person['labelPending'] = token
+        if rep:
+            person['labelRepPending'] = True
+        if membership:
+            owed = _coerce_bool(person.get('labelMembershipPending'))
+            existing = str(person.get('labelRewriteFaceIds') or '')
+            hint = ''
+            if face_ids is not None and not (owed and not existing):
+                try:
+                    combined = list(dict.fromkeys([*(json.loads(existing) if existing else []), *(str(f) for f in face_ids)]))
+                except Exception:
+                    combined = None
+                if combined is not None and len(combined) <= PERSON_REWRITE_HINT_MAX_IDS:
+                    hint = json.dumps(combined)
+            person['labelMembershipPending'] = True
+            person['labelRewriteFaceIds'] = hint
+        return person
+
+    row = _update_person_entity_with_retry(user_id, person_id, _mutate)
+    if row is None:
+        return False
+    return publish_person_label_intent(user_id, person_id, row)
+
+
 def _pending_person_labels(user_id):
     from index_work import DirtySnapshot
     if people_dirty_set_table_client is None:
@@ -13129,9 +13172,12 @@ def _update_label_memberships(user_id, labels):
                     person = person_table_client.get_entity(user_id, person_id)
                 except ResourceNotFoundError:
                     continue
+                if person.get('labelRepPending'):
+                    _update_person_rep_embedding(user_id, person_id)
                 if not person.get('labelMembershipPending'):
                     continue
-                ids = json.loads(person.get('faceIds') or '[]')
+                # A merge names just the faces it moved; without that hint the whole person is rewritten.
+                ids = json.loads(person.get('labelRewriteFaceIds') or person.get('faceIds') or '[]')
                 faces = _load_face_rows_by_ids(user_id, ids)
                 for face_id in ids:
                     if str(face_id) not in faces:
@@ -13166,6 +13212,7 @@ def _ack_person_labels(user_id, labels):
                 table.update_entity({
                     'PartitionKey': user_id, 'RowKey': person_id,
                     'labelPending': '', 'labelMembershipPending': False,
+                    'labelRewriteFaceIds': '', 'labelRepPending': False,
                 }, mode=UpdateMode.MERGE, etag=person.metadata['etag'],
                     match_condition=MatchConditions.IfNotModified)
         except (ResourceNotFoundError, ResourceModifiedError):
@@ -14159,13 +14206,26 @@ def _merge_persons_core(
 
     owner_face_ids_by_person: Dict[str, set] = {}
     face_snapshot: Dict[str, Dict] = {}
+    _face_snapshot_is_full = True
     if face_table_client is not None:
         # The shared cached face summary (one scan per cache window, however many merges run --
         # a 50-pair batch used to do 50 full-table scans) supplies who owns which face. Only
         # RowKey/personId are read here; each face is re-read fresh below before it is changed.
         # A caller merging several pairs passes one snapshot: each merge's own face writes
         # invalidate the shared cache, so without it every pair would rescan the table.
-        face_snapshot = face_summary if face_summary is not None else _load_user_face_summary_by_id(user_id)
+        if face_summary is not None:
+            face_snapshot = face_summary
+        elif 0 < len(merge_id_set) <= 20:
+            # Only who owns the sources' faces is needed here: ask the table for just those rows rather than
+            # building the whole library's face summary (the filter runs in the service, so a few rows come back).
+            owner_filter = ' or '.join(f"personId eq '{_escape_odata(mid)}'" for mid in sorted(merge_id_set))
+            face_snapshot = {
+                str(row['RowKey']): dict(row) for row in face_table_client.query_entities(
+                    f"PartitionKey eq '{_escape_odata(user_id)}' and ({owner_filter})", select=['RowKey', 'personId'])
+                if row.get('RowKey')}
+            _face_snapshot_is_full = False
+        else:
+            face_snapshot = _load_user_face_summary_by_id(user_id)
         for fid, face_row in face_snapshot.items():
             owner = str(face_row.get('personId') or '')
             if fid and owner in merge_id_set:
@@ -14277,22 +14337,24 @@ def _merge_persons_core(
     _update_person_entity(user_id, person_id, {
         'faceIds': json.dumps(list(base_face_ids)),
     })
-    # The merge's own writes invalidated the shared face-summary cache; reuse the snapshot it already holds
-    # (with the moved faces patched in) instead of rescanning the whole face partition.
-    _update_person_rep_embedding(user_id, person_id, face_summary={**face_snapshot, **face_updates})
-    _merge_stage('person_row_and_rep_embedding')
+    _merge_stage('person_row')
     # Only photos whose faces changed owner get their people ids rewritten. The survivor's other
     # photos keep the same person id, so rewriting them was cost proportional to the survivor's
     # size for no change. A newly adopted name does change what every one of its photos matches
     # in search, so that case still rewrites the whole person.
     _rewrite_face_ids = list(base_face_ids) if adopted_name else list(face_updates)
-    _merged_faces = {**face_snapshot, **face_updates}
-    _rebuild_metadata_faces_for_filenames(
-        user_id,
-        _filenames_for_face_ids(user_id, _rewrite_face_ids, summary=_merged_faces),
-        face_summary=_merged_faces,
-    )
-    _merge_stage('metadata_rewrite')
+    if _defer_person_rewrite(user_id, person_id, face_ids=None if adopted_name else _rewrite_face_ids):
+        _merge_stage('defer_rewrite')
+    else:
+        # No worker to hand it to (or the intent could not be recorded): do it here.
+        _merged_faces = {**face_snapshot, **face_updates} if _face_snapshot_is_full else None
+        _update_person_rep_embedding(user_id, person_id, face_summary=_merged_faces)
+        _rebuild_metadata_faces_for_filenames(
+            user_id,
+            _filenames_for_face_ids(user_id, _rewrite_face_ids, summary=_merged_faces),
+            face_summary=_merged_faces,
+        )
+        _merge_stage('rewrite_in_request')
 
     # Finalise the restore record written before the destructive phase: same
     # RowKey (merge_id), now carrying the real faceMap so undo can revert face
