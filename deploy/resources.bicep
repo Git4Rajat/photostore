@@ -1106,7 +1106,11 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
             // above -- 4 CPU-bound-capable threads on half a vCPU just
             // increases GIL contention without adding real parallelism, and
             // fewer concurrent threads bounds peak per-replica memory too.
-            { name: 'GUNICORN_THREADS', value: '2' }
+            // 2026-12-07: raised 2->6 after the 48-user API fleet still timed out
+            // on page-load reads with the auth/read caches in place: those calls
+            // are mostly storage waits, and 2 threads x 2 workers left each
+            // replica idle on I/O while requests queued. Measured in fleet_pl2.
+            { name: 'GUNICORN_THREADS', value: '6' }
             // entrypoint.sh's default (400, +/-50 jitter) recycles the sole
             // worker (GUNICORN_WORKERS=1, so no second worker covers the
             // gap -- see entrypoint.sh's own comment) far too often under a
