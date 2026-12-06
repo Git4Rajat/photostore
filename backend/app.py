@@ -3024,7 +3024,7 @@ def _require_library_context(require_auth: bool = False):
     account = None
     if library_store is not None:
         try:
-            account = _auth_lookup_with_retry(lambda: library_store.get_user_checked(user_id))
+            account = _auth_lookup_with_retry(lambda: library_store.get_user_cached(user_id))
         except Exception:
             app.logger.warning('Account lookup failed transiently for %s', user_id, exc_info=True)
             return None, None, (jsonify({'error': 'Account verification is temporarily unavailable. Please retry.'}), 503)
@@ -3050,7 +3050,7 @@ def _require_library_context(require_auth: bool = False):
     if library_id != user_id and library_store is not None:
         try:
             is_member = _auth_lookup_with_retry(
-                lambda: library_store.get_membership_checked(user_id, library_id)
+                lambda: library_store.get_membership_cached(user_id, library_id)
             ) is not None
         except Exception:
             app.logger.warning('Membership lookup failed transiently for %s/%s', user_id, library_id, exc_info=True)
@@ -12484,7 +12484,37 @@ def light_index_build_needed(user_id: str) -> bool:
     return bool(_load_sort_index_manifest(key).get('dirty')) or access_index_is_dirty(key)
 
 
+# Read-triggered requests (advance=False) only ask "make sure an intent exists";
+# polling pages repeat them every few seconds, each costing 3-5 table reads. One
+# successful request per (library, scope, reason) per process per window is enough.
+_READ_ENQUEUE_THROTTLE_SECONDS = 5.0
+_read_enqueue_recent: Dict[Tuple[str, str, str], float] = {}
+_read_enqueue_lock = threading.Lock()
+
+
 def enqueue_index_build(user_id: str, reason: str = '', scope: str = 'full', *, coalesce: bool = True,
+                         capture: Optional[list] = None, delay_override: Optional[int] = None) -> str:
+    import index_updates
+    if reason not in index_updates.READ_REASONS or capture is not None:
+        return _enqueue_index_build(user_id, reason, scope, coalesce=coalesce, capture=capture,
+                                    delay_override=delay_override)
+    throttle_key = (str(user_id or ''), str(scope), str(reason))
+    now = time.monotonic()
+    with _read_enqueue_lock:
+        last = _read_enqueue_recent.get(throttle_key)
+    if last is not None and now - last < _READ_ENQUEUE_THROTTLE_SECONDS:
+        return 'already_active'
+    result = _enqueue_index_build(user_id, reason, scope, coalesce=coalesce, capture=capture,
+                                  delay_override=delay_override)
+    if result in ('queued', 'already_active'):
+        with _read_enqueue_lock:
+            if len(_read_enqueue_recent) > 5000:
+                _read_enqueue_recent.clear()
+            _read_enqueue_recent[throttle_key] = now
+    return result
+
+
+def _enqueue_index_build(user_id: str, reason: str = '', scope: str = 'full', *, coalesce: bool = True,
                          capture: Optional[list] = None, delay_override: Optional[int] = None) -> str:
     """Persist scoped work for index-worker; missing configuration fails closed.
 
