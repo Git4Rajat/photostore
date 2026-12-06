@@ -10965,6 +10965,19 @@ def _write_behind_gate():
             me, 'merge', {'success': True, 'personId': parts[3], 'mergeId': merge_id, 'autoAssignedFaces': 0,
                           'propagateJobId': None},
             environ={'photostore.merge_id': merge_id}) or write_behind.barrier(me)
+    if len(parts) == 5 and parts[:3] == ['', 'api', 'persons'] and parts[4] == 'label':
+        if not isinstance(data.get('name', ''), str) or not _people_features_available():
+            return write_behind.barrier(me)
+        return write_behind.accept(
+            me, 'label', {'success': True, 'personId': parts[3], 'name': data.get('name', ''), 'autoAssignedFaces': 0,
+                          'propagateJobId': None, 'indexRefreshPending': True}) or write_behind.barrier(me)
+    if len(parts) == 5 and parts[:3] == ['', 'api', 'photos'] and parts[4] == 'like':
+        # Only an explicit target is acknowledged; a bare toggle needs the stored value to answer.
+        safe = _validate_media_filename(parts[3])
+        if not safe or not isinstance(data.get('liked'), bool):
+            return write_behind.barrier(me)
+        return write_behind.accept(me, 'like', {'success': True, 'filename': parts[3], 'liked': data['liked']}) \
+            or write_behind.barrier(me)
     if len(parts) == 6 and parts[:4] == ['', 'api', 'persons', 'merge'] and parts[5] == 'undo':
         if not _people_features_available():
             return write_behind.barrier(me)

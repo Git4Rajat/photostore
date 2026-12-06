@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.37.4.10188",
-      "templateHash": "17980328731830727522"
+      "templateHash": "12673468946124830276"
     }
   },
   "parameters": {
@@ -161,9 +161,9 @@
     },
     "writeBehindEnabled": {
       "type": "bool",
-      "defaultValue": false,
+      "defaultValue": true,
       "metadata": {
-        "description": "Acknowledge merge, undo, delete, rate and set-date edits from memory and apply them in the background (WRITE_BEHIND_ENABLED). An edit accepted but not yet applied is lost if the replica is killed, and a failure after the acknowledgement is only logged. Off by default."
+        "description": "Acknowledge merge, undo, delete, rate and set-date edits from memory and apply them in the background (WRITE_BEHIND_ENABLED; the code default stays off). Covers merge, undo, delete, rate, set-date, like and label. An edit accepted but not yet applied is lost if the replica is killed, and a failure after the acknowledgement is only logged. On by default in the template."
       }
     },
     "waveCoalesceHoldSeconds": {
@@ -596,7 +596,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.37.4.10188",
-              "templateHash": "3056324175167581157"
+              "templateHash": "165489032390310099"
             }
           },
           "parameters": {
@@ -759,9 +759,9 @@
             },
             "writeBehindEnabled": {
               "type": "bool",
-              "defaultValue": false,
+              "defaultValue": true,
               "metadata": {
-                "description": "Acknowledge merge, undo, delete, rate and set-date edits from memory and apply them in the background (WRITE_BEHIND_ENABLED). An edit accepted but not yet applied is lost if the replica is killed, and a failure after the acknowledgement is only logged. Off by default."
+                "description": "Acknowledge merge, undo, delete, rate and set-date edits from memory and apply them in the background (WRITE_BEHIND_ENABLED; the code default stays off). Covers merge, undo, delete, rate, set-date, like and label. An edit accepted but not yet applied is lost if the replica is killed, and a failure after the acknowledgement is only logged. On by default in the template."
               }
             },
             "waveCoalesceHoldSeconds": {

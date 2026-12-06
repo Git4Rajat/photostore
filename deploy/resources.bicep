@@ -94,8 +94,8 @@ param waveClusterBaselineShadowEnabled bool = false
 
 @description('Reuse the previous wave end state as the next wave clustering baseline instead of rescanning the library (WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED). Needs LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT to hit during uploads. Default true in the template (the code default stays false).')
 param waveClusterBaselineCarryForwardEnabled bool = true
-@description('Acknowledge merge, undo, delete, rate and set-date edits from memory and apply them in the background (WRITE_BEHIND_ENABLED). An edit accepted but not yet applied is lost if the replica is killed, and a failure after the acknowledgement is only logged. Off by default.')
-param writeBehindEnabled bool = false
+@description('Acknowledge merge, undo, delete, rate and set-date edits from memory and apply them in the background (WRITE_BEHIND_ENABLED; the code default stays off). Covers merge, undo, delete, rate, set-date, like and label. An edit accepted but not yet applied is lost if the replica is killed, and a failure after the acknowledgement is only logged. On by default in the template.')
+param writeBehindEnabled bool = true
 @description('Seconds a closed upload intake stays open to the next selection of the chain, and how long Vision release waits for it (WAVE_COALESCE_HOLD_SECONDS). Several selections inside the hold share one wave, so cluster and index pay their per-wave setup once. 0 = one wave per closed intake. Default 90: matches the code default, so a template deploy changes nothing.')
 @minValue(0)
 @maxValue(3600)

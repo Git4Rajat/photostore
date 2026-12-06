@@ -101,3 +101,21 @@ def test_other_requests_wait_for_pending(client, monkeypatch):
     started = time.perf_counter()
     client.get('/api/albums/index', headers=H)
     assert time.perf_counter() - started >= 0.15
+
+
+def test_like_acknowledged_only_with_explicit_target(client, monkeypatch):
+    monkeypatch.setattr(app_module, '_require_user_id', lambda require_auth=False: ('lib1', None))
+    resp = client.post('/api/photos/a.jpg/like', json={'liked': True}, headers=H)
+    assert resp.get_json()['queued'] and resp.get_json()['liked'] is True
+    assert write_behind.queue.wait_idle('lib1', 5)
+    bare = client.post('/api/photos/a.jpg/like', json={}, headers=H)
+    assert 'queued' not in (bare.get_json() or {})
+
+
+def test_label_acknowledged(client, monkeypatch):
+    monkeypatch.setattr(app_module, '_require_user_id', lambda require_auth=False: ('lib1', None))
+    resp = client.post('/api/persons/p1/label', json={'name': 'Mum'}, headers=H)
+    body = resp.get_json()
+    assert body['queued'] and body['name'] == 'Mum'
+    assert write_behind.queue.wait_idle('lib1', 5)
+    assert client.post('/api/persons/p1/label', json={'name': 5}, headers=H).status_code == 400
