@@ -15904,6 +15904,14 @@ def _soft_delete_photos_now(
     trashed: List[str] = []  # deleted plus trashed rows whose trash-index entry failed: all left the gallery
     errors: List[str] = []
     total = len(valid_names)
+    _stages: Dict[str, float] = {}
+    _started = _mark = time.perf_counter()
+
+    def _stage(label: str) -> None:
+        nonlocal _mark
+        now = time.perf_counter()
+        _stages[label] = round(_stages.get(label, 0.0) + now - _mark, 3)
+        _mark = now
 
     for start in range(0, total, BULK_MUTATION_CHUNK_SIZE):
         chunk = valid_names[start:start + BULK_MUTATION_CHUNK_SIZE]
@@ -15913,9 +15921,12 @@ def _soft_delete_photos_now(
                 lambda name: (name, _get_metadata_entity(user_id, name)), chunk,
             ))
         own_rows = {name for name, metadata in metadata_results if metadata is not None}
+        _stage('read_rows')
         temp_removed = _batch_delete_upload_temp_files(names_set)
+        _stage('temp_files')
 
         row_outcomes = _soft_delete_rows(user_id, [name for name in chunk if name in own_rows])
+        _stage('soft_delete_rows')
         outcomes = [
             (name, row_outcomes.get(name, 'error') if name in own_rows
              else ('deleted' if name in temp_removed else 'not_found'))
@@ -15940,6 +15951,7 @@ def _soft_delete_photos_now(
                 _set_faces_source_deleted_for_filenames(user_id, deleted_chunk, True)
             except Exception:
                 app.logger.warning('Could not hide deleted-photo faces for %s', user_id, exc_info=True)
+        _stage('hide_faces')
         if progress is not None:
             progress(min(start + len(chunk), total), total)
 
@@ -15949,6 +15961,9 @@ def _soft_delete_photos_now(
             touch_user_search_indexes_state(user_id, filenames=trashed)
         except Exception:
             pass
+        _stage('index_touch')
+        app.logger.info('delete timing photos=%d trashed=%d elapsed=%.3fs stages=%s', total, len(trashed),
+                        time.perf_counter() - _started, json.dumps(_stages))
         try:
             touch_user_people_index_state(user_id)
         except Exception:
@@ -16166,12 +16181,15 @@ def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bo
                 pass
         return 1, member_updated, person_id
 
+    _t0 = time.perf_counter()
     work = [(name, fid) for name in names for fid in _face_ids(name)]
+    _t1 = time.perf_counter()
     for face_delta, member_delta, person_id in _io_pool_map(_update_one, work, workers=12):
         faces_updated += face_delta
         members_updated += member_delta
         if person_id:
             touched_people.add(person_id)
+    _t2 = time.perf_counter()
     if person_table_client is not None:
         def _touch_person(person_id: str) -> bool:
             try:
@@ -16183,6 +16201,7 @@ def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bo
                 return False
 
         _io_pool_map(_touch_person, sorted(touched_people), workers=12)
+    _t3 = time.perf_counter()
     if touched_people:
         # Record the touched IDs in the same ID-tracked dirty set the
         # rename/merge/delete paths use, not just the blanket manifest-dirty
@@ -16194,6 +16213,8 @@ def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bo
             touch_user_people_index_state(user_id)
         except Exception:
             pass
+    app.logger.info('face source-deleted timing photos=%d faces=%d people=%d lookup=%.3fs face_rows=%.3fs touch_people=%.3fs dirty=%.3fs',
+                    len(names), faces_updated, len(touched_people), _t1 - _t0, _t2 - _t1, _t3 - _t2, time.perf_counter() - _t3)
     return {'facesUpdated': faces_updated, 'membersUpdated': members_updated, 'personsTouched': len(touched_people)}
 
 
