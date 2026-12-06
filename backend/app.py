@@ -3623,14 +3623,17 @@ def _merge_needs_group_mode(user_id: str, rows: List[Dict]) -> bool:
 
 def _apply_person_names(user_id: str, names: Dict[str, str]) -> None:
     """Give each person row its name through the label path (source write plus recoverable publication intent)."""
-    from routes.people import _save_person_label
+    from routes.people import _save_person_labels
+    by_name: Dict[str, List[str]] = {}
     for row_id, name in names.items():
+        by_name.setdefault(name, []).append(row_id)
+    saved: Dict[str, Dict] = {}
+    for name, row_ids in by_name.items():
         try:
-            person = _save_person_label(user_id, row_id, name)
-            if person is not None:
-                publish_person_label_intent(user_id, row_id, person)
+            saved.update({rid: row for rid, row in _save_person_labels(user_id, row_ids, name).items() if row is not None})
         except Exception:
-            worker_logger.warning('Could not label person %s', row_id, exc_info=True)
+            worker_logger.warning('Could not label %d people', len(row_ids), exc_info=True)
+    publish_person_label_intents(user_id, saved)
 
 
 def _merge_persons_group(user_id: str, person_id: str, merge_ids: List, base: Dict, merged_snapshots: List[Dict]) -> Dict:
@@ -13025,6 +13028,30 @@ def publish_person_label_intent(user_id, person_id, person):
         return True
     except Exception:
         worker_logger.warning('Person label intent retained for recovery user=%s', user_id, exc_info=True)
+        return False
+
+
+def publish_person_label_intents(user_id, persons: Dict[str, Dict]) -> bool:
+    """publish_person_label_intent for many rows: one dirty-set transaction per group, one dirty mark and one
+    rebuild dispatch for all of them (per row, each was its own write, mark and queue message)."""
+    pending = {pid: row for pid, row in persons.items() if row.get('labelPending')}
+    if not pending:
+        return True
+    try:
+        if people_dirty_set_table_client is None:
+            raise RuntimeError('People dirty storage unavailable')
+        partition = _label_dirty_partition(user_id)
+        ids = list(pending)
+        for start in range(0, len(ids), SOFT_DELETE_TRANSACTION_SIZE):
+            people_dirty_set_table_client.submit_transaction([
+                ('upsert', {'PartitionKey': partition, 'RowKey': pid, 'pendingToken': pending[pid]['labelPending']})
+                for pid in ids[start:start + SOFT_DELETE_TRANSACTION_SIZE]])
+        mark_people_dirty(user_id, ids)
+        if dispatch_scoped_rebuild(user_id, 'person-label', 'people') == 'unavailable':
+            raise RuntimeError('People maintenance queue unavailable')
+        return True
+    except Exception:
+        worker_logger.warning('Person label intents retained for recovery user=%s', user_id, exc_info=True)
         return False
 
 

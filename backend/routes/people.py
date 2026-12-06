@@ -329,6 +329,67 @@ def _save_person_label(user_id, person_id, name):
     raise RuntimeError('Concurrent person label update')
 
 
+def _save_person_labels(user_id, person_ids, name):
+    """_save_person_label for many rows: person_id -> saved row (None when missing).
+
+    A group of up to SOFT_DELETE_TRANSACTION_SIZE rows commits in one ETag-guarded transaction, and the
+    rows are read in parallel. A person with hundreds of overflow shards took a minute when each was
+    saved in turn. A group that loses a race falls back to the single-row path for its rows."""
+    ids = list(dict.fromkeys(str(pid) for pid in person_ids if pid))
+    if len(ids) <= 1:
+        return {pid: _save_person_label(user_id, pid, name) for pid in ids}
+    table = getattr(app.person_table_client, '_table_client', app.person_table_client)
+    new_named = bool(name.strip()) and not app._is_unnamed_name(name)
+    results = {}
+
+    def _load(pid):
+        try:
+            return table.get_entity(partition_key=user_id, row_key=pid)
+        except app.ResourceNotFoundError:
+            return None
+
+    def _single(pid):
+        return _save_person_label(user_id, pid, name)
+
+    for start in range(0, len(ids), app.SOFT_DELETE_TRANSACTION_SIZE):
+        group = ids[start:start + app.SOFT_DELETE_TRANSACTION_SIZE]
+        operations, written, fallback, named_state_changes = [], {}, [], False
+        for pid, person in zip(group, app._io_pool_map(_load, group, workers=app.DELETE_IO_CONCURRENCY)):
+            if person is None:
+                results[pid] = None
+                continue
+            if str(person.get('name') or '') == name and not person.get('labelPending'):
+                results[pid] = dict(person)
+                continue
+            old_named = app._person_entity_is_named(person)
+            named_state_changes = named_state_changes or old_named != new_named
+            changed = dict(person, name=name, labelPending=str(app.uuid.uuid4()),
+                           labelMembershipPending=bool(person.get('labelMembershipPending') or old_named != new_named))
+            operations.append(('update', changed, {
+                'etag': person.metadata['etag'], 'match_condition': app.MatchConditions.IfNotModified}))
+            written[pid] = changed
+        if operations:
+            revision_required = (named_state_changes and app.PEOPLE_ASSIGNMENT_ENGINE == 'faiss'
+                                 and app.blob_service_client is not None)
+            if revision_required:
+                from clustering_lease import mark_library_changed
+                mark_library_changed(app.blob_service_client, app.BLOB_PEOPLE_EMBEDDING_INDEX_CONTAINER, user_id)
+            try:
+                table.submit_transaction(operations)
+                results.update(written)
+            except Exception:
+                app.app.logger.info('Label transaction for %s lost a race; %d rows one by one', user_id, len(written),
+                                    exc_info=True)
+                fallback = list(written)
+            finally:
+                if revision_required:
+                    mark_library_changed(app.blob_service_client, app.BLOB_PEOPLE_EMBEDDING_INDEX_CONTAINER, user_id)
+        if fallback:
+            results.update(zip(fallback, app._io_pool_map(_single, fallback, workers=app.DELETE_IO_CONCURRENCY)))
+    app._invalidate_people_scan_cache(user_id)
+    return results
+
+
 @people_bp.route('/api/persons/<person_id>/label', methods=['POST'])
 def label_person(person_id: str):
     user_id, error = app._require_user_id()
@@ -346,11 +407,10 @@ def label_person(person_id: str):
         return app.jsonify({'error': 'Not found'}), 404
     _t1 = app.time.perf_counter()
     shard_ids = app._person_shard_ids(user_id, person_id)
-    for shard_id in shard_ids:
-        try:
-            _save_person_label(user_id, shard_id, name)       # the group shares one name (also for name search)
-        except Exception:
-            app.app.logger.warning('Could not label overflow person %s', shard_id, exc_info=True)
+    try:
+        _save_person_labels(user_id, shard_ids, name)         # the group shares one name (also for name search)
+    except Exception:
+        app.app.logger.warning('Could not label overflow persons of %s', person_id, exc_info=True)
     _t2 = app.time.perf_counter()
     app._apply_live_album_rename(user_id, person_id, name)
     _t3 = app.time.perf_counter()
