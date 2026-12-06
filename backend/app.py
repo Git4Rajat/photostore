@@ -3024,7 +3024,7 @@ def _require_library_context(require_auth: bool = False):
     account = None
     if library_store is not None:
         try:
-            account = _auth_lookup_with_retry(lambda: library_store.get_user_checked(user_id))
+            account = _auth_lookup_with_retry(lambda: library_store.get_user_cached(user_id))
         except Exception:
             app.logger.warning('Account lookup failed transiently for %s', user_id, exc_info=True)
             return None, None, (jsonify({'error': 'Account verification is temporarily unavailable. Please retry.'}), 503)
@@ -3050,7 +3050,7 @@ def _require_library_context(require_auth: bool = False):
     if library_id != user_id and library_store is not None:
         try:
             is_member = _auth_lookup_with_retry(
-                lambda: library_store.get_membership_checked(user_id, library_id)
+                lambda: library_store.get_membership_cached(user_id, library_id)
             ) is not None
         except Exception:
             app.logger.warning('Membership lookup failed transiently for %s/%s', user_id, library_id, exc_info=True)
@@ -10904,6 +10904,90 @@ MAX_JSON_BODY_BYTES = int(os.getenv('MAX_JSON_BODY_BYTES', str(16 * 1024 * 1024)
 MAX_AUTH_BODY_BYTES = int(os.getenv('MAX_AUTH_BODY_BYTES', str(64 * 1024)))
 
 
+import sys
+import ordering_utils
+import write_behind
+
+
+@app.before_request
+def _write_behind_gate():
+    """Acknowledge bulk edits from memory and apply them behind the response (see write_behind.py);
+    hold any other request from a library until its queued edits are applied."""
+    if not write_behind.ENABLED or request.environ.get(write_behind.REPLAY_ENVIRON_KEY):
+        return None
+    path = request.path
+    if not path.startswith('/api/'):
+        return None
+    if request.method != 'POST':
+        write_behind.barrier(sys.modules[__name__])
+        return None
+    me = sys.modules[__name__]
+    route = path.rstrip('/')
+    data = request.get_json(silent=True) or {}
+    if route in ('/api/photos/delete', '/api/photos/rate-multiple', '/api/photos/set-capture-date'):
+        names, errors = [], []
+        raw = data.get('filenames', [])
+        if isinstance(raw, list) and raw:
+            seen = set()
+            for filename in raw:
+                safe = _validate_media_filename(filename)
+                if not safe:
+                    errors.append(f'{filename}: Invalid filename')
+                elif safe not in seen:
+                    seen.add(safe)
+                    names.append(safe)
+        if not names or len(names) > BULK_MUTATION_MAX_ITEMS or len(names) >= BULK_MUTATION_ASYNC_THRESHOLD:
+            return write_behind.barrier(me)
+        if route == '/api/photos/delete':
+            return write_behind.accept(me, 'delete', {'deleted': names, 'errors': errors, 'success': True}) \
+                or write_behind.barrier(me)
+        if route == '/api/photos/rate-multiple':
+            rating = data.get('rating', 0)
+            if not isinstance(rating, int) or isinstance(rating, bool) or rating < 0 or rating > 5:
+                return write_behind.barrier(me)
+            return write_behind.accept(me, 'rate', {'rated': names, 'rating': rating, 'errors': errors, 'success': True}) \
+                or write_behind.barrier(me)
+        raw_date = data.get('date')
+        stored = '' if raw_date in (None, '') else str(raw_date).strip()
+        if stored:
+            parsed = ordering_utils.parse_user_capture_date(raw_date)
+            if parsed is None or parsed.date() > datetime.now(timezone.utc).date() + timedelta(days=1):
+                return write_behind.barrier(me)
+        return write_behind.accept(me, 'set-date', {'updated': names, 'date': stored or None, 'errors': errors, 'success': True}) \
+            or write_behind.barrier(me)
+    parts = route.split('/')
+    if len(parts) == 5 and parts[:3] == ['', 'api', 'persons'] and parts[4] == 'merge':
+        merge_ids = data.get('mergeIds', [])
+        if not isinstance(merge_ids, list) or not _people_features_available():
+            return write_behind.barrier(me)
+        merge_id = write_behind.new_merge_id()
+        return write_behind.accept(
+            me, 'merge', {'success': True, 'personId': parts[3], 'mergeId': merge_id, 'autoAssignedFaces': 0,
+                          'propagateJobId': None},
+            environ={'photostore.merge_id': merge_id}) or write_behind.barrier(me)
+    if len(parts) == 5 and parts[:3] == ['', 'api', 'persons'] and parts[4] == 'label':
+        if not isinstance(data.get('name', ''), str) or not _people_features_available():
+            return write_behind.barrier(me)
+        return write_behind.accept(
+            me, 'label', {'success': True, 'personId': parts[3], 'name': data.get('name', ''), 'autoAssignedFaces': 0,
+                          'propagateJobId': None, 'indexRefreshPending': True}) or write_behind.barrier(me)
+    if len(parts) == 5 and parts[:3] == ['', 'api', 'photos'] and parts[4] == 'like':
+        # Only an explicit target is acknowledged; a bare toggle needs the stored value to answer.
+        safe = _validate_media_filename(parts[3])
+        if not safe or not isinstance(data.get('liked'), bool):
+            return write_behind.barrier(me)
+        return write_behind.accept(me, 'like', {'success': True, 'filename': parts[3], 'liked': data['liked']}) \
+            or write_behind.barrier(me)
+    if len(parts) == 6 and parts[:4] == ['', 'api', 'persons', 'merge'] and parts[5] == 'undo':
+        if not _people_features_available():
+            return write_behind.barrier(me)
+        return write_behind.accept(me, 'undo', {'success': True, 'mergeId': parts[4]}) or write_behind.barrier(me)
+    return write_behind.barrier(me)
+
+
+write_behind.register_shutdown_drain()
+
+
 @app.before_request
 def _limit_json_body_size():
     length = request.content_length
@@ -12400,7 +12484,37 @@ def light_index_build_needed(user_id: str) -> bool:
     return bool(_load_sort_index_manifest(key).get('dirty')) or access_index_is_dirty(key)
 
 
+# Read-triggered requests (advance=False) only ask "make sure an intent exists";
+# polling pages repeat them every few seconds, each costing 3-5 table reads. One
+# successful request per (library, scope, reason) per process per window is enough.
+_READ_ENQUEUE_THROTTLE_SECONDS = 5.0
+_read_enqueue_recent: Dict[Tuple[str, str, str], float] = {}
+_read_enqueue_lock = threading.Lock()
+
+
 def enqueue_index_build(user_id: str, reason: str = '', scope: str = 'full', *, coalesce: bool = True,
+                         capture: Optional[list] = None, delay_override: Optional[int] = None) -> str:
+    import index_updates
+    if reason not in index_updates.READ_REASONS or capture is not None:
+        return _enqueue_index_build(user_id, reason, scope, coalesce=coalesce, capture=capture,
+                                    delay_override=delay_override)
+    throttle_key = (str(user_id or ''), str(scope), str(reason))
+    now = time.monotonic()
+    with _read_enqueue_lock:
+        last = _read_enqueue_recent.get(throttle_key)
+    if last is not None and now - last < _READ_ENQUEUE_THROTTLE_SECONDS:
+        return 'already_active'
+    result = _enqueue_index_build(user_id, reason, scope, coalesce=coalesce, capture=capture,
+                                  delay_override=delay_override)
+    if result in ('queued', 'already_active'):
+        with _read_enqueue_lock:
+            if len(_read_enqueue_recent) > 5000:
+                _read_enqueue_recent.clear()
+            _read_enqueue_recent[throttle_key] = now
+    return result
+
+
+def _enqueue_index_build(user_id: str, reason: str = '', scope: str = 'full', *, coalesce: bool = True,
                          capture: Optional[list] = None, delay_override: Optional[int] = None) -> str:
     """Persist scoped work for index-worker; missing configuration fails closed.
 
@@ -13104,6 +13218,49 @@ def publish_person_label_intents(user_id, persons: Dict[str, Dict]) -> bool:
         return False
 
 
+# Most face ids a person row carries as its "rewrite only these photos" hint. Beyond it the hint is dropped and the
+# worker rewrites the person's whole photo set, which is always safe (just more work).
+PERSON_REWRITE_HINT_MAX_IDS = 800
+
+
+def _defer_person_rewrite(user_id: str, person_id: str, *, face_ids=None, membership: bool = True, rep: bool = True) -> bool:
+    """Leave a person's photo-metadata rewrite and/or representative embedding to the index worker.
+
+    A merge or undo only needs its face, member and person rows written before it answers; recomputing the
+    embedding and rewriting each photo's face list is what made it take seconds. The work is recorded on the
+    person row (the same durable label intent a rename uses, so recovery and acknowledgement already exist):
+    ``labelMembershipPending`` plus an optional ``labelRewriteFaceIds`` hint naming the faces whose photos
+    changed (no hint = every photo of the person), and ``labelRepPending`` for the embedding. A second request
+    before the worker runs adds to the first's hint, and a full rewrite already owed stays full.
+
+    Returns False when the intent could not be recorded and published; the caller then does the work itself."""
+    token = str(uuid.uuid4())
+
+    def _mutate(person: Dict) -> Optional[Dict]:
+        person['labelPending'] = token
+        if rep:
+            person['labelRepPending'] = True
+        if membership:
+            owed = _coerce_bool(person.get('labelMembershipPending'))
+            existing = str(person.get('labelRewriteFaceIds') or '')
+            hint = ''
+            if face_ids is not None and not (owed and not existing):
+                try:
+                    combined = list(dict.fromkeys([*(json.loads(existing) if existing else []), *(str(f) for f in face_ids)]))
+                except Exception:
+                    combined = None
+                if combined is not None and len(combined) <= PERSON_REWRITE_HINT_MAX_IDS:
+                    hint = json.dumps(combined)
+            person['labelMembershipPending'] = True
+            person['labelRewriteFaceIds'] = hint
+        return person
+
+    row = _update_person_entity_with_retry(user_id, person_id, _mutate)
+    if row is None:
+        return False
+    return publish_person_label_intent(user_id, person_id, row)
+
+
 def _pending_person_labels(user_id):
     from index_work import DirtySnapshot
     if people_dirty_set_table_client is None:
@@ -13129,9 +13286,12 @@ def _update_label_memberships(user_id, labels):
                     person = person_table_client.get_entity(user_id, person_id)
                 except ResourceNotFoundError:
                     continue
+                if person.get('labelRepPending'):
+                    _update_person_rep_embedding(user_id, person_id)
                 if not person.get('labelMembershipPending'):
                     continue
-                ids = json.loads(person.get('faceIds') or '[]')
+                # A merge names just the faces it moved; without that hint the whole person is rewritten.
+                ids = json.loads(person.get('labelRewriteFaceIds') or person.get('faceIds') or '[]')
                 faces = _load_face_rows_by_ids(user_id, ids)
                 for face_id in ids:
                     if str(face_id) not in faces:
@@ -13166,6 +13326,7 @@ def _ack_person_labels(user_id, labels):
                 table.update_entity({
                     'PartitionKey': user_id, 'RowKey': person_id,
                     'labelPending': '', 'labelMembershipPending': False,
+                    'labelRewriteFaceIds': '', 'labelRepPending': False,
                 }, mode=UpdateMode.MERGE, etag=person.metadata['etag'],
                     match_condition=MatchConditions.IfNotModified)
         except (ResourceNotFoundError, ResourceModifiedError):
@@ -14100,7 +14261,8 @@ def _merge_persons_core(
     # Writing base + merged snapshots up front guarantees undo_merge can always
     # bring the original people (and their names) back; the record is finalised
     # with the real faceMap once reassignment completes.
-    merge_id = str(uuid.uuid4())
+    # A write-behind acknowledgement has already told the caller this id (see write_behind.py).
+    merge_id = (request.environ.get('photostore.merge_id') if has_request_context() else None) or str(uuid.uuid4())
     merged_snapshots = []
     for mid in merge_ids:
         try:
@@ -14159,13 +14321,26 @@ def _merge_persons_core(
 
     owner_face_ids_by_person: Dict[str, set] = {}
     face_snapshot: Dict[str, Dict] = {}
+    _face_snapshot_is_full = True
     if face_table_client is not None:
         # The shared cached face summary (one scan per cache window, however many merges run --
         # a 50-pair batch used to do 50 full-table scans) supplies who owns which face. Only
         # RowKey/personId are read here; each face is re-read fresh below before it is changed.
         # A caller merging several pairs passes one snapshot: each merge's own face writes
         # invalidate the shared cache, so without it every pair would rescan the table.
-        face_snapshot = face_summary if face_summary is not None else _load_user_face_summary_by_id(user_id)
+        if face_summary is not None:
+            face_snapshot = face_summary
+        elif 0 < len(merge_id_set) <= 20:
+            # Only who owns the sources' faces is needed here: ask the table for just those rows rather than
+            # building the whole library's face summary (the filter runs in the service, so a few rows come back).
+            owner_filter = ' or '.join(f"personId eq '{_escape_odata(mid)}'" for mid in sorted(merge_id_set))
+            face_snapshot = {
+                str(row['RowKey']): dict(row) for row in face_table_client.query_entities(
+                    f"PartitionKey eq '{_escape_odata(user_id)}' and ({owner_filter})", select=['RowKey', 'personId'])
+                if row.get('RowKey')}
+            _face_snapshot_is_full = False
+        else:
+            face_snapshot = _load_user_face_summary_by_id(user_id)
         for fid, face_row in face_snapshot.items():
             owner = str(face_row.get('personId') or '')
             if fid and owner in merge_id_set:
@@ -14277,22 +14452,24 @@ def _merge_persons_core(
     _update_person_entity(user_id, person_id, {
         'faceIds': json.dumps(list(base_face_ids)),
     })
-    # The merge's own writes invalidated the shared face-summary cache; reuse the snapshot it already holds
-    # (with the moved faces patched in) instead of rescanning the whole face partition.
-    _update_person_rep_embedding(user_id, person_id, face_summary={**face_snapshot, **face_updates})
-    _merge_stage('person_row_and_rep_embedding')
+    _merge_stage('person_row')
     # Only photos whose faces changed owner get their people ids rewritten. The survivor's other
     # photos keep the same person id, so rewriting them was cost proportional to the survivor's
     # size for no change. A newly adopted name does change what every one of its photos matches
     # in search, so that case still rewrites the whole person.
     _rewrite_face_ids = list(base_face_ids) if adopted_name else list(face_updates)
-    _merged_faces = {**face_snapshot, **face_updates}
-    _rebuild_metadata_faces_for_filenames(
-        user_id,
-        _filenames_for_face_ids(user_id, _rewrite_face_ids, summary=_merged_faces),
-        face_summary=_merged_faces,
-    )
-    _merge_stage('metadata_rewrite')
+    if _defer_person_rewrite(user_id, person_id, face_ids=None if adopted_name else _rewrite_face_ids):
+        _merge_stage('defer_rewrite')
+    else:
+        # No worker to hand it to (or the intent could not be recorded): do it here.
+        _merged_faces = {**face_snapshot, **face_updates} if _face_snapshot_is_full else None
+        _update_person_rep_embedding(user_id, person_id, face_summary=_merged_faces)
+        _rebuild_metadata_faces_for_filenames(
+            user_id,
+            _filenames_for_face_ids(user_id, _rewrite_face_ids, summary=_merged_faces),
+            face_summary=_merged_faces,
+        )
+        _merge_stage('rewrite_in_request')
 
     # Finalise the restore record written before the destructive phase: same
     # RowKey (merge_id), now carrying the real faceMap so undo can revert face
