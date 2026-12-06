@@ -156,3 +156,26 @@ def test_person_detail_pages_faces_best_first_without_per_face_reads(monkeypatch
     with app.app.test_request_context('/api/persons/P'):
         everything = people.get_person('P').get_json()
     assert len(everything['faces']) == 250 and 'hasMore' not in everything
+
+
+def _record_rewrites(monkeypatch):
+    rewritten = []
+    monkeypatch.setattr(app, '_rebuild_metadata_faces_for_filenames',
+                        lambda uid, names, **k: rewritten.append(sorted(names)) or {'files': list(names)})
+    return rewritten
+
+
+def test_merge_rewrites_only_the_photos_of_the_faces_that_moved(monkeypatch):
+    # A already owns f1; absorbing B moves f2 and f3. f1's photo keeps the same person id, so it is not rewritten.
+    _world(monkeypatch)
+    rewritten = _record_rewrites(monkeypatch)
+    app._merge_persons_core('u1', 'A', ['B'])
+    assert rewritten == [['f2.jpg', 'f3.jpg']]
+
+
+def test_merge_that_adopts_a_name_rewrites_every_photo_of_the_survivor(monkeypatch):
+    # B is unnamed and takes "Asha" from A, which changes what all of B's photos match in search.
+    _world(monkeypatch)
+    rewritten = _record_rewrites(monkeypatch)
+    app._merge_persons_core('u1', 'B', ['A'])
+    assert rewritten == [['f1.jpg', 'f2.jpg', 'f3.jpg']]

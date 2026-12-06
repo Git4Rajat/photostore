@@ -1555,7 +1555,11 @@ def rate_multiple_photos():
             app.app.logger.exception('Could not save rating for %s', safe_name)
             return safe_name, 'Could not save rating'
 
-    with ThreadPoolExecutor(max_workers=app.DELETE_IO_CONCURRENCY) as executor:
+    # One index publication for the whole request instead of one per photo (each per-photo
+    # publish touches every shared index state and schedules a rebuild; see
+    # storage_utils.deferred_index_publication).
+    with app.storage_utils_module.deferred_index_publication(user_id), \
+            ThreadPoolExecutor(max_workers=app.DELETE_IO_CONCURRENCY) as executor:
         results = list(executor.map(_rate_one, valid_names))
 
     for safe_name, error in results:
@@ -1610,7 +1614,11 @@ def set_capture_date_multiple():
             app.app.logger.exception('Could not save capture date for %s', safe_name)
             return safe_name, 'Could not save date'
 
-    with ThreadPoolExecutor(max_workers=app.DELETE_IO_CONCURRENCY) as executor:
+    # One index publication for the whole request instead of one per photo (each per-photo
+    # publish touches every shared index state and schedules a rebuild; see
+    # storage_utils.deferred_index_publication).
+    with app.storage_utils_module.deferred_index_publication(user_id), \
+            ThreadPoolExecutor(max_workers=app.DELETE_IO_CONCURRENCY) as executor:
         results = list(executor.map(_set_one, valid_names))
 
     for safe_name, error in results:

@@ -13851,6 +13851,15 @@ def _merge_persons_core(
     except Exception:
         return None
 
+    _merge_started = _merge_mark = time.perf_counter()
+    _merge_stages: Dict[str, float] = {}
+
+    def _merge_stage(label: str) -> None:
+        nonlocal _merge_mark
+        now = time.perf_counter()
+        _merge_stages[label] = round(now - _merge_mark, 3)
+        _merge_mark = now
+
     base_snapshot = dict(base)
     face_map = {}
     try:
@@ -13935,6 +13944,7 @@ def _merge_persons_core(
             owner = str(face_row.get('personId') or '')
             if fid and owner in merge_id_set:
                 owner_face_ids_by_person.setdefault(owner, set()).add(fid)
+    _merge_stage('snapshot_and_scan')
 
     # Captured per source person before its row is deleted below, so the old
     # (mid, faceId) membership rows can be cleared once the merge actually
@@ -13968,6 +13978,7 @@ def _merge_persons_core(
 
     ordered_fids = list(dict.fromkeys(str(f) for ids in mid_face_ids_before_delete.values() for f in ids))
     fresh_faces = dict(_io_pool_map(_read_face, ordered_fids, workers=16))
+    _merge_stage('read_moved_faces')
     for mid in merge_ids:
         for fid in mid_face_ids_before_delete.get(str(mid), []):
             fid = str(fid)
@@ -14005,6 +14016,7 @@ def _merge_persons_core(
 
     _batch_upsert_entities(face_table_client, list(face_updates.values()))
     _io_pool_map(lambda fid: _add_person_member(user_id, person_id, fid), list(face_updates), workers=16)
+    _merge_stage('write_faces_and_members')
 
     for mid in merge_ids:
         try:
@@ -14014,7 +14026,9 @@ def _merge_persons_core(
         _io_pool_map(lambda fid, _m=str(mid): _remove_person_member(_m, fid),
                      mid_face_ids_before_delete.get(str(mid), []), workers=16)
 
+    _merge_stage('delete_sources')
     base_name = str(base.get('name') or '').strip()
+    adopted_name = False
     if _is_unnamed_name(base_name):
         best_name = ''
         best_count = -1
@@ -14032,15 +14046,23 @@ def _merge_persons_core(
                 best_name = merged_name
         if best_name:
             _update_person_entity(user_id, person_id, {'name': best_name})
+            adopted_name = True
 
     _update_person_entity(user_id, person_id, {
         'faceIds': json.dumps(list(base_face_ids)),
     })
     _update_person_rep_embedding(user_id, person_id)
+    _merge_stage('person_row_and_rep_embedding')
+    # Only photos whose faces changed owner get their people ids rewritten. The survivor's other
+    # photos keep the same person id, so rewriting them was cost proportional to the survivor's
+    # size for no change. A newly adopted name does change what every one of its photos matches
+    # in search, so that case still rewrites the whole person.
+    _rewrite_face_ids = list(base_face_ids) if adopted_name else list(face_updates)
     _rebuild_metadata_faces_for_filenames(
         user_id,
-        _filenames_for_face_ids(user_id, list(base_face_ids), summary={**face_snapshot, **face_updates}),
+        _filenames_for_face_ids(user_id, _rewrite_face_ids, summary={**face_snapshot, **face_updates}),
     )
+    _merge_stage('metadata_rewrite')
 
     # Finalise the restore record written before the destructive phase: same
     # RowKey (merge_id), now carrying the real faceMap so undo can revert face
@@ -14065,6 +14087,9 @@ def _merge_persons_core(
     # goes empty.
     _resync_person_rule_albums_for_many(user_id, [str(m) for m in merge_ids])
     _resync_person_rule_albums(user_id, person_id)
+    _merge_stage('record_and_album_resync')
+    app.logger.info('merge timing person=%s moved=%d total=%d elapsed=%.3fs stages=%s', person_id, len(face_updates),
+                    len(base_face_ids), time.perf_counter() - _merge_started, json.dumps(_merge_stages))
 
     return {'mergeId': merge_id}
 
