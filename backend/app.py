@@ -8363,6 +8363,7 @@ def _rebuild_metadata_faces_for_filename(
     strict: bool = False,
     write_sink: Optional[Dict[str, Dict]] = None,
     group_roots: Optional[Dict[str, str]] = None,
+    face_rows: Optional[List[Dict]] = None,
 ) -> Dict:
     if metadata_table_client is None or face_table_client is None:
         return {'updated': False, 'missingMetadata': True}
@@ -8394,8 +8395,8 @@ def _rebuild_metadata_faces_for_filename(
     # every assignment-producing message -- not just multi-face ones --
     # would otherwise force a fresh full-partition rescan here. Falls back
     # to the shared cache when omitted, for any other caller.
-    rows = None
-    if face_summary is None:
+    rows = list(face_rows) if face_rows is not None else None
+    if face_summary is None and rows is None:
         # This photo's faces come from the filename -> face-ids index (a point read plus a few face point
         # reads), not from the whole-library face summary: naming a cluster rebuilds one photo per face, and
         # scanning every face in the library once per photo was O(faces x photos).
@@ -8492,7 +8493,10 @@ def _rebuild_metadata_faces_for_filenames(
     searchable_person_index: Optional[Dict[str, str]] = None,
     dry_run: bool = False,
     strict: bool = False,
+    face_summary: Optional[Dict[str, Dict]] = None,
 ) -> Dict:
+    """face_summary: a caller that already holds every face row (a merge or undo just wrote them) passes it so
+    each photo's faces come from memory, not a filename lookup and a point read per face."""
     if searchable_person_index is None:
         searchable_person_index = _load_searchable_person_name_index(user_id)
     unique_filenames = []
@@ -8504,6 +8508,14 @@ def _rebuild_metadata_faces_for_filenames(
             seen.add(value)
     pending_writes: Dict[str, Dict] = {}
     group_roots = _person_group_roots(user_id) if unique_filenames else {}
+    rows_by_filename: Optional[Dict[str, List[Dict]]] = None
+    if face_summary is not None:
+        wanted = set(unique_filenames)
+        rows_by_filename = {name: [] for name in unique_filenames}
+        for face in face_summary.values():
+            name = str(face.get('filename') or '')
+            if name in wanted:
+                rows_by_filename[name].append(face)
     results = _io_pool_map(
         lambda filename: _rebuild_metadata_faces_for_filename(
             user_id,
@@ -8513,6 +8525,7 @@ def _rebuild_metadata_faces_for_filenames(
             strict=strict,
             write_sink=pending_writes,
             group_roots=group_roots,
+            face_rows=rows_by_filename[filename] if rows_by_filename is not None else None,
         ),
         unique_filenames,
     )
@@ -14273,9 +14286,11 @@ def _merge_persons_core(
     # size for no change. A newly adopted name does change what every one of its photos matches
     # in search, so that case still rewrites the whole person.
     _rewrite_face_ids = list(base_face_ids) if adopted_name else list(face_updates)
+    _merged_faces = {**face_snapshot, **face_updates}
     _rebuild_metadata_faces_for_filenames(
         user_id,
-        _filenames_for_face_ids(user_id, _rewrite_face_ids, summary={**face_snapshot, **face_updates}),
+        _filenames_for_face_ids(user_id, _rewrite_face_ids, summary=_merged_faces),
+        face_summary=_merged_faces,
     )
     _merge_stage('metadata_rewrite')
 

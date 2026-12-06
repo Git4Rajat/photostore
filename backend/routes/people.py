@@ -1098,7 +1098,9 @@ def undo_merge(merge_id: str):
     app._io_pool_map(lambda person_id: app._update_person_rep_embedding(user_id, person_id, face_summary=restored_summary),
                      sorted(affected_person_ids), workers=4)
     _ustage('rep_embeddings')
-    app._rebuild_metadata_faces_for_filenames(user_id, app._filenames_for_face_ids(user_id, list(affected_face_ids)))
+    app._rebuild_metadata_faces_for_filenames(
+        user_id, app._filenames_for_face_ids(user_id, list(affected_face_ids), summary=restored_summary),
+        face_summary=restored_summary)
     _ustage('metadata_rewrite')
 
     # The merge drained (rather than redirected) any live album that was
