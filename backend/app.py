@@ -6664,6 +6664,38 @@ def _batch_upsert_entities(table_client, entities, *, chunk_size: int = 100) -> 
                 raise failure
 
 
+def _write_entities_in_transactions(table_client, entities, *, operation: str = 'upsert') -> int:
+    """Upsert (or delete) entities in single-partition transactions, size-bounded like _batch_upsert_entities
+    but without its per-person membership sync. A chunk that fails is retried row by row, and a row that still
+    fails is logged and skipped. Returns how many rows were written. Writing rows one at a time costs one
+    tracked source write (cache invalidation plus a people-index touch) each."""
+    if table_client is None:
+        return 0
+    rows = sorted(entities, key=lambda entity: str(entity['PartitionKey']))
+    written = 0
+    for chunk in _table_operation_chunks(((operation, entity) for entity in rows)):
+        try:
+            table_client.submit_transaction(chunk)
+            written += len(chunk)
+            continue
+        except Exception:
+            app.logger.info('Table transaction of %d rows failed for %s; writing one by one', len(chunk), operation,
+                            exc_info=True)
+        for _, entity in chunk:
+            try:
+                if operation == 'delete':
+                    table_client.delete_entity(partition_key=entity['PartitionKey'], row_key=entity['RowKey'])
+                else:
+                    table_client.upsert_entity(entity)
+                written += 1
+            except ResourceNotFoundError:
+                if operation == 'delete':
+                    written += 1
+            except Exception:
+                app.logger.exception('Failed to %s table row %s/%s', operation, entity['PartitionKey'], entity['RowKey'])
+    return written
+
+
 def _load_searchable_person_name_index(user_id: str) -> Dict[str, str]:
     if person_table_client is None:
         return {}

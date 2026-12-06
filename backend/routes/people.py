@@ -980,14 +980,21 @@ def undo_merge(merge_id: str):
         # the photos' metadata follows in the index worker rather than inside this request.
         saved = ([base] if base.get('RowKey') else []) + [m for m in merged if m.get('RowKey')]
         renames = {}
-        for row in saved:
+
+        def _current_name(row):
             try:
-                current = str(app.person_table_client.get_entity(partition_key=user_id, row_key=row['RowKey']).get('name') or '')
+                return str(app.person_table_client.get_entity(partition_key=user_id, row_key=row['RowKey']).get('name') or '')
             except app.ResourceNotFoundError:
-                current = str(row.get('name') or '')
+                return str(row.get('name') or '')
+
+        restored_rows = []
+        for row, current in zip(saved, app._io_pool_map(_current_name, saved, workers=16)):
             if current != str(row.get('name') or ''):
                 renames[str(row['RowKey'])] = str(row.get('name') or '')
-            app.person_table_client.upsert_entity({**row, 'name': current})
+            restored_rows.append({**row, 'name': current})
+        # A big group is hundreds of rows: write them in transactions, not one tracked write each.
+        if app._write_entities_in_transactions(app.person_table_client, restored_rows) != len(restored_rows):
+            return app.jsonify({'error': 'Could not restore every person row'}), 500
         restored_ids = [str(row['RowKey']) for row in saved]
         app._apply_person_names(user_id, renames)
         app._resync_person_rule_albums_for_many(user_id, restored_ids)
@@ -1015,18 +1022,8 @@ def undo_merge(merge_id: str):
         except Exception:
             pass
 
-    if base and 'PartitionKey' in base and 'RowKey' in base:
-        try:
-            app.person_table_client.upsert_entity(base)
-        except Exception:
-            pass
-
-    for m in merged:
-        if 'PartitionKey' in m and 'RowKey' in m:
-            try:
-                app.person_table_client.upsert_entity(m)
-            except Exception:
-                pass
+    app._write_entities_in_transactions(app.person_table_client, [
+        row for row in [base, *merged] if row and 'PartitionKey' in row and 'RowKey' in row])
 
     # Repopulate photopersonmembers to match the just-restored faceIds arrays
     # -- _merge_persons_core's own dual-write moved these rows onto the merge
@@ -1042,16 +1039,19 @@ def undo_merge(merge_id: str):
         except Exception:
             restored_face_ids = []
         member_adds.extend((restored_person_id, str(fid)) for fid in restored_face_ids)
-    app._io_pool_map(lambda pair: app._add_person_member(user_id, pair[0], pair[1]), member_adds, workers=16)
-    base_person_id = str(base.get('RowKey') or '')
-    if base_person_id:
-        app._io_pool_map(
-            lambda fid: app._remove_person_member(base_person_id, fid),
-            [str(fid) for fid, original_pid in face_map.items() if str(original_pid or '') != base_person_id],
-            workers=16,
-        )
+    if app.person_members_table_client is not None:
+        added_at = app.datetime.now(app.timezone.utc).isoformat()
+        app._write_entities_in_transactions(app.person_members_table_client, [
+            {'PartitionKey': pid, 'RowKey': fid, 'userId': user_id, 'addedAt': added_at}
+            for pid, fid in member_adds if pid and fid])
+        base_person_id = str(base.get('RowKey') or '')
+        if base_person_id:
+            app._write_entities_in_transactions(app.person_members_table_client, [
+                {'PartitionKey': base_person_id, 'RowKey': str(fid)}
+                for fid, original_pid in face_map.items() if str(original_pid or '') != base_person_id and fid
+            ], operation='delete')
 
-    def _restore_face(item):
+    def _restored_face(item):
         fid, original_pid = item
         try:
             face_ent = app.face_table_client.get_entity(partition_key=user_id, row_key=fid)
@@ -1065,11 +1065,12 @@ def undo_merge(merge_id: str):
             except Exception:
                 current_confidence = 0.0
             face_ent['confidence'] = min(current_confidence if current_confidence > 0 else 0.8, 0.95)
-            app.face_table_client.upsert_entity(face_ent)
+            return dict(face_ent)
         except Exception:
-            pass
+            return None
 
-    app._io_pool_map(_restore_face, list(face_map.items()), workers=16)
+    restored_faces = [row for row in app._io_pool_map(_restored_face, list(face_map.items()), workers=16) if row]
+    app._write_entities_in_transactions(app.face_table_client, restored_faces)
 
     affected_person_ids = set()
     if base.get('RowKey'):
@@ -1077,8 +1078,7 @@ def undo_merge(merge_id: str):
     for m in merged:
         if m.get('RowKey'):
             affected_person_ids.add(str(m['RowKey']))
-    for person_id in affected_person_ids:
-        app._update_person_rep_embedding(user_id, person_id)
+    app._io_pool_map(lambda person_id: app._update_person_rep_embedding(user_id, person_id), sorted(affected_person_ids), workers=4)
     app._rebuild_metadata_faces_for_filenames(user_id, app._filenames_for_face_ids(user_id, list(affected_face_ids)))
 
     # The merge drained (rather than redirected) any live album that was
