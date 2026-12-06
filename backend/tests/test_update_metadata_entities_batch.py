@@ -92,3 +92,12 @@ def test_published_index_intents_follow_a_durable_commit(monkeypatch):
                         lambda uid, name, entity: published.append((name, entity.get('indexPending'))))
     app._update_metadata_entities_batch(USER, ['a.jpg', 'b.jpg'], {'rating': 2})
     assert sorted(published) == [('a.jpg', '{"kinds": ["sort"]}'), ('b.jpg', '{"kinds": ["sort"]}')]
+
+
+def test_each_row_can_carry_its_own_fields_in_the_same_transaction(monkeypatch):
+    table = _world(monkeypatch)
+    per_name = {'a.jpg': {'faceCount': 1}, 'b.jpg': {'faceCount': 2}, 'c.jpg': {'faceCount': 3}}
+    outcomes = app._update_metadata_entities_batch(USER, list(per_name), {}, per_name_updates=per_name)
+    assert set(outcomes.values()) == {'saved'}
+    assert len(table.submit_transaction_calls) == 1
+    assert [table.rows[(USER, n)]['faceCount'] for n in ('a.jpg', 'b.jpg', 'c.jpg')] == [1, 2, 3]
