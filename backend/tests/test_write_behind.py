@@ -34,9 +34,10 @@ def test_queue_orders_per_key_and_waits_idle():
 def test_queue_cap_refuses(monkeypatch):
     monkeypatch.setattr(write_behind, 'PER_LIBRARY_CAP', 1)
     q = write_behind.WriteBehindQueue(workers=1)
-    gate = threading.Event()
-    assert q.submit('a', gate.wait)
-    assert q.submit('a', lambda: None) or True
+    gate, started = threading.Event(), threading.Event()
+    assert q.submit('a', lambda: (started.set(), gate.wait(5)))
+    assert started.wait(5)              # the first job is running, so the waiting line is empty
+    assert q.submit('a', lambda: None)  # one waiting is the cap
     assert not q.submit('a', lambda: None)
     gate.set()
     assert q.drain(5)
