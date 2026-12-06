@@ -179,3 +179,12 @@ def test_merge_that_adopts_a_name_rewrites_every_photo_of_the_survivor(monkeypat
     rewritten = _record_rewrites(monkeypatch)
     app._merge_persons_core('u1', 'B', ['A'])
     assert rewritten == [['f1.jpg', 'f2.jpg', 'f3.jpg']]
+
+
+def test_rep_embedding_reuses_the_merge_snapshot_instead_of_rescanning(monkeypatch):
+    persons, faces = _world(monkeypatch)
+    seen = []
+    monkeypatch.setattr(app, '_update_person_rep_embedding', lambda uid, pid, face_summary=None: seen.append(face_summary) or [])
+    app._merge_persons_core('u1', 'A', ['B'])
+    assert len(seen) == 1 and seen[0] is not None
+    assert seen[0]['f2']['personId'] == 'A'          # the moved faces are already patched in

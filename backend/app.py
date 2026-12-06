@@ -8362,6 +8362,7 @@ def _rebuild_metadata_faces_for_filename(
     face_summary: Optional[Dict[str, Dict]] = None,
     strict: bool = False,
     write_sink: Optional[Dict[str, Dict]] = None,
+    group_roots: Optional[Dict[str, str]] = None,
 ) -> Dict:
     if metadata_table_client is None or face_table_client is None:
         return {'updated': False, 'missingMetadata': True}
@@ -8423,7 +8424,8 @@ def _rebuild_metadata_faces_for_filename(
     rows = sorted([row for row in rows if not _face_is_rejected(row)], key=lambda row: str(row.get('RowKey') or ''))
     faces_payload = [_face_payload_for_metadata(str(row.get('RowKey') or ''), row) for row in rows if row.get('RowKey')]
     people_ids = []
-    group_roots = _person_group_roots(user_id)
+    if group_roots is None:
+        group_roots = _person_group_roots(user_id)
     for row in rows:
         person_id = str(row.get('personId') or '').strip()
         if person_id and person_id in searchable_person_index:
@@ -8501,6 +8503,7 @@ def _rebuild_metadata_faces_for_filenames(
             unique_filenames.append(value)
             seen.add(value)
     pending_writes: Dict[str, Dict] = {}
+    group_roots = _person_group_roots(user_id) if unique_filenames else {}
     results = _io_pool_map(
         lambda filename: _rebuild_metadata_faces_for_filename(
             user_id,
@@ -8509,6 +8512,7 @@ def _rebuild_metadata_faces_for_filenames(
             dry_run=dry_run,
             strict=strict,
             write_sink=pending_writes,
+            group_roots=group_roots,
         ),
         unique_filenames,
     )
@@ -14260,7 +14264,9 @@ def _merge_persons_core(
     _update_person_entity(user_id, person_id, {
         'faceIds': json.dumps(list(base_face_ids)),
     })
-    _update_person_rep_embedding(user_id, person_id)
+    # The merge's own writes invalidated the shared face-summary cache; reuse the snapshot it already holds
+    # (with the moved faces patched in) instead of rescanning the whole face partition.
+    _update_person_rep_embedding(user_id, person_id, face_summary={**face_snapshot, **face_updates})
     _merge_stage('person_row_and_rep_embedding')
     # Only photos whose faces changed owner get their people ids rewritten. The survivor's other
     # photos keep the same person id, so rewriting them was cost proportional to the survivor's

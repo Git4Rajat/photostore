@@ -1078,7 +1078,10 @@ def undo_merge(merge_id: str):
     for m in merged:
         if m.get('RowKey'):
             affected_person_ids.add(str(m['RowKey']))
-    app._io_pool_map(lambda person_id: app._update_person_rep_embedding(user_id, person_id), sorted(affected_person_ids), workers=4)
+    # One face scan for all of them (the restores above invalidated the cache), not one per person.
+    restored_summary = app._load_user_face_summary_by_id(user_id) if affected_person_ids else None
+    app._io_pool_map(lambda person_id: app._update_person_rep_embedding(user_id, person_id, face_summary=restored_summary),
+                     sorted(affected_person_ids), workers=4)
     app._rebuild_metadata_faces_for_filenames(user_id, app._filenames_for_face_ids(user_id, list(affected_face_ids)))
 
     # The merge drained (rather than redirected) any live album that was
