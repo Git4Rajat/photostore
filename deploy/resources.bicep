@@ -92,8 +92,8 @@ param waveClusterEmbeddingPrefetchEnabled bool = true
 @description('Record and compare the carry-forward baseline in shadow mode (telemetry only, no behaviour change) (WAVE_CLUSTER_BASELINE_SHADOW_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
 param waveClusterBaselineShadowEnabled bool = false
 
-@description('Reuse the previous wave end state as the next wave clustering baseline instead of rescanning the library (WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED). Needs LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT to hit during uploads. Default false: matches the code default, so a template deploy changes nothing.')
-param waveClusterBaselineCarryForwardEnabled bool = false
+@description('Reuse the previous wave end state as the next wave clustering baseline instead of rescanning the library (WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED). Needs LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT to hit during uploads. Default true in the template (the code default stays false).')
+param waveClusterBaselineCarryForwardEnabled bool = true
 @description('Seconds a closed upload intake stays open to the next selection of the chain, and how long Vision release waits for it (WAVE_COALESCE_HOLD_SECONDS). Several selections inside the hold share one wave, so cluster and index pay their per-wave setup once. 0 = one wave per closed intake. Default 90: matches the code default, so a template deploy changes nothing.')
 @minValue(0)
 @maxValue(3600)
@@ -111,8 +111,8 @@ param uploadMetadataInlineEnabled bool = false
 @description('Let the browser write the thumbnail and preview once, at the final derived/v1 name, through a create-only SAS, so the server records a receipt instead of re-uploading both (IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
 param directDerivativeUploadEnabled bool = false
 
-@description('Group-commit cluster decisions and write the people, members and face stamps of each page in coalesced Table transactions instead of per face (WAVE_CLUSTER_PAGE_APPLY_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
-param waveClusterPageApplyEnabled bool = false
+@description('Group-commit cluster decisions and write the people, members and face stamps of each page in coalesced Table transactions instead of per face (WAVE_CLUSTER_PAGE_APPLY_ENABLED). Default true in the template (the code default stays false).')
+param waveClusterPageApplyEnabled bool = true
 
 @description('Read the face and embedding partitions on a background thread during the cluster cold scan so SDK paging overlaps the consumer (PEOPLE_FAISS_COLD_READAHEAD_ENABLED). Default true: matches the code default, so a template deploy changes nothing.')
 param peopleFaissColdReadaheadEnabled bool = true
@@ -127,8 +127,8 @@ param uploadMaxReplicas int = 2
 @maxValue(16)
 param visionModelThreads int = 1
 
-@description('Skip the library source-revision publication for face writes whose replaced row and new row are both unowned (LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT). Today every upload face batch changes the revision, which invalidates the live FAISS checkpoint and any carried-forward wave baseline. Assigned, curated or rejected faces still publish. Default false: no behaviour change.')
-param libraryRevisionUnownedFaceWritesExempt bool = false
+@description('Skip the library source-revision publication for face writes whose replaced row and new row are both unowned (LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT). Today every upload face batch changes the revision, which invalidates the live FAISS checkpoint and any carried-forward wave baseline. Assigned, curated or rejected faces still publish. Default true in the template (the code default stays false).')
+param libraryRevisionUnownedFaceWritesExempt bool = true
 
 @description('Create the library of an account that joins by invite already active (INVITEE_LIBRARY_ACTIVE). Default false: it starts stopped (view-only) until the platform admin resumes it.')
 param inviteeLibraryActive bool = false
