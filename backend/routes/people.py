@@ -329,6 +329,92 @@ def _save_person_label(user_id, person_id, name):
     raise RuntimeError('Concurrent person label update')
 
 
+def _save_person_labels(user_id, person_ids, name):
+    """_save_person_label for many rows: person_id -> saved row (None when missing).
+
+    A group of up to SOFT_DELETE_TRANSACTION_SIZE rows commits in one ETag-guarded transaction, and the
+    rows are read in parallel. A person with hundreds of overflow shards took a minute when each was
+    saved in turn. A group that loses a race falls back to the single-row path for its rows."""
+    ids = list(dict.fromkeys(str(pid) for pid in person_ids if pid))
+    if len(ids) <= 1:
+        return {pid: _save_person_label(user_id, pid, name) for pid in ids}
+    table = getattr(app.person_table_client, '_table_client', app.person_table_client)
+    new_named = bool(name.strip()) and not app._is_unnamed_name(name)
+    results = {}
+
+    columns = ['name', 'labelPending', 'labelMembershipPending']
+
+    def _load(pid):
+        try:
+            return table.get_entity(partition_key=user_id, row_key=pid)
+        except app.ResourceNotFoundError:
+            return None
+
+    def _single(pid):
+        return _save_person_label(user_id, pid, name)
+
+    _clock = app.time.perf_counter
+    _stats = {'read': 0.0, 'mark': 0.0, 'tx': 0.0, 'fallback': 0.0}
+    _t = _clock()
+    if len(ids) >= 20:
+        # One light partition read instead of a point read per row; the ETags come with it.
+        wanted = set(ids)
+        rows = {str(r['RowKey']): r for r in table.query_entities(
+            f"PartitionKey eq '{app._escape_odata(user_id)}'", select=['RowKey', *columns]) if str(r['RowKey']) in wanted}
+        loaded = lambda group: [rows.get(pid) for pid in group]
+    else:
+        loaded = lambda group: app._io_pool_map(_load, group, workers=app.DELETE_IO_CONCURRENCY)
+    _stats['read'] += _clock() - _t
+
+    for start in range(0, len(ids), app.SOFT_DELETE_TRANSACTION_SIZE):
+        group = ids[start:start + app.SOFT_DELETE_TRANSACTION_SIZE]
+        operations, written, fallback, named_state_changes = [], {}, [], False
+        for pid, person in zip(group, loaded(group)):
+            if person is None:
+                results[pid] = None
+                continue
+            if str(person.get('name') or '') == name and not person.get('labelPending'):
+                results[pid] = dict(person)
+                continue
+            old_named = app._person_entity_is_named(person)
+            named_state_changes = named_state_changes or old_named != new_named
+            # Only the label columns are sent: the row's embedding and membership stay as they are, and the
+            # ETag guards the rest.
+            changed = {'PartitionKey': user_id, 'RowKey': pid, 'name': name, 'labelPending': str(app.uuid.uuid4()),
+                       'labelMembershipPending': bool(person.get('labelMembershipPending') or old_named != new_named)}
+            operations.append(('update', changed, {
+                'mode': app.UpdateMode.MERGE, 'etag': person.metadata['etag'],
+                'match_condition': app.MatchConditions.IfNotModified}))
+            written[pid] = changed
+        if operations:
+            revision_required = (named_state_changes and app.PEOPLE_ASSIGNMENT_ENGINE == 'faiss'
+                                 and app.blob_service_client is not None)
+            if revision_required:
+                from clustering_lease import mark_library_changed
+                mark_library_changed(app.blob_service_client, app.BLOB_PEOPLE_EMBEDDING_INDEX_CONTAINER, user_id)
+            _t = _clock()
+            try:
+                table.submit_transaction(operations)
+                _stats['tx'] += _clock() - _t
+                results.update(written)
+            except Exception:
+                app.app.logger.info('Label transaction for %s lost a race; %d rows one by one', user_id, len(written),
+                                    exc_info=True)
+                fallback = list(written)
+            finally:
+                if revision_required:
+                    mark_library_changed(app.blob_service_client, app.BLOB_PEOPLE_EMBEDDING_INDEX_CONTAINER, user_id)
+        if fallback:
+            _t = _clock()
+            results.update(zip(fallback, app._io_pool_map(_single, fallback, workers=app.DELETE_IO_CONCURRENCY)))
+            _stats['fallback'] += _clock() - _t
+    _t = _clock()
+    app._invalidate_people_scan_cache(user_id)
+    app.app.logger.info('label batch timing rows=%d read=%.3fs tx=%.3fs fallback=%.3fs invalidate=%.3fs', len(ids),
+                        _stats['read'], _stats['tx'], _stats['fallback'], _clock() - _t)
+    return results
+
+
 @people_bp.route('/api/persons/<person_id>/label', methods=['POST'])
 def label_person(person_id: str):
     user_id, error = app._require_user_id()
@@ -340,16 +426,22 @@ def label_person(person_id: str):
     name = data.get('name', '')
     if not isinstance(name, str):
         return app.jsonify({'error': 'Invalid name'}), 400
+    _t0 = app.time.perf_counter()
     person = _save_person_label(user_id, person_id, name)
     if person is None:
         return app.jsonify({'error': 'Not found'}), 404
-    for shard_id in app._person_shard_ids(user_id, person_id):
-        try:
-            _save_person_label(user_id, shard_id, name)       # the group shares one name (also for name search)
-        except Exception:
-            app.app.logger.warning('Could not label overflow person %s', shard_id, exc_info=True)
+    _t1 = app.time.perf_counter()
+    shard_ids = app._person_shard_ids(user_id, person_id)
+    try:
+        _save_person_labels(user_id, shard_ids, name)         # the group shares one name (also for name search)
+    except Exception:
+        app.app.logger.warning('Could not label overflow persons of %s', person_id, exc_info=True)
+    _t2 = app.time.perf_counter()
     app._apply_live_album_rename(user_id, person_id, name)
+    _t3 = app.time.perf_counter()
     queued = app.publish_person_label_intent(user_id, person_id, person)
+    app.app.logger.info('label timing save=%.3fs shards=%d shard_save=%.3fs album_rename=%.3fs publish=%.3fs',
+                        _t1 - _t0, len(shard_ids), _t2 - _t1, _t3 - _t2, app.time.perf_counter() - _t3)
     return app.jsonify({'success': True, 'personId': person_id, 'name': name, 'autoAssignedFaces': 0,
                         'propagateJobId': None, 'indexRefreshPending': not queued})
 
@@ -888,14 +980,21 @@ def undo_merge(merge_id: str):
         # the photos' metadata follows in the index worker rather than inside this request.
         saved = ([base] if base.get('RowKey') else []) + [m for m in merged if m.get('RowKey')]
         renames = {}
-        for row in saved:
+
+        def _current_name(row):
             try:
-                current = str(app.person_table_client.get_entity(partition_key=user_id, row_key=row['RowKey']).get('name') or '')
+                return str(app.person_table_client.get_entity(partition_key=user_id, row_key=row['RowKey']).get('name') or '')
             except app.ResourceNotFoundError:
-                current = str(row.get('name') or '')
+                return str(row.get('name') or '')
+
+        restored_rows = []
+        for row, current in zip(saved, app._io_pool_map(_current_name, saved, workers=16)):
             if current != str(row.get('name') or ''):
                 renames[str(row['RowKey'])] = str(row.get('name') or '')
-            app.person_table_client.upsert_entity({**row, 'name': current})
+            restored_rows.append({**row, 'name': current})
+        # A big group is hundreds of rows: write them in transactions, not one tracked write each.
+        if app._write_entities_in_transactions(app.person_table_client, restored_rows) != len(restored_rows):
+            return app.jsonify({'error': 'Could not restore every person row'}), 500
         restored_ids = [str(row['RowKey']) for row in saved]
         app._apply_person_names(user_id, renames)
         app._resync_person_rule_albums_for_many(user_id, restored_ids)
@@ -912,6 +1011,15 @@ def undo_merge(merge_id: str):
             app._delete_blob_if_present(app.BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
         return app.jsonify({'success': True, 'mergeId': merge_id})
 
+    _u0 = _um = app.time.perf_counter()
+    _ustages = {}
+
+    def _ustage(label):
+        nonlocal _um
+        now = app.time.perf_counter()
+        _ustages[label] = round(now - _um, 3)
+        _um = now
+
     affected_face_ids = set(str(fid) for fid in face_map.keys())
     try:
         affected_face_ids.update(str(fid) for fid in app.json.loads(base.get('faceIds', '[]') or '[]'))
@@ -923,18 +1031,9 @@ def undo_merge(merge_id: str):
         except Exception:
             pass
 
-    if base and 'PartitionKey' in base and 'RowKey' in base:
-        try:
-            app.person_table_client.upsert_entity(base)
-        except Exception:
-            pass
-
-    for m in merged:
-        if 'PartitionKey' in m and 'RowKey' in m:
-            try:
-                app.person_table_client.upsert_entity(m)
-            except Exception:
-                pass
+    app._write_entities_in_transactions(app.person_table_client, [
+        row for row in [base, *merged] if row and 'PartitionKey' in row and 'RowKey' in row])
+    _ustage('person_rows')
 
     # Repopulate photopersonmembers to match the just-restored faceIds arrays
     # -- _merge_persons_core's own dual-write moved these rows onto the merge
@@ -950,16 +1049,21 @@ def undo_merge(merge_id: str):
         except Exception:
             restored_face_ids = []
         member_adds.extend((restored_person_id, str(fid)) for fid in restored_face_ids)
-    app._io_pool_map(lambda pair: app._add_person_member(user_id, pair[0], pair[1]), member_adds, workers=16)
-    base_person_id = str(base.get('RowKey') or '')
-    if base_person_id:
-        app._io_pool_map(
-            lambda fid: app._remove_person_member(base_person_id, fid),
-            [str(fid) for fid, original_pid in face_map.items() if str(original_pid or '') != base_person_id],
-            workers=16,
-        )
+    if app.person_members_table_client is not None:
+        added_at = app.datetime.now(app.timezone.utc).isoformat()
+        app._write_entities_in_transactions(app.person_members_table_client, [
+            {'PartitionKey': pid, 'RowKey': fid, 'userId': user_id, 'addedAt': added_at}
+            for pid, fid in member_adds if pid and fid])
+        base_person_id = str(base.get('RowKey') or '')
+        if base_person_id:
+            app._write_entities_in_transactions(app.person_members_table_client, [
+                {'PartitionKey': base_person_id, 'RowKey': str(fid)}
+                for fid, original_pid in face_map.items() if str(original_pid or '') != base_person_id and fid
+            ], operation='delete')
 
-    def _restore_face(item):
+    _ustage('members')
+
+    def _restored_face(item):
         fid, original_pid = item
         try:
             face_ent = app.face_table_client.get_entity(partition_key=user_id, row_key=fid)
@@ -973,11 +1077,14 @@ def undo_merge(merge_id: str):
             except Exception:
                 current_confidence = 0.0
             face_ent['confidence'] = min(current_confidence if current_confidence > 0 else 0.8, 0.95)
-            app.face_table_client.upsert_entity(face_ent)
+            return dict(face_ent)
         except Exception:
-            pass
+            return None
 
-    app._io_pool_map(_restore_face, list(face_map.items()), workers=16)
+    restored_faces = [row for row in app._io_pool_map(_restored_face, list(face_map.items()), workers=16) if row]
+    _ustage('read_faces')
+    app._write_entities_in_transactions(app.face_table_client, restored_faces)
+    _ustage('write_faces')
 
     affected_person_ids = set()
     if base.get('RowKey'):
@@ -985,9 +1092,16 @@ def undo_merge(merge_id: str):
     for m in merged:
         if m.get('RowKey'):
             affected_person_ids.add(str(m['RowKey']))
-    for person_id in affected_person_ids:
-        app._update_person_rep_embedding(user_id, person_id)
-    app._rebuild_metadata_faces_for_filenames(user_id, app._filenames_for_face_ids(user_id, list(affected_face_ids)))
+    # One face scan for all of them (the restores above invalidated the cache), not one per person.
+    restored_summary = app._load_user_face_summary_by_id(user_id) if affected_person_ids else None
+    _ustage('scan')
+    app._io_pool_map(lambda person_id: app._update_person_rep_embedding(user_id, person_id, face_summary=restored_summary),
+                     sorted(affected_person_ids), workers=4)
+    _ustage('rep_embeddings')
+    app._rebuild_metadata_faces_for_filenames(
+        user_id, app._filenames_for_face_ids(user_id, list(affected_face_ids), summary=restored_summary),
+        face_summary=restored_summary)
+    _ustage('metadata_rewrite')
 
     # The merge drained (rather than redirected) any live album that was
     # following a merged-away person, so each restored person -- base and
@@ -1004,6 +1118,9 @@ def undo_merge(merge_id: str):
         pass
     if blob_name:
         app._delete_blob_if_present(app.BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
+    _ustage('resync_and_cleanup')
+    app.app.logger.info('undo timing faces=%d people=%d elapsed=%.3fs stages=%s', len(face_map), len(affected_person_ids),
+                        app.time.perf_counter() - _u0, app.json.dumps(_ustages))
 
     return app.jsonify({'success': True, 'mergeId': merge_id})
 

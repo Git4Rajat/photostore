@@ -3623,20 +3623,32 @@ def _merge_needs_group_mode(user_id: str, rows: List[Dict]) -> bool:
 
 def _apply_person_names(user_id: str, names: Dict[str, str]) -> None:
     """Give each person row its name through the label path (source write plus recoverable publication intent)."""
-    from routes.people import _save_person_label
+    from routes.people import _save_person_labels
+    by_name: Dict[str, List[str]] = {}
     for row_id, name in names.items():
+        by_name.setdefault(name, []).append(row_id)
+    saved: Dict[str, Dict] = {}
+    for name, row_ids in by_name.items():
         try:
-            person = _save_person_label(user_id, row_id, name)
-            if person is not None:
-                publish_person_label_intent(user_id, row_id, person)
+            saved.update({rid: row for rid, row in _save_person_labels(user_id, row_ids, name).items() if row is not None})
         except Exception:
-            worker_logger.warning('Could not label person %s', row_id, exc_info=True)
+            worker_logger.warning('Could not label %d people', len(row_ids), exc_info=True)
+    publish_person_label_intents(user_id, saved)
 
 
 def _merge_persons_group(user_id: str, person_id: str, merge_ids: List, base: Dict, merged_snapshots: List[Dict]) -> Dict:
     """Merge by re-tagging: every row of each merged person (its own and its shards) joins the target's group
     and takes the group's name. No face or membership row moves, so nothing can overflow, and undo only has
     to put the saved rows back. The People list, detail, photos and rename already treat a group as one person."""
+    _gm_started = _gm_mark = time.perf_counter()
+    _gm_stages: Dict[str, float] = {}
+
+    def _gm_stage(label: str) -> None:
+        nonlocal _gm_mark
+        now = time.perf_counter()
+        _gm_stages[label] = round(now - _gm_mark, 3)
+        _gm_mark = now
+
     group_ids = set(_person_group_ids(user_id, person_id))
     retag: List[Dict] = []
     seen = set(group_ids)
@@ -3669,6 +3681,7 @@ def _merge_persons_group(user_id: str, person_id: str, merge_ids: List, base: Di
         # '' clears a column the merge added when undo upserts (merge semantics)
         return dict(row, groupId=str(row.get('groupId') or ''), shardIds=str(row.get('shardIds') or ''))
 
+    _gm_stage('read_rows')
     snapshots = [_restorable(row) for row in retag]
     merge_id = str(uuid.uuid4())
     blob_name = f'{user_id}/{merge_id}.json'
@@ -3680,11 +3693,14 @@ def _merge_persons_group(user_id: str, person_id: str, merge_ids: List, base: Di
         'mergedNames': json.dumps([str(row.get('name')) for row in snapshots if row.get('name')]),
         'payloadBlobName': blob_name, 'createdAt': datetime.now(timezone.utc).isoformat(),
     })
+    _gm_stage('write_record')
     # The record is durable before any row changes, so a crash part-way can always be undone.
     for row in retag:
         person_table_client.upsert_entity({'PartitionKey': user_id, 'RowKey': row['RowKey'],
                                            'groupId': person_id, 'shardIds': ''}, mode='merge')
+    _gm_stage('retag_rows')
     _set_group_pointer(user_id, person_id, add=[str(row['RowKey']) for row in retag])
+    _gm_stage('group_pointer')
     # Names reach the photos' metadata through the same recoverable label intent a rename uses (the index
     # worker rewrites the affected photos), not inside this request: that per-photo work is what made big
     # merges outlive the 240 s ingress limit.
@@ -3692,8 +3708,12 @@ def _merge_persons_group(user_id: str, person_id: str, merge_ids: List, base: Di
     if group_name != str(base.get('name') or '').strip():
         renames[person_id] = group_name
     _apply_person_names(user_id, renames)
+    _gm_stage('names')
     _resync_person_rule_albums_for_many(user_id, [str(m) for m in merge_ids])
     _resync_person_rule_albums(user_id, person_id)
+    _gm_stage('album_resync')
+    app.logger.info('group merge timing person=%s retagged=%d renamed=%d elapsed=%.3fs stages=%s', person_id, len(retag),
+                    len(renames), time.perf_counter() - _gm_started, json.dumps(_gm_stages))
     return {'mergeId': merge_id}
 
 
@@ -4234,6 +4254,122 @@ def _update_metadata_entity_fields(
     if last_exc:
         app.logger.warning('Failed to update metadata entity %s/%s: %s', user_id, filename, last_exc)
     return None
+
+
+def _update_metadata_entities_batch(user_id: str, filenames: List[str], updates: Dict,
+                                    per_name_updates: Optional[Dict[str, Dict]] = None) -> Dict[str, str]:
+    """Apply the same field updates to many metadata rows, one Table transaction per group.
+
+    Returns name -> 'saved' | 'not_found' | 'error'. Writing row by row costs one tracked source write
+    (one index-coverage reservation, contended by every other writer) per photo, which is why bulk
+    set-date and rate took about 0.4 s a photo however many threads ran. Here a group of rows commits
+    in one transaction with one reservation, like _soft_delete_rows. A group that loses an ETag race
+    is re-read and retried, then falls back to _update_metadata_entity_fields row by row; rows whose
+    state needs that path's finer handling (no ETag, already holding the values with an index intent
+    pending) go straight to it. per_name_updates gives each row its own fields (face lists differ per
+    photo); a name missing from it uses `updates`.
+    """
+    outcomes: Dict[str, str] = {}
+    if metadata_table_client is None:
+        return {name: 'error' for name in filenames}
+    if per_name_updates:
+        # Which indexes to refresh depends on which fields changed, not on their values.
+        publish_fields = {key: None for fields in per_name_updates.values() for key in fields}
+        publish_fields.update({key: None for key in updates})
+    else:
+        publish_fields = updates
+
+    def _fields(name: str) -> Dict:
+        return per_name_updates.get(name, updates) if per_name_updates else updates
+    names = list(dict.fromkeys(str(n) for n in filenames if str(n)))
+
+    def _load(name: str):
+        try:
+            return name, metadata_table_client.get_entity(partition_key=user_id, row_key=name), None
+        except ResourceNotFoundError:
+            return name, None, None
+        except Exception as exc:
+            return name, None, exc
+
+    def _row_by_row(group: List[str]) -> None:
+        for name, saved in zip(group, _io_pool_map(
+                lambda n: _update_metadata_entity_fields(user_id, n, _fields(n)), group, workers=DELETE_SOURCE_WRITE_CONCURRENCY)):
+            outcomes[name] = 'saved' if saved is not None else 'error'
+
+    def _publish(committed: List[Dict]) -> None:
+        for _delivery in range(3):
+            try:
+                _invalidate_metadata_scan_cache(user_id)
+                if storage_utils_module.DURABLE_INDEX_UPDATES:
+                    for entity in committed:
+                        storage_utils_module.publish_metadata_index_intent(user_id, str(entity['RowKey']), entity)
+                elif metadata_updates_affect_search_indexes(publish_fields):
+                    touch_user_search_indexes_state(
+                        user_id, filenames=[str(e['RowKey']) for e in committed],
+                        touch_albums=storage_utils_module.metadata_updates_affect_album_covers(publish_fields),
+                    )
+                elif metadata_updates_affect_sort_index(publish_fields):
+                    touch_user_sort_index_dirty(user_id, [str(e['RowKey']) for e in committed])
+                return
+            except Exception:
+                if _delivery == 2:
+                    app.logger.warning('Metadata saved; index refresh pending for %d rows of %s', len(committed), user_id, exc_info=True)
+                else:
+                    time.sleep(0.05 * (2 ** _delivery))
+
+    for start in range(0, len(names), SOFT_DELETE_TRANSACTION_SIZE):
+        remaining = names[start:start + SOFT_DELETE_TRANSACTION_SIZE]
+        fallback: List[str] = []
+        for _attempt in range(SOFT_DELETE_TRANSACTION_ATTEMPTS):
+            loaded = list(_io_pool_map(_load, remaining, workers=DELETE_IO_CONCURRENCY))
+            operations, pending, per_row = [], [], []
+            for name, entity, failure in loaded:
+                if failure is not None:
+                    app.logger.warning('Could not read %s/%s for a bulk metadata update', user_id, name, exc_info=failure)
+                    outcomes[name] = 'error'
+                elif entity is None:
+                    outcomes[name] = 'not_found'
+                elif str(entity.get('processing_state') or '').strip().lower() == 'deleted':
+                    outcomes[name] = 'error'  # matches the per-row path, which treats a deleted photo as unsaveable
+                else:
+                    version = getattr(entity, 'metadata', {}).get('etag')
+                    row_updates = _fields(name)
+                    already = all(entity.get(k) == v for k, v in row_updates.items())
+                    if not version or version == '*' or already:
+                        per_row.append(name)
+                        continue
+                    changed = {k: v for k, v in row_updates.items() if entity.get(k) != v}
+                    entity.update(row_updates)
+                    complete = _photo_processing_complete(entity)
+                    if entity.get('processing_complete') != complete:
+                        changed['processing_complete'] = complete
+                    storage_utils_module.prepare_metadata_index_intent(entity, changed)
+                    entity['last_processing_update'] = datetime.now(timezone.utc).isoformat()
+                    entity['processing_complete'] = complete
+                    operations.append(('update', entity, {
+                        'mode': UpdateMode.MERGE, 'etag': version, 'match_condition': MatchConditions.IfNotModified}))
+                    pending.append(entity)
+            fallback.extend(per_row)
+            remaining = []
+            if operations:
+                try:
+                    metadata_table_client.submit_transaction(operations)
+                except Exception:
+                    # Atomic: nothing was written, so the whole group is re-read and tried again.
+                    app.logger.info('Bulk metadata transaction for %s lost a race (attempt %s); %s rows',
+                                    user_id, _attempt + 1, len(pending), exc_info=True)
+                    remaining = [str(e['RowKey']) for e in pending]
+                    pending = []
+            if pending:
+                for entity in pending:
+                    outcomes[str(entity['RowKey'])] = 'saved'
+                _publish(pending)
+            if not remaining:
+                break
+        fallback.extend(remaining)  # lost every attempt: the per-row path reports each row's own failure
+        if fallback:
+            _row_by_row(list(dict.fromkeys(fallback)))
+    return outcomes
 
 
 def _clustering_job_types() -> set:
@@ -6528,6 +6664,38 @@ def _batch_upsert_entities(table_client, entities, *, chunk_size: int = 100) -> 
                 raise failure
 
 
+def _write_entities_in_transactions(table_client, entities, *, operation: str = 'upsert') -> int:
+    """Upsert (or delete) entities in single-partition transactions, size-bounded like _batch_upsert_entities
+    but without its per-person membership sync. A chunk that fails is retried row by row, and a row that still
+    fails is logged and skipped. Returns how many rows were written. Writing rows one at a time costs one
+    tracked source write (cache invalidation plus a people-index touch) each."""
+    if table_client is None:
+        return 0
+    rows = sorted(entities, key=lambda entity: str(entity['PartitionKey']))
+    written = 0
+    for chunk in _table_operation_chunks(((operation, entity) for entity in rows)):
+        try:
+            table_client.submit_transaction(chunk)
+            written += len(chunk)
+            continue
+        except Exception:
+            app.logger.info('Table transaction of %d rows failed for %s; writing one by one', len(chunk), operation,
+                            exc_info=True)
+        for _, entity in chunk:
+            try:
+                if operation == 'delete':
+                    table_client.delete_entity(partition_key=entity['PartitionKey'], row_key=entity['RowKey'])
+                else:
+                    table_client.upsert_entity(entity)
+                written += 1
+            except ResourceNotFoundError:
+                if operation == 'delete':
+                    written += 1
+            except Exception:
+                app.logger.exception('Failed to %s table row %s/%s', operation, entity['PartitionKey'], entity['RowKey'])
+    return written
+
+
 def _load_searchable_person_name_index(user_id: str) -> Dict[str, str]:
     if person_table_client is None:
         return {}
@@ -8193,6 +8361,9 @@ def _rebuild_metadata_faces_for_filename(
     dry_run: bool = False,
     face_summary: Optional[Dict[str, Dict]] = None,
     strict: bool = False,
+    write_sink: Optional[Dict[str, Dict]] = None,
+    group_roots: Optional[Dict[str, str]] = None,
+    face_rows: Optional[List[Dict]] = None,
 ) -> Dict:
     if metadata_table_client is None or face_table_client is None:
         return {'updated': False, 'missingMetadata': True}
@@ -8224,8 +8395,8 @@ def _rebuild_metadata_faces_for_filename(
     # every assignment-producing message -- not just multi-face ones --
     # would otherwise force a fresh full-partition rescan here. Falls back
     # to the shared cache when omitted, for any other caller.
-    rows = None
-    if face_summary is None:
+    rows = list(face_rows) if face_rows is not None else None
+    if face_summary is None and rows is None:
         # This photo's faces come from the filename -> face-ids index (a point read plus a few face point
         # reads), not from the whole-library face summary: naming a cluster rebuilds one photo per face, and
         # scanning every face in the library once per photo was O(faces x photos).
@@ -8254,7 +8425,8 @@ def _rebuild_metadata_faces_for_filename(
     rows = sorted([row for row in rows if not _face_is_rejected(row)], key=lambda row: str(row.get('RowKey') or ''))
     faces_payload = [_face_payload_for_metadata(str(row.get('RowKey') or ''), row) for row in rows if row.get('RowKey')]
     people_ids = []
-    group_roots = _person_group_roots(user_id)
+    if group_roots is None:
+        group_roots = _person_group_roots(user_id)
     for row in rows:
         person_id = str(row.get('personId') or '').strip()
         if person_id and person_id in searchable_person_index:
@@ -8291,6 +8463,14 @@ def _rebuild_metadata_faces_for_filename(
     }
     if dry_run or not changed:
         return result
+    if write_sink is not None:
+        # The caller commits every photo's new fields together.
+        write_sink[filename] = {
+            'faces': json.dumps(faces_payload),
+            'faceCount': len(faces_payload),
+            'peopleIds': after_people_json,
+        }
+        return result
     try:
         written = _update_metadata_entity_fields(user_id, filename, {
             'faces': json.dumps(faces_payload),
@@ -8313,7 +8493,10 @@ def _rebuild_metadata_faces_for_filenames(
     searchable_person_index: Optional[Dict[str, str]] = None,
     dry_run: bool = False,
     strict: bool = False,
+    face_summary: Optional[Dict[str, Dict]] = None,
 ) -> Dict:
+    """face_summary: a caller that already holds every face row (a merge or undo just wrote them) passes it so
+    each photo's faces come from memory, not a filename lookup and a point read per face."""
     if searchable_person_index is None:
         searchable_person_index = _load_searchable_person_name_index(user_id)
     unique_filenames = []
@@ -8323,6 +8506,16 @@ def _rebuild_metadata_faces_for_filenames(
         if value and value not in seen:
             unique_filenames.append(value)
             seen.add(value)
+    pending_writes: Dict[str, Dict] = {}
+    group_roots = _person_group_roots(user_id) if unique_filenames else {}
+    rows_by_filename: Optional[Dict[str, List[Dict]]] = None
+    if face_summary is not None:
+        wanted = set(unique_filenames)
+        rows_by_filename = {name: [] for name in unique_filenames}
+        for face in face_summary.values():
+            name = str(face.get('filename') or '')
+            if name in wanted:
+                rows_by_filename[name].append(face)
     results = _io_pool_map(
         lambda filename: _rebuild_metadata_faces_for_filename(
             user_id,
@@ -8330,9 +8523,18 @@ def _rebuild_metadata_faces_for_filenames(
             searchable_person_index=searchable_person_index,
             dry_run=dry_run,
             strict=strict,
+            write_sink=pending_writes,
+            group_roots=group_roots,
+            face_rows=rows_by_filename[filename] if rows_by_filename is not None else None,
         ),
         unique_filenames,
     )
+    if pending_writes:
+        # One transaction per group of photos instead of one tracked source write each.
+        with storage_utils_module.deferred_index_publication(user_id):
+            outcomes = _update_metadata_entities_batch(user_id, list(pending_writes), {}, per_name_updates=pending_writes)
+        if strict and any(outcome != 'saved' for outcome in outcomes.values()):
+            raise RuntimeError('Photo membership update failed')
     return {
         'affectedFiles': len(unique_filenames),
         'updatedFiles': sum(1 for result in results if result.get('updated')),
@@ -12878,6 +13080,30 @@ def publish_person_label_intent(user_id, person_id, person):
         return False
 
 
+def publish_person_label_intents(user_id, persons: Dict[str, Dict]) -> bool:
+    """publish_person_label_intent for many rows: one dirty-set transaction per group, one dirty mark and one
+    rebuild dispatch for all of them (per row, each was its own write, mark and queue message)."""
+    pending = {pid: row for pid, row in persons.items() if row.get('labelPending')}
+    if not pending:
+        return True
+    try:
+        if people_dirty_set_table_client is None:
+            raise RuntimeError('People dirty storage unavailable')
+        partition = _label_dirty_partition(user_id)
+        ids = list(pending)
+        for start in range(0, len(ids), SOFT_DELETE_TRANSACTION_SIZE):
+            people_dirty_set_table_client.submit_transaction([
+                ('upsert', {'PartitionKey': partition, 'RowKey': pid, 'pendingToken': pending[pid]['labelPending']})
+                for pid in ids[start:start + SOFT_DELETE_TRANSACTION_SIZE]])
+        mark_people_dirty(user_id, ids)
+        if dispatch_scoped_rebuild(user_id, 'person-label', 'people') == 'unavailable':
+            raise RuntimeError('People maintenance queue unavailable')
+        return True
+    except Exception:
+        worker_logger.warning('Person label intents retained for recovery user=%s', user_id, exc_info=True)
+        return False
+
+
 def _pending_person_labels(user_id):
     from index_work import DirtySnapshot
     if people_dirty_set_table_client is None:
@@ -13851,6 +14077,15 @@ def _merge_persons_core(
     except Exception:
         return None
 
+    _merge_started = _merge_mark = time.perf_counter()
+    _merge_stages: Dict[str, float] = {}
+
+    def _merge_stage(label: str) -> None:
+        nonlocal _merge_mark
+        now = time.perf_counter()
+        _merge_stages[label] = round(now - _merge_mark, 3)
+        _merge_mark = now
+
     base_snapshot = dict(base)
     face_map = {}
     try:
@@ -13935,6 +14170,7 @@ def _merge_persons_core(
             owner = str(face_row.get('personId') or '')
             if fid and owner in merge_id_set:
                 owner_face_ids_by_person.setdefault(owner, set()).add(fid)
+    _merge_stage('snapshot_and_scan')
 
     # Captured per source person before its row is deleted below, so the old
     # (mid, faceId) membership rows can be cleared once the merge actually
@@ -13968,6 +14204,7 @@ def _merge_persons_core(
 
     ordered_fids = list(dict.fromkeys(str(f) for ids in mid_face_ids_before_delete.values() for f in ids))
     fresh_faces = dict(_io_pool_map(_read_face, ordered_fids, workers=16))
+    _merge_stage('read_moved_faces')
     for mid in merge_ids:
         for fid in mid_face_ids_before_delete.get(str(mid), []):
             fid = str(fid)
@@ -14005,6 +14242,7 @@ def _merge_persons_core(
 
     _batch_upsert_entities(face_table_client, list(face_updates.values()))
     _io_pool_map(lambda fid: _add_person_member(user_id, person_id, fid), list(face_updates), workers=16)
+    _merge_stage('write_faces_and_members')
 
     for mid in merge_ids:
         try:
@@ -14014,7 +14252,9 @@ def _merge_persons_core(
         _io_pool_map(lambda fid, _m=str(mid): _remove_person_member(_m, fid),
                      mid_face_ids_before_delete.get(str(mid), []), workers=16)
 
+    _merge_stage('delete_sources')
     base_name = str(base.get('name') or '').strip()
+    adopted_name = False
     if _is_unnamed_name(base_name):
         best_name = ''
         best_count = -1
@@ -14032,15 +14272,27 @@ def _merge_persons_core(
                 best_name = merged_name
         if best_name:
             _update_person_entity(user_id, person_id, {'name': best_name})
+            adopted_name = True
 
     _update_person_entity(user_id, person_id, {
         'faceIds': json.dumps(list(base_face_ids)),
     })
-    _update_person_rep_embedding(user_id, person_id)
+    # The merge's own writes invalidated the shared face-summary cache; reuse the snapshot it already holds
+    # (with the moved faces patched in) instead of rescanning the whole face partition.
+    _update_person_rep_embedding(user_id, person_id, face_summary={**face_snapshot, **face_updates})
+    _merge_stage('person_row_and_rep_embedding')
+    # Only photos whose faces changed owner get their people ids rewritten. The survivor's other
+    # photos keep the same person id, so rewriting them was cost proportional to the survivor's
+    # size for no change. A newly adopted name does change what every one of its photos matches
+    # in search, so that case still rewrites the whole person.
+    _rewrite_face_ids = list(base_face_ids) if adopted_name else list(face_updates)
+    _merged_faces = {**face_snapshot, **face_updates}
     _rebuild_metadata_faces_for_filenames(
         user_id,
-        _filenames_for_face_ids(user_id, list(base_face_ids), summary={**face_snapshot, **face_updates}),
+        _filenames_for_face_ids(user_id, _rewrite_face_ids, summary=_merged_faces),
+        face_summary=_merged_faces,
     )
+    _merge_stage('metadata_rewrite')
 
     # Finalise the restore record written before the destructive phase: same
     # RowKey (merge_id), now carrying the real faceMap so undo can revert face
@@ -14065,6 +14317,9 @@ def _merge_persons_core(
     # goes empty.
     _resync_person_rule_albums_for_many(user_id, [str(m) for m in merge_ids])
     _resync_person_rule_albums(user_id, person_id)
+    _merge_stage('record_and_album_resync')
+    app.logger.info('merge timing person=%s moved=%d total=%d elapsed=%.3fs stages=%s', person_id, len(face_updates),
+                    len(base_face_ids), time.perf_counter() - _merge_started, json.dumps(_merge_stages))
 
     return {'mergeId': merge_id}
 
@@ -15775,6 +16030,14 @@ def _soft_delete_photos_now(
     trashed: List[str] = []  # deleted plus trashed rows whose trash-index entry failed: all left the gallery
     errors: List[str] = []
     total = len(valid_names)
+    _stages: Dict[str, float] = {}
+    _started = _mark = time.perf_counter()
+
+    def _stage(label: str) -> None:
+        nonlocal _mark
+        now = time.perf_counter()
+        _stages[label] = round(_stages.get(label, 0.0) + now - _mark, 3)
+        _mark = now
 
     for start in range(0, total, BULK_MUTATION_CHUNK_SIZE):
         chunk = valid_names[start:start + BULK_MUTATION_CHUNK_SIZE]
@@ -15784,9 +16047,12 @@ def _soft_delete_photos_now(
                 lambda name: (name, _get_metadata_entity(user_id, name)), chunk,
             ))
         own_rows = {name for name, metadata in metadata_results if metadata is not None}
+        _stage('read_rows')
         temp_removed = _batch_delete_upload_temp_files(names_set)
+        _stage('temp_files')
 
         row_outcomes = _soft_delete_rows(user_id, [name for name in chunk if name in own_rows])
+        _stage('soft_delete_rows')
         outcomes = [
             (name, row_outcomes.get(name, 'error') if name in own_rows
              else ('deleted' if name in temp_removed else 'not_found'))
@@ -15811,6 +16077,7 @@ def _soft_delete_photos_now(
                 _set_faces_source_deleted_for_filenames(user_id, deleted_chunk, True)
             except Exception:
                 app.logger.warning('Could not hide deleted-photo faces for %s', user_id, exc_info=True)
+        _stage('hide_faces')
         if progress is not None:
             progress(min(start + len(chunk), total), total)
 
@@ -15820,6 +16087,9 @@ def _soft_delete_photos_now(
             touch_user_search_indexes_state(user_id, filenames=trashed)
         except Exception:
             pass
+        _stage('index_touch')
+        app.logger.info('delete timing photos=%d trashed=%d elapsed=%.3fs stages=%s', total, len(trashed),
+                        time.perf_counter() - _started, json.dumps(_stages))
         try:
             touch_user_people_index_state(user_id)
         except Exception:
@@ -15994,6 +16264,28 @@ def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bo
         except Exception:
             return []
 
+    def _member_update(person_id: str, face_id: str, filename: str) -> int:
+        try:
+            # Update only: an upsert would re-create a member row that was
+            # already removed, leaving a row with no userId that the wave
+            # assignment later rejects as another library's.
+            person_members_table_client.update_entity({
+                'PartitionKey': person_id,
+                'RowKey': face_id,
+                'filename': filename,
+                'sourceDeleted': '1' if deleted else '',
+            }, mode=UpdateMode.MERGE)
+            return 1
+        except Exception:
+            return 0
+
+    def _invalidate_person(person_id: str) -> None:
+        try:
+            import person_photos
+            person_photos.invalidate(user_id, person_id)
+        except Exception:
+            pass
+
     def _update_one(item) -> Tuple[int, int, str]:
         filename, face_id = item
         try:
@@ -16015,45 +16307,82 @@ def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bo
         person_id = str(face.get('personId') or '')
         member_updated = 0
         if person_id and person_members_table_client is not None:
-            try:
-                # Update only: an upsert would re-create a member row that was
-                # already removed, leaving a row with no userId that the wave
-                # assignment later rejects as another library's.
-                person_members_table_client.update_entity({
-                    'PartitionKey': person_id,
-                    'RowKey': face_id,
-                    'filename': filename,
-                    'sourceDeleted': '1' if deleted else '',
-                }, mode=UpdateMode.MERGE)
-                member_updated = 1
-            except ResourceNotFoundError:
-                member_updated = 0
-            except Exception:
-                member_updated = 0
-            try:
-                import person_photos
-                person_photos.invalidate(user_id, person_id)
-            except Exception:
-                pass
+            member_updated = _member_update(person_id, face_id, filename)
+            _invalidate_person(person_id)
         return 1, member_updated, person_id
 
+    def _load_face(item) -> Optional[Tuple[str, str, str]]:
+        filename, face_id = item
+        try:
+            face = face_table_client.get_entity(partition_key=user_id, row_key=face_id)
+        except Exception:
+            return None
+        if str(face.get('filename') or '') != filename:
+            return None
+        return filename, face_id, str(face.get('personId') or '')
+
+    face_state = ({'sourceDeleted': True, 'sourceDeletedAt': now_iso} if deleted
+                  else {'sourceDeleted': False, 'sourceDeletedAt': ''})
+
+    def _write_chunk(chunk) -> Tuple[int, int, set]:
+        """One transaction for the chunk's face rows and one per person for their member rows. Each
+        table write is a tracked source write (cache invalidation plus a people-index touch), so one
+        per row is what made a delete cost ~0.3 s per face. Any failed transaction falls back to the
+        per-row path for those rows."""
+        try:
+            face_table_client.submit_transaction([
+                ('update', {'PartitionKey': user_id, 'RowKey': face_id, **face_state}, {'mode': UpdateMode.MERGE})
+                for _, face_id, _ in chunk])
+        except Exception:
+            app.logger.info('Face source-visibility transaction failed for %s; %d rows, writing one by one',
+                            user_id, len(chunk), exc_info=True)
+            done = list(_io_pool_map(_update_one, [(name, fid) for name, fid, _ in chunk], workers=12))
+            return (sum(d[0] for d in done), sum(d[1] for d in done), {d[2] for d in done if d[2]})
+        people_in_chunk: Dict[str, List[Tuple[str, str]]] = {}
+        for name, face_id, person_id in chunk:
+            if person_id:
+                people_in_chunk.setdefault(person_id, []).append((face_id, name))
+        members = 0
+        if person_members_table_client is not None:
+            for person_id, rows in people_in_chunk.items():
+                try:
+                    person_members_table_client.submit_transaction([
+                        ('update', {'PartitionKey': person_id, 'RowKey': face_id, 'filename': name,
+                                    'sourceDeleted': '1' if deleted else ''}, {'mode': UpdateMode.MERGE})
+                        for face_id, name in rows])
+                    members += len(rows)
+                except Exception:
+                    members += sum(_member_update(person_id, face_id, name) for face_id, name in rows)
+                _invalidate_person(person_id)
+        return len(chunk), members, set(people_in_chunk)
+
+    _t0 = time.perf_counter()
     work = [(name, fid) for name in names for fid in _face_ids(name)]
-    for face_delta, member_delta, person_id in _io_pool_map(_update_one, work, workers=12):
+    _t1 = time.perf_counter()
+    loaded = [row for row in _io_pool_map(_load_face, work, workers=12) if row]
+    for start in range(0, len(loaded), SOFT_DELETE_TRANSACTION_SIZE):
+        face_delta, member_delta, people = _write_chunk(loaded[start:start + SOFT_DELETE_TRANSACTION_SIZE])
         faces_updated += face_delta
         members_updated += member_delta
-        if person_id:
-            touched_people.add(person_id)
+        touched_people.update(people)
+    _t2 = time.perf_counter()
     if person_table_client is not None:
-        def _touch_person(person_id: str) -> bool:
+        ordered = sorted(touched_people)
+        for start in range(0, len(ordered), SOFT_DELETE_TRANSACTION_SIZE):
+            group = ordered[start:start + SOFT_DELETE_TRANSACTION_SIZE]
             try:
-                person = person_table_client.get_entity(partition_key=user_id, row_key=person_id)
-                person['sourceVisibilityUpdatedAt'] = now_iso
-                person_table_client.upsert_entity(person, mode=UpdateMode.MERGE)
-                return True
+                person_table_client.submit_transaction([
+                    ('update', {'PartitionKey': user_id, 'RowKey': person_id, 'sourceVisibilityUpdatedAt': now_iso},
+                     {'mode': UpdateMode.MERGE}) for person_id in group])
             except Exception:
-                return False
-
-        _io_pool_map(_touch_person, sorted(touched_people), workers=12)
+                for person_id in group:
+                    try:
+                        person = person_table_client.get_entity(partition_key=user_id, row_key=person_id)
+                        person['sourceVisibilityUpdatedAt'] = now_iso
+                        person_table_client.upsert_entity(person, mode=UpdateMode.MERGE)
+                    except Exception:
+                        pass
+    _t3 = time.perf_counter()
     if touched_people:
         # Record the touched IDs in the same ID-tracked dirty set the
         # rename/merge/delete paths use, not just the blanket manifest-dirty
@@ -16065,6 +16394,8 @@ def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bo
             touch_user_people_index_state(user_id)
         except Exception:
             pass
+    app.logger.info('face source-deleted timing photos=%d faces=%d people=%d lookup=%.3fs face_rows=%.3fs touch_people=%.3fs dirty=%.3fs',
+                    len(names), faces_updated, len(touched_people), _t1 - _t0, _t2 - _t1, _t3 - _t2, time.perf_counter() - _t3)
     return {'facesUpdated': faces_updated, 'membersUpdated': members_updated, 'personsTouched': len(touched_people)}
 
 
