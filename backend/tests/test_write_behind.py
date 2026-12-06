@@ -99,5 +99,5 @@ def test_other_requests_wait_for_pending(client, monkeypatch):
     threading.Timer(0.2, gate.set).start()
     monkeypatch.setattr(write_behind, 'BARRIER_SECONDS', 5)
     started = time.perf_counter()
-    client.get('/api/write-behind/status', headers=H)
+    client.get('/api/albums/index', headers=H)
     assert time.perf_counter() - started >= 0.15

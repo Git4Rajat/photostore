@@ -31,10 +31,16 @@ logger = logging.getLogger(__name__)
 ENABLED = os.getenv('WRITE_BEHIND_ENABLED', '').strip().lower() in ('1', 'true', 'yes', 'on')
 WORKERS = max(1, int(os.getenv('WRITE_BEHIND_WORKERS', '4')))
 PER_LIBRARY_CAP = max(1, int(os.getenv('WRITE_BEHIND_MAX_PENDING', '200')))
-BARRIER_SECONDS = max(0.0, float(os.getenv('WRITE_BEHIND_BARRIER_SECONDS', '8')))
+BARRIER_SECONDS = max(0.0, float(os.getenv('WRITE_BEHIND_BARRIER_SECONDS', '1.5')))
 DRAIN_SECONDS = max(0.0, float(os.getenv('WRITE_BEHIND_DRAIN_SECONDS', '20')))
 REPLAY_ENVIRON_KEY = 'photostore.write_behind_replay'
 _FAILURES_KEPT = 50
+# Status polls and housekeeping never read what an edit changes, so they never wait for one.
+_NO_BARRIER_PREFIXES = (
+    '/api/library/mine', '/api/photos/index-status', '/api/processing', '/api/activity',
+    '/api/upload-sessions', '/api/perf', '/api/system/perf', '/api/write-behind', '/api/index-events',
+    '/api/tools/reconcile', '/api/auth',
+)
 
 
 class WriteBehindQueue:
@@ -219,7 +225,7 @@ def accept(app_module, label: str, response_body: dict, status: int = 200, envir
 
 def barrier(app_module) -> None:
     """Hold an ordinary API request until its library's queued edits are applied (bounded)."""
-    if not queue.has_pending():
+    if not queue.has_pending() or app_module.request.path.startswith(_NO_BARRIER_PREFIXES):
         return
     identity = _token_library(app_module)
     if identity is None or not queue.has_pending(identity[1]):
