@@ -53,7 +53,12 @@ nothing: each has its own signal.
 1. Write `queued` before the queue send. Write `running` with `processedItems` after each chunk.
 2. Make each chunk safe to repeat. After a redelivery, continue from `processedItems`.
 3. End with one terminal write. Write `errorCode`, not only free text.
-4. Add the verb and noun to `_JOB_ACTIVE_WORDING` in `app.py`.
+4. Add the verb and noun to `_JOB_ACTIVE_WORDING` in `app.py`. A type with no entry shows only
+   "Working…". `tests/test_job_wording.py` fails when a queued type has no entry. A type that must
+   not show in the tray goes on the list in that test, with the reason.
+5. The people jobs (group, regroup, find more faces) all use job type `clustering`. Their row has
+   `queueType`, and that is the key in `_JOB_ACTIVE_WORDING`. They have no item count, so their text
+   has no number.
 
 ## Bulk photo jobs (delete, purge, restore)
 

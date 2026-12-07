@@ -4338,6 +4338,12 @@ _JOB_ACTIVE_WORDING = {
     'library_clean': ('Cleaning', 'photo'),
     'library_download': ('Preparing the export of', 'photo'),
     'library_delete': ('Deleting your library', ''),
+    # The jobs table keeps all four of these under jobType 'clustering'. The row has queueType,
+    # which is the key here. They have no item count, so the text has no number.
+    'people_cluster': ('Grouping faces into people', ''),
+    'people_recluster': ('Sorting faces again', ''),
+    'people_propagate': ('Looking for more faces', ''),
+    'people_propagate_batch': ('Looking for more faces', ''),
 }
 
 
@@ -4347,7 +4353,8 @@ def _job_active_text(job_type: str, status: str, row: Dict) -> str:
         return 'Queued. Waiting for other work.'
     if status != job_contract.RUNNING:
         return ''
-    verb, noun = _JOB_ACTIVE_WORDING.get(job_type, ('', ''))
+    wording_key = str(row.get('queueType') or '') if job_type == 'clustering' else job_type
+    verb, noun = _JOB_ACTIVE_WORDING.get(wording_key, ('', ''))
     if not verb:
         return 'Working…'
     fields = job_contract.contract_fields(row)
@@ -4868,7 +4875,7 @@ def _enqueue_clustering_job(
     except Exception:
         app.logger.exception('Failed to enqueue clustering job %s', job_id)
         return {'status': 'failed', 'jobId': job_id}
-    _upsert_job_status(job_id, user_id, 'clustering', 'queued', payload=payload or {})
+    _upsert_job_status(job_id, user_id, 'clustering', 'queued', payload=payload or {}, queueType=job_type)
     return {'status': 'queued', 'jobId': job_id}
 
 
@@ -5511,7 +5518,8 @@ def _enqueue_propagate_job(user_id: str, person_id: str) -> Dict[str, str]:
     except Exception:
         app.logger.exception('Failed to enqueue propagate job %s', job_id)
         return {'status': 'failed', 'jobId': job_id}
-    _upsert_job_status(job_id, user_id, 'clustering', 'queued', payload={'personId': person_id})
+    _upsert_job_status(job_id, user_id, 'clustering', 'queued', payload={'personId': person_id},
+                       queueType='people_propagate')
     return {'status': 'queued', 'jobId': job_id}
 
 
@@ -5547,7 +5555,8 @@ def _enqueue_propagate_batch_job(user_id: str, person_ids: List[str]) -> Dict[st
     except Exception:
         app.logger.exception('Failed to enqueue batch propagate job %s', job_id)
         return {'status': 'failed', 'jobId': job_id}
-    _upsert_job_status(job_id, user_id, 'clustering', 'queued', payload={'personIds': list(person_ids)})
+    _upsert_job_status(job_id, user_id, 'clustering', 'queued', payload={'personIds': list(person_ids)},
+                       queueType='people_propagate_batch')
     return {'status': 'queued', 'jobId': job_id}
 
 
