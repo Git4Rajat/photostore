@@ -45,7 +45,10 @@ def put(url, body, if_none_match):
     headers = {'x-ms-blob-type': 'BlockBlob', 'x-ms-version': '2023-11-03', 'Content-Type': 'image/jpeg'}
     if if_none_match:
         headers['If-None-Match'] = '*'
-    return requests.put(url, data=body, headers=headers, timeout=30).status_code
+    response = requests.put(url, data=body, headers=headers, timeout=30)
+    if response.status_code == 403:
+        print('    403 body:', response.headers.get('x-ms-error-code'), response.text[:300].replace('\n', ' '))
+    return response.status_code
 
 
 def main():
@@ -83,7 +86,11 @@ def main():
         results['first PUT (create-only, If-None-Match: *)'] = (put(create_only, BODY_1, True), {201})
         results['second PUT (create-only, If-None-Match: *)'] = (put(create_only, BODY_2, True), {403})
         results['third PUT (create-only, no If-None-Match)'] = (put(create_only, BODY_2, False), {403})
-        stored = client.get_blob_client(container, blob).download_blob().readall()
+        try:
+            stored = client.get_blob_client(container, blob).download_blob().readall()
+        except Exception as error:
+            stored = None
+            print(f'  read-back failed: {type(error).__name__}')
         results['blob still holds the first body'] = (int(stored == BODY_1), {1})
         # Control: a write+create SAS (what init mints today for legacy names) does overwrite, so the 403s above
         # come from the missing `write` permission and not from a malformed URL or a skewed clock.
