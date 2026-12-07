@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
     get: vi.fn(), post: vi.fn(), index: vi.fn(), token: vi.fn(),
     albumsIndex: vi.fn(),
-    labelPerson: vi.fn(), poll: vi.fn(), track: vi.fn(), postTools: vi.fn(), findFaces: vi.fn(),
+    labelPerson: vi.fn(), poll: vi.fn(), track: vi.fn(), failed: vi.fn(), postTools: vi.fn(), findFaces: vi.fn(),
 }));
 vi.mock('../../services/apiClient', () => ({ get: mocks.get, post: mocks.post, postTools: mocks.postTools }));
 vi.mock('../../services/localSortIndex', () => ({
@@ -24,7 +24,7 @@ vi.mock('../../services/thumbnailAccessCache', () => ({ resolveThumbnailAccessUr
 vi.mock('../../services/localAlbumsIndex', () => ({ getLocalAlbumsIndex: mocks.albumsIndex, invalidateLocalAlbumsIndex: vi.fn() }));
 vi.mock('../../services/localPeopleIndex', () => ({ invalidateLocalPeopleIndex: vi.fn() }));
 vi.mock('../../services/jobNotifications', () => ({ requestJobPoll: mocks.poll }));
-vi.mock('../../services/jobTracker', () => ({ trackJob: mocks.track }));
+vi.mock('../../services/jobTracker', () => ({ trackJob: mocks.track, fetchFailedItems: mocks.failed }));
 
 import { __resetPendingEditsForTests, beginPendingEdit, confirmPendingEdit, rollbackPendingEdit, pendingEditScope } from '../../services/pendingEdits';
 import { AlbumsPage } from './pages/AlbumsPage';
@@ -58,6 +58,7 @@ describe('index-backed gallery', () => {
         mocks.labelPerson.mockReset().mockResolvedValue({ success: true });
         mocks.poll.mockReset();
         mocks.track.mockReset();
+        mocks.failed.mockReset().mockResolvedValue([]);
         mocks.postTools.mockReset().mockRejectedValue(new Error('Source unavailable'));
     });
     afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -93,6 +94,46 @@ describe('index-backed gallery', () => {
         if (rolledBack) expect(store.photos.some((p) => p.id === 'p1.jpg')).toBe(true);
         if (_case === 'failed') expect(messages).not.toContain('Deleted 2 items');
         else expect(messages).toContain(message);
+    });
+
+    it('a partly failed queued delete puts back only the photos the server named', async () => {
+        mocks.post.mockImplementation(async (path: string) => (path === '/photos/delete' ? { status: 'queued', jobId: 'job-1' } : { photos: [] }));
+        mocks.failed.mockResolvedValue(['p2.jpg']);
+        render(<StoreProvider><Probe /></StoreProvider>);
+        await waitFor(() => expect(store.photosLoading).toBe(false));
+        await act(async () => { store.deletePhotos(['p1.jpg', 'p2.jpg']); });
+        await waitFor(() => expect(mocks.track).toHaveBeenCalledTimes(1));
+        await act(async () => { mocks.track.mock.calls[0][1].onSettled({ jobId: 'job-1', status: 'partial', failedItems: 1, hasFailedList: true }); });
+        expect(mocks.failed).toHaveBeenCalledWith('job-1');
+        // p2 leaves the trash again; p1 stays there.
+        await waitFor(() => expect(store.trash.map((t) => t.photo.id)).toEqual(['p1.jpg']));
+    });
+
+    it.each([
+        ['done', { status: 'done', failedItems: 0 }, 'Restored 2 items'],
+        ['failed', { status: 'failed', failedItems: 0 }, 'Couldn’t restore photos'],
+        ['partial', { status: 'partial', failedItems: 1 }, 'Restored 1 of 2 items; 1 couldn’t be restored'],
+    ])('a queued restore is followed by the job tracker and reports its end (%s)', async (_case, view, message) => {
+        mocks.post.mockImplementation(async (path: string) => (path === '/photos/trash/restore' ? { status: 'queued', jobId: 'job-2' } : { photos: [] }));
+        render(<StoreProvider><Probe /></StoreProvider>);
+        await waitFor(() => expect(store.photosLoading).toBe(false));
+        await act(async () => { store.restorePhotos(['p1.jpg', 'p2.jpg']); });
+        await waitFor(() => expect(mocks.track).toHaveBeenCalledTimes(1));
+        expect(mocks.track).toHaveBeenCalledWith('job-2', expect.objectContaining({ label: 'Restoring 2 items…' }));
+        expect(store.toasts.map((t) => t.message)).not.toContain('Restored 2 items');
+        await act(async () => { mocks.track.mock.calls[0][1].onSettled({ jobId: 'job-2', ...view }); });
+        expect(store.toasts.map((t) => t.message)).toContain(message);
+    });
+
+    it('a queued restore of everything is followed by the job tracker', async () => {
+        mocks.post.mockImplementation(async (path: string) => (path === '/photos/trash/restore-all' ? { status: 'queued', jobId: 'job-3' } : { photos: [] }));
+        render(<StoreProvider><Probe /></StoreProvider>);
+        await waitFor(() => expect(store.photosLoading).toBe(false));
+        await act(async () => { store.restoreAllTrash(); });
+        await waitFor(() => expect(mocks.track).toHaveBeenCalledWith('job-3', expect.objectContaining({ label: 'Restoring everything from Recently Deleted…' })));
+        expect(store.toasts.map((t) => t.message)).not.toContain('Restored everything from Recently Deleted');
+        await act(async () => { mocks.track.mock.calls[0][1].onSettled({ jobId: 'job-3', status: 'done' }); });
+        expect(store.toasts.map((t) => t.message)).toContain('Restored everything from Recently Deleted');
     });
 
     it('deleting a selection ends select mode and the toast offers no Undo', async () => {

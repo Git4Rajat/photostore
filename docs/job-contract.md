@@ -6,8 +6,8 @@ added the base; later steps move each action onto it.
 ## States
 
 `queued`, `running`, `done`, `partial`, `failed`. `skipped` exists for per-photo processing only.
-`partial` means some items finished and some failed. The writers of the two bulk delete jobs
-still write `done`. They change to `partial` when the browser reads it (build step 4).
+`partial` means some items finished and some failed. The bulk photo jobs (delete, purge, restore)
+write `partial` when some photos failed, and `failed` when none changed.
 
 ## Job row (table `photojobs`)
 
@@ -54,3 +54,16 @@ nothing: each has its own signal.
 2. Make each chunk safe to repeat. After a redelivery, continue from `processedItems`.
 3. End with one terminal write. Write `errorCode`, not only free text.
 4. Add the verb and noun to `_JOB_ACTIVE_WORDING` in `app.py`.
+
+## Bulk photo jobs (delete, purge, restore)
+
+One shared path in `app.py` (`_enqueue_bulk_photo_job`, `_run_bulk_photo_job`) runs all three.
+
+- The request queues at a size limit: `BULK_MUTATION_ASYNC_THRESHOLD` (500) for delete and purge,
+  `RESTORE_ASYNC_THRESHOLD` (200) for restore. Below it, the request runs the work and answers `200`.
+  At or above it, the request answers `202` with `{status: 'queued', jobId, accepted}`.
+- One active job per library, action and photo list (`dedupeKey`). A repeat request answers `202`
+  with the first job id. The client follows the same job.
+- When some photos fail, the worker keeps their names in a blob. `GET /api/jobs/<jobId>/failed-items`
+  returns `{filenames}` (up to 5000). The job view has `hasFailedList`. The browser rolls back only
+  those photos.

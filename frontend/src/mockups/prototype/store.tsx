@@ -20,7 +20,7 @@ import { invalidateLocalPeopleIndex } from '../../services/localPeopleIndex';
 import { resolveThumbnailAccessUrls } from '../../services/thumbnailAccessCache';
 import { enqueueBackgroundRequest } from '../../services/backgroundRequestQueue';
 import { requestJobPoll } from '../../services/jobNotifications';
-import { trackJob } from '../../services/jobTracker';
+import { fetchFailedItems, trackJob } from '../../services/jobTracker';
 import { publishLibraryChange } from '../../services/libraryChanges';
 import { chunk, measureGridCapacity, pageSizeForCapacity, runWithLimit } from '../../services/gridCapacity';
 import faceService from '../../services/faceService';
@@ -1828,20 +1828,52 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         applyPhotoRestoreCount(moved.length);
         const pendingDeletes = ids.map((id) => pendingDeletesRef.current.get(id)).filter(Boolean);
         const done = pendingToast(`Restoring ${plural(ids.length, 'item')}…`);
-        void Promise.allSettled(pendingDeletes).then(() => post('/photos/trash/restore', { filenames: ids })).then(() => {
-            done();
-            toast(`Restored ${plural(ids.length, 'item')}`);
-            publishLibraryChange('photos-restored', ['photos', 'people', 'albums', 'explore', 'trash'], { itemCount: ids.length, entityIds: ids });
-        }).catch(() => {
-            done();
-            const movedSet = new Set(moved.map((p) => p.id));
-            setPhotos((cur) => cur.filter((p) => !movedSet.has(p.id)));
-            adjustPeopleCountsForPhotos(moved, -1);
-            applyPhotoDeleteCount(moved.length);
-            removeLocalSortIndexRows(ids);
-            setTrash((prev) => [...moved.map((photo) => ({ photo, purgesInDays: 30 })), ...prev]);
-            toast('Couldn’t restore photos', undefined, undefined, 'error');
-        });
+        // Send the photos the server did not restore back to the trash, where the optimistic restore took them from.
+        const rollBack = (failedIds: string[]) => {
+            const failedSet = new Set(failedIds);
+            const failedPhotos = moved.filter((p) => failedSet.has(p.id));
+            setPhotos((cur) => cur.filter((p) => !failedSet.has(p.id)));
+            adjustPeopleCountsForPhotos(failedPhotos, -1);
+            applyPhotoDeleteCount(failedPhotos.length);
+            removeLocalSortIndexRows(failedIds);
+            setTrash((prev) => [...failedPhotos.map((photo) => ({ photo, purgesInDays: 30 })), ...prev]);
+        };
+        void Promise.allSettled(pendingDeletes)
+            .then(() => post<{ jobId?: string; status?: string }>('/photos/trash/restore', { filenames: ids }))
+            .then((response) => {
+                done();
+                if (response?.status === 'queued' && response.jobId) {
+                    // The server restores these in the background. The Activity card shows it until it ends.
+                    trackJob(response.jobId, {
+                        label: `Restoring ${plural(ids.length, 'item')}…`,
+                        onSettled: (view) => {
+                            const failedCount = view.failedItems ?? 0;
+                            if (view.status === 'failed') {
+                                rollBack(moved.map((p) => p.id));
+                                toast('Couldn’t restore photos', undefined, undefined, 'error');
+                                return;
+                            }
+                            if (failedCount) {
+                                void (view.hasFailedList ? fetchFailedItems(view.jobId) : Promise.resolve([])).then((failedIds) => {
+                                    if (failedIds.length) rollBack(failedIds);
+                                });
+                                toast(`Restored ${Math.max(0, ids.length - failedCount)} of ${plural(ids.length, 'item')}; ${failedCount} couldn’t be restored`, undefined, undefined, 'error');
+                            } else {
+                                toast(`Restored ${plural(ids.length, 'item')}`);
+                            }
+                            publishLibraryChange('photos-restored', ['photos', 'people', 'albums', 'explore', 'trash'], { itemCount: ids.length - failedCount });
+                        },
+                    });
+                    return;
+                }
+                toast(`Restored ${plural(ids.length, 'item')}`);
+                publishLibraryChange('photos-restored', ['photos', 'people', 'albums', 'explore', 'trash'], { itemCount: ids.length, entityIds: ids });
+            })
+            .catch(() => {
+                done();
+                rollBack(moved.map((p) => p.id));
+                toast('Couldn’t restore photos', undefined, undefined, 'error');
+            });
     }, [adjustPeopleCountsForPhotos, photosByIds, toast, pendingToast, applyPhotoDeleteCount, applyPhotoRestoreCount]);
 
     const deletePhotos = useCallback(
@@ -1890,8 +1922,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                             }
                             const succeeded = Math.max(0, ids.length - failedCount);
                             if (failedCount) {
-                                // The server does not say which photos failed, so read the gallery again.
-                                reloadPhotos();
+                                // Put back only the photos the server named. Without a list, read the gallery again.
+                                void (view.hasFailedList ? fetchFailedItems(view.jobId) : Promise.resolve([])).then((failedIds) => {
+                                    if (failedIds.length) rollBack(failedIds); else reloadPhotos();
+                                });
                                 toast(`Deleted ${succeeded} of ${plural(ids.length, 'item')}; ${failedCount} couldn’t be deleted`, undefined, undefined, 'error');
                             } else {
                                 toast(`Deleted ${plural(ids.length, 'item')}`);
@@ -1976,9 +2010,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         adjustPeopleCountsForPhotos(moved, 1);
         applyPhotoRestoreCount(moved.length);
         const done = pendingToast('Restoring everything from Recently Deleted…');
-        void post<{ restored?: string[] }>('/photos/trash/restore-all', {})
+        void post<{ restored?: string[]; jobId?: string; status?: string }>('/photos/trash/restore-all', {})
             .then((res) => {
                 done();
+                if (res?.status === 'queued' && res.jobId) {
+                    // The server restores these in the background. The Activity card shows it until it ends.
+                    trackJob(res.jobId, {
+                        label: 'Restoring everything from Recently Deleted…',
+                        onSettled: (view) => {
+                            if (view.status === 'done') {
+                                toast('Restored everything from Recently Deleted');
+                                publishLibraryChange('photos-restored', ['photos', 'people', 'albums', 'explore', 'trash'], { itemCount: moved.length });
+                                return;
+                            }
+                            // Some photos stayed in the trash. Read both lists again so the screen matches the server.
+                            void reloadTrash();
+                            reloadPhotos();
+                            toast(view.status === 'failed' ? 'Couldn’t restore everything' : `${view.failedItems ?? 0} photos couldn’t be restored`, undefined, undefined, 'error');
+                        },
+                    });
+                    return;
+                }
                 // The server's list also covers photos this tab never had in its trash cache.
                 const restored = (res?.restored ?? []).filter((name) => !movedIds.includes(name));
                 if (restored.length) {
@@ -1995,7 +2047,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 removeLocalSortIndexRows(movedIds);
                 toast('Couldn’t restore everything', undefined, undefined, 'error');
             });
-    }, [adjustPeopleCountsForPhotos, trash, toast, pendingToast, applyPhotoDeleteCount, applyPhotoRestoreCount]);
+    }, [adjustPeopleCountsForPhotos, trash, toast, pendingToast, applyPhotoDeleteCount, applyPhotoRestoreCount, reloadTrash, reloadPhotos]);
 
     const purgePhoto = useCallback((id: string) => {
         const snapshot = trash;

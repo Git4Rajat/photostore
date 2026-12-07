@@ -24,6 +24,8 @@ export interface JobView {
     totalItems?: number;
     processedItems?: number;
     failedItems?: number;
+    /** True when the server kept the names of the items that failed. */
+    hasFailedList?: boolean;
     updatedAt?: string;
 }
 
@@ -54,6 +56,16 @@ const ADOPT_KINDS = new Set(['bulk_mutation', 'library_clean', 'library_download
 const UNKNOWN_GRACE_MS = 60_000;
 const MAX_TRACKED = 20;
 const REQUEST = { singleAttempt: true, timeout: 15000 };
+
+/** Names of the items a finished job could not change. Empty when the server kept none or the read fails. */
+export async function fetchFailedItems(jobId: string): Promise<string[]> {
+    try {
+        const body = await get<{ filenames?: string[] }>(`/api/jobs/${encodeURIComponent(jobId)}/failed-items`, REQUEST);
+        return Array.isArray(body?.filenames) ? body.filenames : [];
+    } catch {
+        return [];
+    }
+}
 
 export const isSettled = (status: string): boolean => SETTLED.has(status);
 
