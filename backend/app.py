@@ -27,7 +27,7 @@ from collections import deque
 from contextlib import ExitStack
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 from urllib.parse import quote as _urlquote, urlparse
 
 from azure.core import MatchConditions
@@ -16849,6 +16849,9 @@ def _hard_delete_photos_now(
     return deleted, errors
 
 
+PURGE_STAGE_LOG: Deque[Dict] = deque(maxlen=20)  # recent purge chunks' stage seconds, for diagnosis
+
+
 def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[str], List[str], set]:
     """One bounded chunk of _hard_delete_photos_now's cascade: blob + metadata
     row + dedup/collision index rows + faces/people + job-row + album
@@ -16983,6 +16986,7 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
     _stage('artifact_cleanup')
     app.logger.info('purge timing photos=%d deleted=%d elapsed=%.3fs stages=%s', len(filenames), len(deleted),
                     time.perf_counter() - _started, json.dumps(_stages))
+    PURGE_STAGE_LOG.append({'photos': len(filenames), 'deleted': len(deleted), **_stages})
     return deleted, errors, deleted_person_ids
 
 

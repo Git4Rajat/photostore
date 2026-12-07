@@ -1382,6 +1382,7 @@ def _finish_restore(user_id, restored, reason):
     stage('trigger_rebuilds')
     app.app.logger.info('restore timing photos=%d elapsed=%.3fs stages=%s', len(restored),
                         app.time.perf_counter() - started, app.json.dumps(stages))
+    return stages
 
 
 @photos_bp.route('/photos/trash/restore', methods=['POST'])
@@ -1406,10 +1407,11 @@ def restore_trashed_photos():
         else:
             errors.append(f"{safe_name}: {'Not found' if outcome == 'not_found' else 'Could not restore'}")
 
+    timings = {'rows': round(app.time.perf_counter() - _rows_started, 3)}
     if restored:
-        _finish_restore(user_id, restored, 'photo-restore')
+        timings.update(_finish_restore(user_id, restored, 'photo-restore'))
 
-    return app.jsonify({'restored': restored, 'errors': errors, 'success': len(restored) > 0})
+    return app.jsonify({'restored': restored, 'errors': errors, 'success': len(restored) > 0, 'timings': timings})
 
 
 @photos_bp.route('/photos/trash/restore-all', methods=['POST'])
@@ -1438,10 +1440,11 @@ def restore_all_trashed_photos():
         else:
             errors.append(f"{safe_name}: {'Not found' if outcome == 'not_found' else 'Could not restore'}")
 
+    timings = {'rows': round(app.time.perf_counter() - _rows_started, 3)}
     if restored:
-        _finish_restore(user_id, restored, 'photo-restore-all')
+        timings.update(_finish_restore(user_id, restored, 'photo-restore-all'))
 
-    return app.jsonify({'restored': restored, 'errors': errors, 'success': len(restored) > 0})
+    return app.jsonify({'restored': restored, 'errors': errors, 'success': len(restored) > 0, 'timings': timings})
 
 
 @photos_bp.route('/photos/trash/purge', methods=['POST'])
@@ -1503,7 +1506,7 @@ def purge_all_trashed_photos():
         return app.jsonify({**queued, 'accepted': len(names), 'deleted': [], 'errors': [], 'success': True}), 202
 
     deleted, errors = app._hard_delete_photos_now(user_id, names)
-    return app.jsonify({'deleted': deleted, 'errors': errors, 'success': True})
+    return app.jsonify({'deleted': deleted, 'errors': errors, 'success': True, 'timings': list(app.PURGE_STAGE_LOG)})
 
 
 @photos_bp.route('/photos/<filename>/rating', methods=['POST'])
