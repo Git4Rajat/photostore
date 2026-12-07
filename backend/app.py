@@ -182,6 +182,7 @@ from storage_utils import (
     invalidate_image_names_cache,
     delete_image_name_mapping,
     delete_hash_index_entry,
+    delete_hash_index_entries,
     delete_filename_owner_entry,
     list_known_file_hashes,
     LOCAL_VISION_FALLBACK_MODEL,
@@ -16849,6 +16850,28 @@ def _hard_delete_photos_now(
     return deleted, errors
 
 
+_artifact_cleanup_running = threading.Lock()
+
+
+def _run_artifact_cleanup_in_background(user_id: str) -> None:
+    """Opportunistic artifact cleanup after a purge chunk. It scans, so it runs beside the purge instead of
+    inside it; a cleanup already in flight covers this chunk too."""
+    import processing_cleanup
+    if not _artifact_cleanup_running.acquire(blocking=False):
+        return
+
+    def _run() -> None:
+        try:
+            processing_cleanup.opportunistic_artifact_cleanup(
+                jobs_table_client, storage_utils_module, metadata_table_client, user_id)
+        except Exception:
+            app.logger.warning('Artifact cleanup after purge failed for %s', user_id, exc_info=True)
+        finally:
+            _artifact_cleanup_running.release()
+
+    threading.Thread(target=_run, name='purge-artifact-cleanup', daemon=True).start()
+
+
 PURGE_STAGE_LOG: Deque[Dict] = deque(maxlen=20)  # recent purge chunks' stage seconds, for diagnosis
 
 
@@ -16955,20 +16978,22 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
     metadata_deleted_set = ready_names_set - metadata_delete_failed
     _stage('metadata_rows')
 
+    # Hash-index and embeddings rows are index-tracked tables: one transaction per group is one tracked
+    # write, where a delete per photo was one coverage reservation each. Ownership rows are one partition
+    # per filename (never batchable), so those stay per row.
+    finished = sorted(metadata_deleted_set)
+    delete_hash_index_entries(user_id, [str(own_rows_by_name[name].get('fileHash') or '') for name in finished])
+    if embeddings_table_client is not None:
+        _batch_delete_table_entities(embeddings_table_client, user_id, finished)
+
     def _finish_hard_delete(safe_name: str) -> None:
-        metadata = own_rows_by_name[safe_name]
-        file_hash = str(metadata.get('fileHash') or '')
-        if file_hash:
-            delete_hash_index_entry(user_id, file_hash)
-        delete_embeddings_entry(user_id, safe_name)
         # A complete-empty generation now exists. Retaining ownership on
         # cascade/metadata failure helps retry; it is NOT an asset fence
         # against same-content retries, trash reclaim, or late old results.
         delete_filename_owner_entry(user_id, safe_name)
 
     with ThreadPoolExecutor(max_workers=DELETE_IO_CONCURRENCY) as executor:
-        list(executor.map(_finish_hard_delete, sorted(metadata_deleted_set)))
-    _stage('finish_rows')
+        list(executor.map(_finish_hard_delete, finished))
     deleted = sorted(metadata_deleted_set)
     deleted_names_set = set(deleted)
     try:
@@ -16982,7 +17007,7 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
         app.logger.warning('Batch album cleanup failed for %s: %s', user_id, exc)
 
     _stage('albums')
-    processing_cleanup.opportunistic_artifact_cleanup(jobs_table_client,storage_utils_module,metadata_table_client,user_id)
+    _run_artifact_cleanup_in_background(user_id)
     _stage('artifact_cleanup')
     app.logger.info('purge timing photos=%d deleted=%d elapsed=%.3fs stages=%s', len(filenames), len(deleted),
                     time.perf_counter() - _started, json.dumps(_stages))
