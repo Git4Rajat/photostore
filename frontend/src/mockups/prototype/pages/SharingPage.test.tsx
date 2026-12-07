@@ -2,12 +2,12 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ invite: vi.fn(), removeMember: vi.fn(), confirm: vi.fn(), prompt: vi.fn(), transfer: vi.fn(), verify: vi.fn(), toast: vi.fn(), accept: vi.fn(), decline: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invite: vi.fn(), removeMember: vi.fn(), confirm: vi.fn(), prompt: vi.fn(), transfer: vi.fn(), verify: vi.fn(), toast: vi.fn(), accept: vi.fn(), decline: vi.fn(), deleteLibrary: vi.fn(), alone: { value: false } }));
 vi.mock('../store', () => ({
     useStore: () => ({
         members: [
             { userId: 'u1', email: 'owner@example.test', isOwner: true, isSelf: true },
-            { userId: 'u2', email: 'asha@example.test', isOwner: false, isSelf: false },
+            ...(mocks.alone.value ? [] : [{ userId: 'u2', email: 'asha@example.test', isOwner: false, isSelf: false }]),
         ],
         pendingInvites: [{ inviteId: 'i1', email: 'dev@example.test', targetType: 'join', expiresAt: Date.now() + 20 * 3_600_000 }],
         receivedInvites: [{ inviteId: 'r1', libraryId: 'lib9', libraryName: 'Rao family', invitedBy: 'priya@example.test', expiresAt: Date.now() + 20 * 3_600_000 }],
@@ -18,12 +18,12 @@ vi.mock('../store', () => ({
 }));
 vi.mock('../../../services/backgroundRequestQueue', () => ({ enqueueBackgroundRequest: () => Promise.resolve() }));
 vi.mock('../../../components/shared/dialogs', () => ({ confirmDialog: mocks.confirm, promptDialog: mocks.prompt }));
-vi.mock('../../../services/libraryClient', () => ({ getLibraryCost: () => new Promise(() => {}), transferOwnership: mocks.transfer, verifyLibraryPassword: mocks.verify, acceptReceivedInvite: mocks.accept, declineReceivedInvite: mocks.decline }));
+vi.mock('../../../services/libraryClient', () => ({ getLibraryCost: () => new Promise(() => {}), transferOwnership: mocks.transfer, verifyLibraryPassword: mocks.verify, acceptReceivedInvite: mocks.accept, declineReceivedInvite: mocks.decline, deleteLibrary: mocks.deleteLibrary }));
 
 import SharingPage, { inviteEnds } from './SharingPage';
 
 describe('Library and sharing', () => {
-    beforeEach(() => { mocks.invite.mockReset(); mocks.removeMember.mockReset(); mocks.confirm.mockReset(); mocks.prompt.mockReset(); mocks.transfer.mockReset(); mocks.verify.mockReset(); mocks.toast.mockReset(); mocks.accept.mockReset(); mocks.decline.mockReset(); });
+    beforeEach(() => { mocks.invite.mockReset(); mocks.removeMember.mockReset(); mocks.confirm.mockReset(); mocks.prompt.mockReset(); mocks.transfer.mockReset(); mocks.verify.mockReset(); mocks.toast.mockReset(); mocks.accept.mockReset(); mocks.decline.mockReset(); mocks.deleteLibrary.mockReset(); mocks.alone.value = false; });
     afterEach(cleanup);
 
     it('spells out both invite choices and sends the one picked', () => {
@@ -54,6 +54,37 @@ describe('Library and sharing', () => {
         expect(screen.getByText(/From priya@example.test · ends in 20 hours/)).toBeTruthy();
         await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Decline' })); });
         expect(mocks.decline).toHaveBeenCalledWith({ libraryId: 'lib9', inviteId: 'r1', libraryName: 'Rao family', invitedBy: 'priya@example.test', expiresAt: expect.any(Number) });
+    });
+
+    it('does not offer to delete the library while other members remain', () => {
+        render(<SharingPage />);
+        expect((screen.getByRole('button', { name: /Delete this library/ }) as HTMLButtonElement).disabled).toBe(true);
+        expect(screen.getByText('Remove all other members first.')).toBeTruthy();
+    });
+
+    it('asks, shows "Deleting your library…" and then hands over to the job', async () => {
+        mocks.alone.value = true;
+        mocks.deleteLibrary.mockResolvedValue('job1');
+        render(<SharingPage />);
+        mocks.confirm.mockResolvedValueOnce(false);
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Delete this library/ })); });
+        expect(mocks.deleteLibrary).not.toHaveBeenCalled();
+        mocks.confirm.mockResolvedValueOnce(true);
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Delete this library/ })); });
+        expect(mocks.confirm).toHaveBeenLastCalledWith(expect.objectContaining({ danger: true }));
+        expect(mocks.toast).toHaveBeenCalledWith('Deleting your library…');
+        expect(mocks.deleteLibrary).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole('button', { name: 'Deleting your library…' })).toBeTruthy();
+    });
+
+    it('says why the library was not deleted and offers the button again', async () => {
+        mocks.alone.value = true;
+        mocks.deleteLibrary.mockRejectedValue(new Error('Remove all other members before deleting this library.'));
+        mocks.confirm.mockResolvedValue(true);
+        render(<SharingPage />);
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Delete this library/ })); });
+        expect(mocks.toast).toHaveBeenLastCalledWith('Remove all other members before deleting this library.', undefined, undefined, 'error');
+        expect((screen.getByRole('button', { name: /Delete this library/ }) as HTMLButtonElement).disabled).toBe(false);
     });
 
     it('asks before removing a member', async () => {

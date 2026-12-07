@@ -4055,6 +4055,13 @@ def _humanize_job(row: Dict) -> Dict:
             message = f"Removed {_plural(int(result.get('photosDeleted') or 0), 'photo')}."
         elif status == 'failed':
             title = 'Library cleanup failed'
+    elif job_type == 'library_delete':
+        kind = 'library_delete'
+        if status == 'done':
+            title = 'Library deleted'
+            message = 'Your library is deleted.'
+        elif status == 'failed':
+            title = 'Could not delete the library'
     elif job_type == 'library_download':
         kind = 'library_download'
         if status == 'done':
@@ -4330,6 +4337,7 @@ _JOB_ACTIVE_WORDING = {
     'smart_album_create': ('Creating a smart album', ''),
     'library_clean': ('Cleaning', 'photo'),
     'library_download': ('Preparing the export of', 'photo'),
+    'library_delete': ('Deleting your library', ''),
 }
 
 
@@ -4344,7 +4352,7 @@ def _job_active_text(job_type: str, status: str, row: Dict) -> str:
         return 'Working…'
     fields = job_contract.contract_fields(row)
     total = fields['totalItems']
-    text = f"{verb} {total} {noun}{'' if total == 1 else 's'}…" if total else f'{verb}…'
+    text = f"{verb} {total} {noun}{'' if total == 1 else 's'}…" if total and noun else f'{verb}…'
     return f"{text} {fields['percent']}%" if fields['percent'] is not None else text
 
 
@@ -4881,14 +4889,11 @@ def _enqueue_admin_repair_job(user_id: str, *, action: str, dry_run: bool) -> Di
 
 
 def _enqueue_library_purge_job(library_id: str) -> bool:
-    """Fire-and-forget: queue the full-account data purge for a just-deleted
-    library (see library_delete) instead of running it inline on the request
-    thread -- _purge_library_data does a full row-by-row scan/delete across
-    6 tables, the same worst-case-sizing shape as the admin repair actions
-    (see _enqueue_admin_repair_job). No job_id/status bookkeeping: by the
-    time this could finish, the library and account rows are already gone,
-    so nothing can poll for a result and there's no jobs-table partition key
-    left to scope one to -- same reasoning as _enqueue_incremental_assign_job."""
+    """Queue the data purge for a library whose rows are already gone (the old request-time delete).
+
+    No job row: the account is gone, so nothing can follow the job. Only a message from before the
+    `library_delete` job (see _enqueue_library_delete_job) reaches the worker this way; the worker
+    keeps this branch so such a message still runs."""
     if clustering_queue_client is None:
         app.logger.warning('Clustering queue client is unavailable; purge for %s was not enqueued', library_id)
         return False
@@ -4899,6 +4904,89 @@ def _enqueue_library_purge_job(library_id: str) -> bool:
         app.logger.exception('Failed to enqueue library purge for %s', library_id)
         return False
     return True
+
+
+def _enqueue_library_delete_job(library_id: str, account_id: str) -> Dict[str, object]:
+    """Queue "delete library" as a job. The job row sits in the library partition, so any session of
+    this library reads it at /api/jobs. The worker purges the data first, then removes the library
+    and the account (see _run_library_delete_job). A repeat request joins the active job."""
+    job_id = f"libdelete:{library_id}:{uuid.uuid4().hex}"
+    dedupe_key = f'library_delete:{library_id}'
+    try:
+        _upsert_job_status(job_id, library_id, 'library_delete', 'queued',
+                           accountId=account_id, totalItems=0, processedItems=0, dedupeKey=dedupe_key)
+        if jobs_table_client is not None:
+            owner, deduped = job_contract.claim_job(
+                jobs_table_client, library_id, dedupe_key, job_id, lambda other: _job_is_live(library_id, other))
+            if deduped:
+                try:
+                    jobs_table_client.delete_entity(partition_key=library_id, row_key=job_id)
+                except Exception:
+                    pass
+                return {'status': 'queued', 'jobId': owner, 'deduped': True}
+        if clustering_queue_client is None:
+            raise RuntimeError('clustering queue is unavailable')
+        clustering_queue_client.send_message(json.dumps({
+            'user_id': library_id, 'type': 'library_delete_purge', 'libraryId': library_id,
+            'accountId': account_id, 'jobId': job_id,
+        }, separators=(',', ':')))
+        return {'status': 'queued', 'jobId': job_id, 'deduped': False}
+    except Exception:
+        app.logger.exception('Failed to queue library delete %s', job_id)
+        _upsert_job_status(job_id, library_id, 'library_delete', 'failed',
+                           error='Failed to queue library delete', errorCode='queue_unavailable')
+        return {'status': 'failed', 'jobId': job_id}
+
+
+def _run_library_delete_job(library_id: str, account_id: str, job_id: str) -> None:
+    """Worker side of "delete library": purge the data, write `done`, then remove invites,
+    memberships, the library row and the account.
+
+    The account goes last, so the owner's token works while the browser follows the job. `done`
+    is written before the removal: if the removal fails, the message returns to the queue, and the
+    next run sees `done`, skips the purge and finishes the removal. A purge failure writes
+    `failed` and leaves the library and account as they are, so the owner can try again."""
+    def fail(code: str, error: str) -> None:
+        _upsert_job_status(job_id, library_id, 'library_delete', 'failed', error=error, errorCode=code)
+
+    try:
+        row = jobs_table_client.get_entity(partition_key=library_id, row_key=job_id) if jobs_table_client else {}
+    except Exception:
+        row = {}
+    if str(row.get('status') or '') != job_contract.DONE:
+        others = [m for m in library_store.list_library_members(library_id) if m['userId'] != account_id]
+        if others:
+            fail('members_present', 'Remove all other members before deleting this library.')
+            return
+        _upsert_job_status(job_id, library_id, 'library_delete', 'running')
+        stop_heartbeat = threading.Event()
+
+        def heartbeat() -> None:
+            while not stop_heartbeat.wait(CLUSTERING_JOB_HEARTBEAT_SECONDS):
+                _upsert_job_status(job_id, library_id, 'library_delete', 'running')
+
+        heartbeat_thread = threading.Thread(target=heartbeat, daemon=True)
+        heartbeat_thread.start()
+        try:
+            import automatic_index_updates as automatic
+            with automatic.self_quiesced(library_id, operation='library_delete_purge', reason=job_id):
+                _purge_library_data(library_id, progress=lambda done, total: _upsert_job_status(
+                    job_id, library_id, 'library_delete', 'running', totalItems=total, processedItems=done))
+            invalidate_user_vector_index_cache(library_id)
+            invalidate_user_lexical_index_cache(library_id)
+        except Exception:
+            worker_logger.exception('Library delete purge failed for %s', library_id)
+            fail('internal', 'Library data could not be purged')
+            return
+        finally:
+            stop_heartbeat.set()
+            heartbeat_thread.join(timeout=5)
+        _upsert_job_status(job_id, library_id, 'library_delete', 'done')
+    library_store.delete_all_invites(library_id)
+    library_store.delete_all_memberships(library_id)
+    library_store.delete_library(library_id)
+    if account_id:
+        library_store.delete_user(account_id)
 
 
 def _enqueue_incremental_assign_job(user_id: str, filenames: List[str]) -> Dict[str, str]:
@@ -11405,24 +11493,36 @@ def _cleanup_library_shadow_rows(library_id: str) -> None:
 
 @serialize_catalog
 @quiesced_cleanup
-def _purge_library_data(library_id: str) -> None:
+def _purge_library_data(library_id: str, progress: Optional[Callable[[int, int], None]] = None) -> None:
     """Best-effort delete of every data row in a library's partition across the
     photo tables. Image/thumbnail blobs are content-addressed (and may be shared
     across libraries), so they are intentionally left to a separate GC pass.
 
     The image_names table is included so no anonymous_id -> original_filename
-    mapping (which still holds the plaintext filename) outlives the library."""
+    mapping (which still holds the plaintext filename) outlives the library.
+
+    `progress(done, total)` is called after each step: the shadow rows, each table, and the artifacts."""
     import processing_cleanup
     if storage_utils_module.DURABLE_INDEX_UPDATES:
         _require_quiesced_index_purge(library_id)
     processing_cleanup.begin_library_cleanup(jobs_table_client,metadata_table_client,library_id)
     pk = _escape_odata(library_id)
+    tables = [client for client in (
+        metadata_table_client, face_table_client, person_table_client,
+        albums_table_client, merge_table_client, image_names_table_client,
+        hash_index_table_client, embeddings_table_client) if client is not None]
+    steps_total = len(tables) + 2
+    steps_done = 0
+
+    def step() -> None:
+        nonlocal steps_done
+        steps_done += 1
+        if progress is not None:
+            progress(steps_done, steps_total)
+
     _cleanup_library_shadow_rows(library_id)
-    for client in (metadata_table_client, face_table_client, person_table_client,
-                   albums_table_client, merge_table_client, image_names_table_client,
-                   hash_index_table_client, embeddings_table_client):
-        if client is None:
-            continue
+    step()
+    for client in tables:
         try:
             for row in client.query_entities(f"PartitionKey eq '{pk}'", select=['PartitionKey', 'RowKey']):
                 _cleanup_delete_row(client, row)
@@ -11430,12 +11530,14 @@ def _purge_library_data(library_id: str) -> None:
             app.logger.warning('Purge skipped a table for %s: %s', library_id, exc)
             if storage_utils_module.DURABLE_INDEX_UPDATES or _library_cut_over_to_waves(library_id):
                 raise
+        step()
     try:
         invalidate_image_names_cache(library_id)
     except Exception:
         pass
 
     processing_cleanup.collect_library_artifacts(jobs_table_client,storage_utils_module,metadata_table_client,library_id,purge=True)
+    step()
     if storage_utils_module.DURABLE_INDEX_UPDATES:
         quiesced_user_index_artifact_purge(library_id)
     processing_cleanup.finish_library_cleanup(jobs_table_client,library_id,purged=True)
@@ -18684,6 +18786,10 @@ def _handle_clustering_queue_payload(payload: Dict, job_id: str, user_id: str, j
         except Exception:
             worker_logger.exception('Bulk photo purge failed for %s', user_id)
             raise
+        return
+
+    if job_type == 'library_delete_purge' and job_id:
+        _run_library_delete_job(str(payload.get('libraryId') or user_id), str(payload.get('accountId') or ''), job_id)
         return
 
     if job_type == 'library_delete_purge':

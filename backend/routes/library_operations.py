@@ -21,15 +21,12 @@ def library_delete():
         return app.jsonify({'error': 'Remove all other members before deleting this library.'}), 409
 
     app.library_store.audit(library_id, actor=account_id, action='delete-library', target=library_id)
-    app.library_store.delete_all_invites(library_id)
-    app.library_store.delete_all_memberships(library_id)
-    app.library_store.delete_library(library_id)
-    # Account deletion. The resolver rejects tokens whose account row is gone
-    # (rather than re-creating it), so the caller's active session stops working
-    # on its next request.
-    app.library_store.delete_user(account_id)
-    app._enqueue_library_purge_job(library_id)
-    return app.jsonify({'status': 'ok'})
+    # The worker removes the data first, then the invites, memberships, library and account (see
+    # app._run_library_delete_job). The account stays until then, so the caller's token still reads the job.
+    queued = app._enqueue_library_delete_job(library_id, account_id)
+    if queued['status'] == 'failed':
+        return app.jsonify({'error': 'Could not start deleting the library. Try again.', 'jobId': queued['jobId']}), 503
+    return app.jsonify({'status': 'queued', 'jobId': queued['jobId'], 'accepted': True}), 202
 
 @library_operations_bp.route('/api/library/download/request', methods=['POST'])
 def library_download_request():

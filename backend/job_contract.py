@@ -26,6 +26,7 @@ TERMINAL_STATES = frozenset({DONE, PARTIAL, FAILED, 'skipped'})
 ERROR_MESSAGES = {
     'queue_unavailable': 'The work could not be queued. Try again.',
     'payload_missing': 'The request data is gone. Start the action again.',
+    'members_present': 'Remove all other members before deleting this library.',
     'worker_lost': 'The work stopped before it finished. Try again.',
     'internal': 'Something went wrong. Try again.',
 }

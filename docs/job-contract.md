@@ -17,7 +17,7 @@ Existing fields: `status`, `jobType`, `totalItems`, `processedItems`, `result`, 
 | Field | Meaning |
 |---|---|
 | `failedItems` | Count of items that failed. |
-| `errorCode` | One of `queue_unavailable`, `payload_missing`, `worker_lost`, `internal`. The client maps it to wording. `error` stays as free text for older readers. |
+| `errorCode` | One of `queue_unavailable`, `payload_missing`, `members_present`, `worker_lost`, `internal`. The client maps it to wording. `error` stays as free text for older readers. |
 | `dedupeKey` | Key of the one active job allowed for this action in this library. |
 
 `job_contract.claim_job` takes the slot for a key. It writes a claim row (`RowKey` starts with
@@ -110,3 +110,26 @@ time, refreshes the index after each chunk, and reports progress.
 - The job keeps the names of failed photos in a blob (`hasFailedList`). The browser keeps the edits
   pending while the job runs and rolls back only the failed photos.
 - A new job type that reaches an old worker goes back to the queue. Deploy the worker first.
+
+## Library delete job
+
+`DELETE /api/library` (archive) no longer removes anything in the request. After the owner and member checks it
+queues a `library_delete` job and answers `202` with `{status: 'queued', jobId, accepted}`. No queue answers `503`.
+
+- The job row sits in the library partition, so the owner's token reads it at `GET /api/jobs`. One active job per
+  library (`dedupeKey` `library_delete:<libraryId>`): a repeat request joins it.
+- The message uses the clustering queue and the type `library_delete_purge`, with `jobId` and `accountId`. A message
+  without `jobId` (queued before this change) runs the old purge and writes no row.
+- Order in the worker: check again that no other member exists (else `failed`, `members_present`); purge the data,
+  with `totalItems` = tables + 2 and `processedItems` after each step; write `done`; then remove invites,
+  memberships, the library row and the account. The account goes last, so the token works while the browser follows.
+- A purge failure writes `failed` (`internal`) and leaves the library and the account. The owner can try again.
+- If the removal fails after `done`, the message returns to the queue. The next run sees `done`, skips the purge and
+  finishes the removal.
+- Wording: `Deleting your library… 40%`. The end notice is `Library deleted` or `Could not delete the library`.
+- Browser (`deleteLibrary` in `libraryClient.ts`): tracks the job with `notify`. On `done` it signs out after 3 s. On
+  `failed` it stays signed in. A server with no `jobId` in the answer has already removed the account: sign out at once.
+- Known gap: a read that comes after the account is removed answers `401`; the browser then signs out as for any
+  removed account. The Sharing page starts it with "Delete this library and my account…" (a danger confirm; off while other members remain).
+- The worker must run this change before the back end that queues it. An old worker would run the message as an old purge
+  and remove nothing else, so deploy the worker first.
