@@ -263,6 +263,8 @@ app.wsgi_app = OriginSecretGate(app.wsgi_app, os.getenv('ORIGIN_AUTH_SECRET', ''
 worker_logger = logging.getLogger(__name__)
 import album_store
 import job_contract
+import job_lanes
+import core_lane
 import share_snapshot
 import cost_estimate
 import perf_instrumentation
@@ -1213,6 +1215,7 @@ queue_service_client = None
 ipwork_queue_client = None
 ipwork_deferred_queue_client = None
 library_ops_queue_client = None
+core_lane_queue_client = None
 index_maintenance_queue_client = None
 index_maintenance_deferred_queue_client = None
 clustering_deadletter_queue_client = None
@@ -1598,7 +1601,7 @@ def _init_storage_clients():
     global users_table_client, libraries_table_client, memberships_table_client
     global invites_table_client, audit_table_client, clean_requests_table_client, library_store
     global clustering_queue_client, clustering_deferred_queue_client, queue_service_client
-    global ipwork_queue_client, ipwork_deferred_queue_client, library_ops_queue_client
+    global ipwork_queue_client, ipwork_deferred_queue_client, library_ops_queue_client, core_lane_queue_client
     global index_maintenance_queue_client, index_maintenance_deferred_queue_client
     global clustering_deadletter_queue_client, library_ops_deadletter_queue_client
 
@@ -1769,6 +1772,7 @@ def _init_storage_clients():
         if INDEX_MAINTENANCE_QUEUE_NAME else None)
     clustering_deadletter_queue_client = clustering_deadletter_queue_client_local
     library_ops_deadletter_queue_client = library_ops_deadletter_queue_client_local
+    core_lane_queue_client = queue_service_client_local.get_queue_client(core_lane.QUEUE_NAME)
     queue_service_client = queue_service_client_local
 
     # Confirms the deployed pool size and that it now covers queue traffic too
@@ -1802,6 +1806,7 @@ def _init_storage_clients():
         lambda q=ipwork_queue_client: q.create_queue(),
         lambda q=ipwork_deferred_queue_client: q.create_queue(),
         lambda q=library_ops_queue_client: q.create_queue(),
+        lambda q=core_lane_queue_client: q.create_queue(),
         lambda q=clustering_deadletter_queue_client: q.create_queue(),
         lambda q=library_ops_deadletter_queue_client: q.create_queue(),
     ]
@@ -16472,6 +16477,16 @@ def _names_scope(filenames) -> str:
     return digest[:16]
 
 
+def _job_queue(job_type: str, items: int, lane: Optional[str] = None):
+    """(lane, queue client) for a queued job. Without a core lane queue the job goes to library-ops."""
+    lane = lane or job_lanes.lane_for(job_type, items)
+    if lane == job_lanes.CORE and core_lane_queue_client is not None:
+        return job_lanes.CORE, core_lane_queue_client
+    if library_ops_queue_client is None:
+        raise RuntimeError('library operations queue is unavailable')
+    return job_lanes.OPS, library_ops_queue_client
+
+
 def _enqueue_bulk_photo_job(job_type: str, id_prefix: str, user_id: str, filenames, noun: str,
                             scope: str = '', extra: Optional[Dict[str, str]] = None) -> Dict[str, object]:
     """Persist a large filename list in Blob Storage and queue only its pointer.
@@ -16501,14 +16516,14 @@ def _enqueue_bulk_photo_job(job_type: str, id_prefix: str, user_id: str, filenam
                     pass
                 _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
                 return {'status': 'queued', 'jobId': owner, 'deduped': True}
-        if library_ops_queue_client is None:
-            raise RuntimeError('library operations queue is unavailable')
-        library_ops_queue_client.send_message(json.dumps({
+        lane, queue = _job_queue(job_type, len(filenames))
+        queue.send_message(json.dumps({
             'type': job_type,
             'userId': user_id,
             'user_id': user_id,
             'jobId': job_id,
             'payloadBlobName': blob_name,
+            'lane': lane,
             **(extra or {}),
         }, separators=(',', ':')))
         return {'status': 'queued', 'jobId': job_id, 'deduped': False}
@@ -16703,11 +16718,10 @@ def _run_photo_metadata_job(job_type: str, user_id: str, job_id: str, payload: D
                                errorCode='internal')
             _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
             return
-        if library_ops_queue_client is None:
-            raise RuntimeError('library operations queue is unavailable')
+        lane, queue = _job_queue(job_type, 0, lane=str(payload.get('lane') or job_lanes.OPS))
         _upsert_job_status(job_id, user_id, job_type, 'queued', submittedAt=str(payload.get('submittedAt') or ''))
-        library_ops_queue_client.send_message(
-            json.dumps({**payload, 'deferrals': waited + 1}, separators=(',', ':')),
+        queue.send_message(
+            json.dumps({**payload, 'lane': lane, 'deferrals': waited + 1}, separators=(',', ':')),
             visibility_timeout=PHOTO_METADATA_DEFER_SECONDS)
         return
 
