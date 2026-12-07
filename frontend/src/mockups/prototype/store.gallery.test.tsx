@@ -775,6 +775,60 @@ describe('index-backed gallery', () => {
         expect(store.photoById('p1.jpg')?.rating).toBe(3);
     });
 
+    describe('a large selection queued as a server job', () => {
+        const queueRating = async (names: string[], rating = 5) => {
+            mocks.post.mockResolvedValueOnce({ status: 'queued', jobId: 'job-r', accepted: names.length, rated: [] });
+            render(<StoreProvider><Probe /></StoreProvider>);
+            await waitFor(() => expect(store.photosLoading).toBe(false));
+            await act(async () => { store.ratePhotos(names, rating); });
+            await waitFor(() => expect(mocks.track).toHaveBeenCalledTimes(1));
+        };
+        const end = async (view: Record<string, unknown>) => {
+            await act(async () => { mocks.track.mock.calls[0][1].onSettled({ jobId: 'job-r', ...view }); });
+        };
+
+        it('shows the rating at once and follows the job', async () => {
+            await queueRating(['p0.jpg', 'p1.jpg']);
+            expect(mocks.track).toHaveBeenCalledWith('job-r', expect.objectContaining({ label: 'Rating 2 photos…' }));
+            expect(store.photoById('p1.jpg')?.rating).toBe(5);
+        });
+
+        it('says the rating is saved when the job ends well', async () => {
+            await queueRating(['p0.jpg', 'p1.jpg']);
+            await end({ status: 'done', failedItems: 0 });
+            expect(store.toasts.map((t) => t.message)).toContain('Rated 2 photos');
+            expect(store.photoById('p1.jpg')?.rating).toBe(5);
+        });
+
+        it('puts back only the photos the job could not rate', async () => {
+            mocks.failed.mockResolvedValue(['p1.jpg']);
+            await queueRating(['p0.jpg', 'p1.jpg']);
+            await end({ status: 'partial', failedItems: 1, hasFailedList: true });
+            await waitFor(() => expect(store.photoById('p1.jpg')?.rating).toBe(3));
+            expect(store.photoById('p0.jpg')?.rating).toBe(5);
+            expect(store.toasts.map((t) => t.message)).toContain('Rated 1 of 2 photos');
+        });
+
+        it('puts every photo back when the job fails', async () => {
+            await queueRating(['p0.jpg', 'p1.jpg']);
+            await end({ status: 'failed', failedItems: 0 });
+            expect(store.photoById('p0.jpg')?.rating).toBe(3);
+            expect(store.photoById('p1.jpg')?.rating).toBe(3);
+            expect(store.toasts.map((t) => t.message)).toContain('Couldn’t save the rating');
+        });
+
+        it('follows a queued date the same way', async () => {
+            mocks.post.mockResolvedValueOnce({ status: 'queued', jobId: 'job-r', accepted: 2, updated: [] });
+            render(<StoreProvider><Probe /></StoreProvider>);
+            await waitFor(() => expect(store.photosLoading).toBe(false));
+            await act(async () => { store.setPhotoDate(['p0.jpg', 'p1.jpg'], '2020-05-01'); });
+            await waitFor(() => expect(mocks.track).toHaveBeenCalledTimes(1));
+            expect(mocks.track).toHaveBeenCalledWith('job-r', expect.objectContaining({ label: 'Setting the date on 2 photos…' }));
+            await end({ status: 'done', failedItems: 0 });
+            expect(store.toasts.map((t) => t.message)).toContain('Dated 2 photos');
+        });
+    });
+
     it('does not retain an optimistic rating when no file was saved', async () => {
         render(<StoreProvider><Probe /></StoreProvider>);
         await waitFor(() => expect(store.photosLoading).toBe(false));

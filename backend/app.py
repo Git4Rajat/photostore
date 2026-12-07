@@ -52,6 +52,7 @@ import automatic_index_updates
 import recent_writes
 from automatic_index_updates import quiesced_cleanup
 from ipworker_metrics import Metrics as IpworkerMetrics, replica_identity, resource_sample
+import ordering_utils
 from ordering_utils import (
     order_photo_entries,
     metadata_capture_datetime,
@@ -560,6 +561,15 @@ UPLOAD_SESSIONS_TABLE = os.getenv('UPLOAD_SESSIONS_TABLE', 'photouploadsessions'
 BULK_MUTATION_ASYNC_THRESHOLD = int(os.getenv('BULK_MUTATION_ASYNC_THRESHOLD', '500'))
 # Adding photos to an album checks each name and writes one member row each (about 2 calls a photo).
 ALBUM_ADD_ASYNC_THRESHOLD = 500
+# Rating or dating photos reads and rewrites one metadata row each (about 1 call a photo).
+PHOTO_METADATA_ASYNC_THRESHOLD = 500
+# A rate or date job writes this many rows, then reports progress and refreshes the index.
+PHOTO_METADATA_JOB_CHUNK = 500
+# An earlier rate or date job for the same library runs first, so the last request wins. A waiting
+# job goes back to the queue for this long, up to this many times (6 hours), then fails.
+PHOTO_METADATA_DEFER_SECONDS = 30
+PHOTO_METADATA_MAX_DEFERRALS = 720
+PHOTO_METADATA_JOB_TYPES = ('photo_rate', 'photo_set_date')
 # People work: each cluster delete reads and rewrites its faces; each merge rewrites two people's faces.
 PEOPLE_DELETE_ASYNC_THRESHOLD = 20
 FACES_DELETE_ASYNC_THRESHOLD = 500
@@ -4178,6 +4188,16 @@ def _humanize_job(row: Dict) -> Dict:
             message = f"{_plural(count, 'photo')} restored from Recently Deleted."
         elif status == 'failed':
             title = 'Could not finish restoring photos'
+    elif job_type in PHOTO_METADATA_JOB_TYPES:
+        kind = 'bulk_mutation'
+        count = int(result.get('rated' if job_type == 'photo_rate' else 'updated') or row.get('totalItems') or 0)
+        if status == 'done':
+            title = 'Photos rated' if job_type == 'photo_rate' else 'Photos dated'
+            message = (f"{_plural(count, 'photo')} rated." if job_type == 'photo_rate'
+                       else f"{_plural(count, 'photo')} dated.")
+        elif status == 'failed':
+            title = ('Could not finish rating photos' if job_type == 'photo_rate'
+                     else 'Could not finish dating photos')
     elif job_type == 'photo_hard_delete':
         kind = 'bulk_mutation'
         count = int(result.get('deleted') or row.get('totalItems') or 0)
@@ -4256,6 +4276,12 @@ def _humanize_job(row: Dict) -> Dict:
         elif job_type == 'photo_restore':
             title = 'Photos restored with errors'
             message = f"{_plural(done_count, 'photo')} restored. {failed_count} failed."
+        elif job_type == 'photo_rate':
+            title = 'Photos rated with errors'
+            message = f"{_plural(done_count, 'photo')} rated. {failed_count} failed."
+        elif job_type == 'photo_set_date':
+            title = 'Photos dated with errors'
+            message = f"{_plural(done_count, 'photo')} dated. {failed_count} failed."
         elif job_type == 'photo_soft_delete':
             title = 'Photos moved to trash with errors'
             message = f"{_plural(done_count, 'photo')} moved. {failed_count} failed."
@@ -4295,6 +4321,8 @@ _JOB_ACTIVE_WORDING = {
     'photo_soft_delete': ('Deleting', 'photo'),
     'photo_hard_delete': ('Permanently deleting', 'photo'),
     'photo_restore': ('Restoring', 'photo'),
+    'photo_rate': ('Rating', 'photo'),
+    'photo_set_date': ('Setting the date on', 'photo'),
     'album_add_photos': ('Adding', 'photo'),
     'people_delete': ('Deleting', 'person'),
     'faces_delete': ('Removing', 'face'),
@@ -16721,8 +16749,10 @@ def _error_names(errors) -> List[str]:
     return names
 
 
-_BULK_PAST = {'delete': 'deleted', 'purge': 'purged', 'restore': 'restored', 'add': 'added', 'merge': 'merged'}
-_BULK_RESULT_KEY = {'photo_restore': 'restored', 'album_add_photos': 'added', 'people_merge_batch': 'merged'}
+_BULK_PAST = {'delete': 'deleted', 'purge': 'purged', 'restore': 'restored', 'add': 'added', 'merge': 'merged',
+              'rate': 'rated', 'date': 'dated'}
+_BULK_RESULT_KEY = {'photo_restore': 'restored', 'album_add_photos': 'added', 'people_merge_batch': 'merged',
+                    'photo_rate': 'rated', 'photo_set_date': 'updated'}
 
 
 def _run_bulk_photo_job(
@@ -16813,6 +16843,108 @@ def _run_photo_restore_job(user_id: str, job_id: str, payload_blob_name: str) ->
         result = _restore_photos_now(uid, names, reason='photo-restore-job', progress=progress)
         return list(result['restored']), list(result['errors'])
     _run_bulk_photo_job('photo_restore', user_id, job_id, payload_blob_name, 'restore', work)
+
+
+def _enqueue_photo_metadata_job(job_type: str, user_id: str, filenames, value_field: str, value) -> Dict[str, object]:
+    """Queue a large rate or date. The same photos with the same value join the active job.
+
+    A different value for the same photos is a new job. `submittedAt` puts the jobs of one library in
+    order, so the last request wins (see `_run_photo_metadata_job`).
+    """
+    noun = 'rate' if job_type == 'photo_rate' else 'date'
+    return _enqueue_bulk_photo_job(
+        job_type, 'photo-rate' if job_type == 'photo_rate' else 'photo-date', user_id, filenames, noun,
+        scope=f'{value}:{_names_scope(filenames)}',
+        extra={value_field: value, 'submittedAt': datetime.now(timezone.utc).isoformat()},
+    )
+
+
+def _enqueue_photo_rate_job(user_id: str, filenames, rating: int) -> Dict[str, object]:
+    return _enqueue_photo_metadata_job('photo_rate', user_id, filenames, 'rating', int(rating))
+
+
+def _enqueue_photo_date_job(user_id: str, filenames, date_text: str) -> Dict[str, object]:
+    return _enqueue_photo_metadata_job('photo_set_date', user_id, filenames, 'date', str(date_text or ''))
+
+
+def _earlier_photo_metadata_job_live(user_id: str, job_id: str, submitted_at: str) -> bool:
+    """True while an earlier rate or date job of this library still queues or runs."""
+    if jobs_table_client is None:
+        return False
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=CLUSTERING_ACTIVE_JOB_STALE_MINUTES)).isoformat()
+    try:
+        rows = jobs_table_client.query_entities(
+            f"PartitionKey eq '{_escape_odata(user_id)}' and (status eq 'queued' or status eq 'running')")
+        for row in rows:
+            if str(row.get('jobType') or '') not in PHOTO_METADATA_JOB_TYPES:
+                continue
+            other_id = str(row.get('jobId') or row.get('RowKey') or '')
+            if not other_id or other_id == job_id:
+                continue
+            if (str(row.get('submittedAt') or ''), other_id) < (submitted_at, job_id) and str(row.get('updatedAt') or '') >= cutoff:
+                return True
+    except Exception:
+        app.logger.warning('Could not check earlier rate or date jobs for %s', user_id, exc_info=True)
+    return False
+
+
+def _write_photo_metadata_chunked(user_id: str, names, updates: Dict, progress, failure: str):
+    """Write `updates` to every named photo, one chunk at a time. Returns (saved names, error strings)."""
+    saved: List[str] = []
+    errors: List[str] = []
+    total = len(names)
+    for start in range(0, total, PHOTO_METADATA_JOB_CHUNK):
+        part = names[start:start + PHOTO_METADATA_JOB_CHUNK]
+        # One index refresh for each chunk: a stop in the middle leaves no finished chunk unpublished.
+        with storage_utils_module.deferred_index_publication(user_id):
+            outcomes = _update_metadata_entities_batch(user_id, part, updates)
+        for name in part:
+            outcome = outcomes.get(name, 'error')
+            if outcome == 'saved':
+                saved.append(name)
+            else:
+                errors.append(f"{name}: {'Not found' if outcome == 'not_found' else failure}")
+        progress(min(start + len(part), total), total)
+    return saved, errors
+
+
+def _run_photo_metadata_job(job_type: str, user_id: str, job_id: str, payload: Dict) -> None:
+    """Run one queued rate or date job, after every earlier one of the same library has ended.
+
+    A job that must wait goes back to the queue with a delay and keeps its `queued` state, so the
+    delivery count does not grow. Each wait refreshes the row, so the stale-job expiry does not fire.
+    """
+    blob_name = str(payload.get('payloadBlobName') or '')
+    if _earlier_photo_metadata_job_live(user_id, job_id, str(payload.get('submittedAt') or '')):
+        waited = int(payload.get('deferrals') or 0)
+        if waited >= PHOTO_METADATA_MAX_DEFERRALS:
+            _upsert_job_status(job_id, user_id, job_type, 'failed', error='Waited too long for earlier work',
+                               errorCode='internal')
+            _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
+            return
+        if library_ops_queue_client is None:
+            raise RuntimeError('library operations queue is unavailable')
+        _upsert_job_status(job_id, user_id, job_type, 'queued', submittedAt=str(payload.get('submittedAt') or ''))
+        library_ops_queue_client.send_message(
+            json.dumps({**payload, 'deferrals': waited + 1}, separators=(',', ':')),
+            visibility_timeout=PHOTO_METADATA_DEFER_SECONDS)
+        return
+
+    if job_type == 'photo_rate':
+        rating = int(payload.get('rating'))
+        if rating < 0 or rating > 5:
+            raise ValueError('photo rate job has a rating outside 0 to 5')
+        updates, failure, noun = {'rating': rating}, 'Could not save rating', 'rate'
+    else:
+        date_text = str(payload.get('date') or '')
+        stored = date_text.strip()
+        updates = {ordering_utils.USER_CAPTURE_FIELD: stored}
+        failure, noun = 'Could not save date', 'date'
+
+    def work(uid, names, progress):
+        return _write_photo_metadata_chunked(uid, names, updates, progress, failure)
+
+    _run_bulk_photo_job(job_type, user_id, job_id, blob_name, noun, work)
 
 
 def _enqueue_album_add_job(user_id: str, album_id: str, filenames) -> Dict[str, object]:
@@ -18523,6 +18655,14 @@ def _handle_clustering_queue_payload(payload: Dict, job_id: str, user_id: str, j
             _run_smart_album_job(user_id, job_id, str(payload.get('rule') or ''))
         except Exception:
             worker_logger.exception('Smart album failed for %s', user_id)
+            raise
+        return
+
+    if job_type in PHOTO_METADATA_JOB_TYPES:
+        try:
+            _run_photo_metadata_job(job_type, user_id, job_id, payload)
+        except Exception:
+            worker_logger.exception('Bulk photo %s failed for %s', job_type, user_id)
             raise
         return
 

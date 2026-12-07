@@ -1503,6 +1503,45 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const reloadAlbums = useCallback(() => { void fetchAlbums(true); }, [fetchAlbums]);
 
+    // A large rate or date runs as a server job. The edits stay pending while it runs and are settled when it ends:
+    // confirmed for the photos it saved, rolled back for the ones the server names as failed.
+    const trackMetadataJob = useCallback((
+        jobId: string,
+        edits: ReturnType<typeof beginPendingEdit>[],
+        ids: string[],
+        label: string,
+        text: { done: string; some: (saved: number) => string; failed: string },
+        rollBack: (failedIds: string[]) => void,
+        afterEnd: () => void,
+    ) => {
+        trackJob(jobId, {
+            label,
+            onSettled: (view) => {
+                const sameScope = edits[0]?.scope === pendingEditScope();
+                const settleEdits = (failed: Set<string>) => edits.forEach((edit, index) => {
+                    if (failed.has(ids[index])) rollbackPendingEdit(edit); else confirmPendingEdit(edit);
+                });
+                if (view.status === 'failed') {
+                    settleEdits(new Set(ids));
+                    if (sameScope) { rollBack(ids); toast(text.failed, undefined, undefined, 'error'); }
+                    return;
+                }
+                if (!(view.failedItems ?? 0)) {
+                    settleEdits(new Set());
+                    if (sameScope) { toast(text.done); afterEnd(); }
+                    return;
+                }
+                void (view.hasFailedList ? fetchFailedItems(view.jobId) : Promise.resolve([] as string[])).then((failedIds) => {
+                    settleEdits(new Set(failedIds));
+                    if (!sameScope) return;
+                    if (failedIds.length) rollBack(failedIds); else reloadPhotos();
+                    toast(text.some(Math.max(0, ids.length - (view.failedItems ?? 0))), undefined, undefined, 'error');
+                    afterEnd();
+                });
+            },
+        });
+    }, [toast, reloadPhotos]);
+
     // Rating/liking a photo can change which photo is an album's auto-picked
     // cover (backend picks the highest-rated/most-liked photo in the album),
     // so reload albums after either succeeds to pick up any new cover.
@@ -1516,8 +1555,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             // session reflects the new rating immediately, without waiting on
             // the backend's independent sort-index manifest to catch up.
             const edits = ids.map(id => beginPendingEdit('photo', id, { rating }));
-            void savePendingEdits(edits, () => post<{ rated: string[] }>('/photos/rate-multiple', { filenames: ids, rating }))
+            void savePendingEdits(edits, () => post<{ rated: string[]; status?: string; jobId?: string }>('/photos/rate-multiple', { filenames: ids, rating }))
                 .then((result) => {
+                    if (result.status === 'queued' && result.jobId) {
+                        // The server rates a large selection in the background. The edits stay pending until the job ends.
+                        trackMetadataJob(result.jobId, edits, ids, `Rating ${plural(ids.length, 'photo')}…`, {
+                            done: `Rated ${plural(ids.length, 'photo')}`,
+                            some: (ok) => `Rated ${ok} of ${plural(ids.length, 'photo')}`,
+                            failed: 'Couldn’t save the rating',
+                        }, (failedIds) => {
+                            setPhotos(prev => prev.map(photo => failedIds.includes(photo.id)
+                                ? applyPendingEdits('photo', photo.id, { ...photo, rating: prevRatings.get(photo.id) ?? photo.rating })
+                                : photo));
+                            invalidateLocalSortIndex();
+                        }, () => { invalidateLocalAlbumsIndex(); reloadAlbums(); });
+                        return;
+                    }
                     const saved = new Set(result.rated || []);
                     edits.forEach((edit, index) => {
                         if (saved.has(ids[index])) confirmPendingEdit(edit);
@@ -1544,7 +1597,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                     toast('Couldn’t save rating', undefined, undefined, 'error');
                 });
         },
-        [photos, toast, reloadAlbums],
+        [photos, toast, reloadAlbums, trackMetadataJob],
     );
 
     // A date set by hand wins over everything the file carries (see ordering_utils.metadata_capture_source).
@@ -1571,8 +1624,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 const before = previous.get(p.id);
                 return before ? applyPendingEdits('photo', p.id, dated(p, before.captureDate, before.dateSource)) : p;
             }));
-            void savePendingEdits(edits, () => post<{ updated: string[] }>('/photos/set-capture-date', { filenames: ids, date }))
+            void savePendingEdits(edits, () => post<{ updated: string[]; status?: string; jobId?: string }>('/photos/set-capture-date', { filenames: ids, date }))
                 .then((result) => {
+                    if (result.status === 'queued' && result.jobId) {
+                        // The server dates a large selection in the background. The edits stay pending until the job ends.
+                        trackMetadataJob(result.jobId, edits, ids, `Setting the date on ${plural(ids.length, 'photo')}…`, {
+                            done: `Dated ${plural(ids.length, 'photo')}`,
+                            some: (ok) => `Dated ${ok} of ${plural(ids.length, 'photo')}`,
+                            failed: 'Couldn’t save the date',
+                        }, () => { restore(); invalidateLocalSortIndex(); }, () => {
+                            invalidateLocalSortIndex();
+                            invalidateLocalAlbumsIndex();
+                            reloadPhotos();
+                        });
+                        return;
+                    }
                     const saved = new Set(result.updated || []);
                     edits.forEach((edit, index) => {
                         if (saved.has(ids[index])) confirmPendingEdit(edit);
@@ -1594,7 +1660,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                     toast('Couldn’t save the date', undefined, undefined, 'error');
                 });
         },
-        [photos, toast, reloadPhotos],
+        [photos, toast, reloadPhotos, trackMetadataJob],
     );
 
     const toggleLike = useCallback(
