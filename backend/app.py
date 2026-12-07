@@ -669,11 +669,14 @@ DELETE_IO_CONCURRENCY = int(os.getenv('DELETE_IO_CONCURRENCY', '16'))
 # A purge chunk runs the whole face cascade at DELETE_IO_CONCURRENCY; measured on keepsake, chunks of 60 or fewer
 # finished and chunks of 100 or more failed with 'Automatic artifact scheduling unavailable'.
 # A purge of this many photos or more runs as the queued job, so the request answers before the ingress timeout.
-PURGE_ASYNC_THRESHOLD = max(1, int(os.getenv('PURGE_ASYNC_THRESHOLD', '100')))
+# Live timing 2026-12-07: 10 photos took 33 s in the request, 99 photos took 139 s and deleted only 19, so every
+# purge queues.
+PURGE_ASYNC_THRESHOLD = max(1, int(os.getenv('PURGE_ASYNC_THRESHOLD', '1')))
 HARD_DELETE_CHUNK_SIZE = max(1, int(os.getenv('HARD_DELETE_CHUNK_SIZE', '40')))
 # Restore takes about 0.1 s per photo (2,348 photos took over the 240 s ingress limit and answered 504 after the
 # server had finished). A restore of this many photos or more runs as the queued job.
-RESTORE_ASYNC_THRESHOLD = max(1, int(os.getenv('RESTORE_ASYNC_THRESHOLD', '500')))
+# Live timing 2026-12-07: about 2 s + 0.08 s a photo (200 photos 17.6 s, 499 photos 41.3 s), so 30 s is near 350.
+RESTORE_ASYNC_THRESHOLD = max(1, int(os.getenv('RESTORE_ASYNC_THRESHOLD', '250')))
 RESTORE_CHUNK_SIZE = max(1, int(os.getenv('RESTORE_CHUNK_SIZE', '200')))
 # The library cleanup claim a purge chunk needs is a 600 s lease; the queued job waits a little longer than that,
 # an inline purge only long enough to ride out a brief hold.

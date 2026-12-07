@@ -64,8 +64,8 @@ nothing: each has its own signal.
 
 One shared path in `app.py` (`_enqueue_bulk_photo_job`, `_run_bulk_photo_job`) runs all three.
 
-- The request queues at a size limit: `BULK_MUTATION_ASYNC_THRESHOLD` (500) for delete and purge,
-  `RESTORE_ASYNC_THRESHOLD` (200) for restore. Below it, the request runs the work and answers `200`.
+- The request queues at a size limit: `BULK_MUTATION_ASYNC_THRESHOLD` (500) for delete,
+  `RESTORE_ASYNC_THRESHOLD` (250) for restore, `PURGE_ASYNC_THRESHOLD` (1) for purge: every purge queues. Below it, the request runs the work and answers `200`.
   At or above it, the request answers `202` with `{status: 'queued', jobId, accepted}`.
 - One active job per library, action and photo list (`dedupeKey`). A repeat request answers `202`
   with the first job id. The client follows the same job.

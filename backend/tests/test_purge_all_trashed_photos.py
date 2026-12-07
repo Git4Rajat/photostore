@@ -18,6 +18,7 @@ def _patch(monkeypatch, names, threshold=2000):
 
 
 def test_purges_every_trashed_photo_inline(monkeypatch):
+    monkeypatch.setattr(app, 'PURGE_ASYNC_THRESHOLD', 100)
     calls = _patch(monkeypatch, ['a.jpg', 'b.jpg', 'c.jpg'])
     with app.app.test_request_context('/photos/trash/purge-all', method='POST'):
         response = purge_all_trashed_photos()
