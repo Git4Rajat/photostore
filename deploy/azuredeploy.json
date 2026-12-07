@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.37.4.10188",
-      "templateHash": "3186080271129954544"
+      "templateHash": "15194752284034152077"
     }
   },
   "parameters": {
@@ -168,9 +168,9 @@
     },
     "coreLaneEnabled": {
       "type": "bool",
-      "defaultValue": false,
+      "defaultValue": true,
       "metadata": {
-        "description": "Send short queued jobs (restore, delete, rate, set-date, album add, within the 120 s job budget) to the core lane, a consumer thread inside core, instead of the cluster app (CORE_LANE_ENABLED; the code default stays off). The consumer always runs and drains the queue, so switching this off strands nothing. See docs/job-size-policy.md."
+        "description": "Send short queued jobs (restore, delete, rate, set-date, album add, within the 120 s job budget) to the core lane, a consumer thread inside core, instead of the cluster app (CORE_LANE_ENABLED; the code default stays off). On by default in the template. The consumer always runs and drains the queue, so switching this off strands nothing. See docs/job-size-policy.md."
       }
     },
     "waveCoalesceHoldSeconds": {
@@ -606,7 +606,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.37.4.10188",
-              "templateHash": "13781379405910605220"
+              "templateHash": "8977603961794132664"
             }
           },
           "parameters": {
@@ -776,9 +776,9 @@
             },
             "coreLaneEnabled": {
               "type": "bool",
-              "defaultValue": false,
+              "defaultValue": true,
               "metadata": {
-                "description": "Send short queued jobs (restore, delete, rate, set-date, album add, within the 120 s job budget) to the core lane, a consumer thread inside core, instead of the cluster app (CORE_LANE_ENABLED; the code default stays off). The consumer always runs and drains the queue, so switching this off strands nothing. See docs/job-size-policy.md."
+                "description": "Send short queued jobs (restore, delete, rate, set-date, album add, within the 120 s job budget) to the core lane, a consumer thread inside core, instead of the cluster app (CORE_LANE_ENABLED; the code default stays off). On by default in the template. The consumer always runs and drains the queue, so switching this off strands nothing. See docs/job-size-policy.md."
               }
             },
             "waveCoalesceHoldSeconds": {
