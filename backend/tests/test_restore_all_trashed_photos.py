@@ -20,7 +20,7 @@ def _patch_common(monkeypatch, rows, restorable):
 
     monkeypatch.setattr(app, '_iter_metadata_rows_for_user', _fake_scan)
     monkeypatch.setattr(app, '_scan_filters_seen', calls, raising=False)
-    monkeypatch.setattr(app, '_restore_deleted_file', lambda uid, name: ({'RowKey': name} if name in restorable else None))
+    monkeypatch.setattr(app, '_restore_deleted_rows', lambda uid, names: {n: ('restored' if n in restorable else 'not_found') for n in names})
     monkeypatch.setattr(app, '_invalidate_metadata_scan_cache', lambda uid: None)
     monkeypatch.setattr(app, 'touch_user_search_indexes_state', lambda uid, filenames=None: None)
 

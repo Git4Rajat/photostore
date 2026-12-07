@@ -356,6 +356,29 @@ def delete_hash(table, user_id, file_hash):
         table.upsert_entity(marker)
 
 
+def delete_hashes(table, user_id, file_hashes):
+    """delete_hash for many rows: one transaction (one epoch marker, up to 99 deletes) per group instead of
+    one marker-and-delete transaction per photo. A group that holds an already-gone row falls back to the
+    per-row path for just that group."""
+    hashes = [h for h in dict.fromkeys(file_hashes) if h and h not in CONTROL_ROWS]
+    transaction = getattr(table, 'submit_transaction', None)
+    for start in range(0, len(hashes), 99):
+        group = hashes[start:start + 99]
+        if transaction is None:
+            for file_hash in group:
+                delete_hash(table, user_id, file_hash)
+            continue
+        marker = {'PartitionKey': user_id, 'RowKey': DELETE_EPOCH_ROW, 'epoch': uuid.uuid4().hex}
+        try:
+            transaction([('upsert', marker)] + [('delete', {'PartitionKey': user_id, 'RowKey': h}) for h in group])
+        except Exception:
+            for file_hash in group:
+                try:
+                    delete_hash(table, user_id, file_hash)
+                except Exception:
+                    pass
+
+
 def read_snapshot(user_id):
     """Return (compressed bytes or None, manifest, refresh needed), fail closed."""
     table = su._CTX.get('hash_index_table_client')

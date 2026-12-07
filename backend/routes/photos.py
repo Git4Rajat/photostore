@@ -1351,6 +1351,40 @@ def _trigger_restore_index_rebuilds(user_id, reason):
                                    scope, reason, user_id, exc_info=True)
 
 
+def _finish_restore(user_id, restored, reason):
+    """Everything that follows the row writes of a restore, timed by stage."""
+    stages = {}
+    mark = started = app.time.perf_counter()
+
+    def stage(label):
+        nonlocal mark
+        now = app.time.perf_counter()
+        stages[label] = round(now - mark, 3)
+        mark = now
+
+    app._invalidate_metadata_scan_cache(user_id)
+    try:
+        app._set_faces_source_deleted_for_filenames(user_id, restored, False)
+    except Exception:
+        app.app.logger.warning('Could not mark restored-photo faces visible for %s', user_id, exc_info=True)
+    stage('show_faces')
+    try:
+        app.touch_user_search_indexes_state(user_id, filenames=restored)
+    except Exception:
+        pass
+    stage('touch_search')
+    try:
+        app.touch_user_people_index_state(user_id)
+    except Exception:
+        pass
+    stage('touch_people')
+    _trigger_restore_index_rebuilds(user_id, reason)
+    stage('trigger_rebuilds')
+    app.app.logger.info('restore timing photos=%d elapsed=%.3fs stages=%s', len(restored),
+                        app.time.perf_counter() - started, app.json.dumps(stages))
+    return stages
+
+
 @photos_bp.route('/photos/trash/restore', methods=['POST'])
 @photos_bp.route('/api/photos/trash/restore', methods=['POST'])
 def restore_trashed_photos():
@@ -1363,30 +1397,21 @@ def restore_trashed_photos():
     if not valid_names:
         return app.jsonify({'restored': restored, 'errors': errors, 'success': False})
 
+    _rows_started = app.time.perf_counter()
+    outcomes = app._restore_deleted_rows(user_id, valid_names)
+    app.app.logger.info('restore rows photos=%d elapsed=%.3fs', len(valid_names), app.time.perf_counter() - _rows_started)
     for safe_name in valid_names:
-        entity = app._restore_deleted_file(user_id, safe_name)
-        if entity is None:
-            errors.append(f'{safe_name}: Not found')
-        else:
+        outcome = outcomes.get(safe_name, 'error')
+        if outcome == 'restored':
             restored.append(safe_name)
+        else:
+            errors.append(f"{safe_name}: {'Not found' if outcome == 'not_found' else 'Could not restore'}")
 
+    timings = {'rows': round(app.time.perf_counter() - _rows_started, 3)}
     if restored:
-        app._invalidate_metadata_scan_cache(user_id)
-        try:
-            app._set_faces_source_deleted_for_filenames(user_id, restored, False)
-        except Exception:
-            app.app.logger.warning('Could not mark restored-photo faces visible for %s', user_id, exc_info=True)
-        try:
-            app.touch_user_search_indexes_state(user_id, filenames=restored)
-        except Exception:
-            pass
-        try:
-            app.touch_user_people_index_state(user_id)
-        except Exception:
-            pass
-        _trigger_restore_index_rebuilds(user_id, 'photo-restore')
+        timings.update(_finish_restore(user_id, restored, 'photo-restore'))
 
-    return app.jsonify({'restored': restored, 'errors': errors, 'success': len(restored) > 0})
+    return app.jsonify({'restored': restored, 'errors': errors, 'success': len(restored) > 0, 'timings': timings})
 
 
 @photos_bp.route('/photos/trash/restore-all', methods=['POST'])
@@ -1405,30 +1430,21 @@ def restore_all_trashed_photos():
 
     restored = []
     errors: app.List[str] = []
+    _rows_started = app.time.perf_counter()
+    outcomes = app._restore_deleted_rows(user_id, trashed_names)
+    app.app.logger.info('restore rows photos=%d elapsed=%.3fs', len(trashed_names), app.time.perf_counter() - _rows_started)
     for safe_name in trashed_names:
-        entity = app._restore_deleted_file(user_id, safe_name)
-        if entity is None:
-            errors.append(f'{safe_name}: Not found')
-        else:
+        outcome = outcomes.get(safe_name, 'error')
+        if outcome == 'restored':
             restored.append(safe_name)
+        else:
+            errors.append(f"{safe_name}: {'Not found' if outcome == 'not_found' else 'Could not restore'}")
 
+    timings = {'rows': round(app.time.perf_counter() - _rows_started, 3)}
     if restored:
-        app._invalidate_metadata_scan_cache(user_id)
-        try:
-            app._set_faces_source_deleted_for_filenames(user_id, restored, False)
-        except Exception:
-            app.app.logger.warning('Could not mark restored-photo faces visible for %s', user_id, exc_info=True)
-        try:
-            app.touch_user_search_indexes_state(user_id, filenames=restored)
-        except Exception:
-            pass
-        try:
-            app.touch_user_people_index_state(user_id)
-        except Exception:
-            pass
-        _trigger_restore_index_rebuilds(user_id, 'photo-restore-all')
+        timings.update(_finish_restore(user_id, restored, 'photo-restore-all'))
 
-    return app.jsonify({'restored': restored, 'errors': errors, 'success': len(restored) > 0})
+    return app.jsonify({'restored': restored, 'errors': errors, 'success': len(restored) > 0, 'timings': timings})
 
 
 @photos_bp.route('/photos/trash/purge', methods=['POST'])
@@ -1450,7 +1466,7 @@ def purge_trashed_photos():
             'success': False,
         }), 413
 
-    if len(valid_names) >= app.BULK_MUTATION_ASYNC_THRESHOLD:
+    if len(valid_names) >= min(app.BULK_MUTATION_ASYNC_THRESHOLD, app.PURGE_ASYNC_THRESHOLD):
         queued = app._enqueue_photo_hard_delete_job(user_id, valid_names)
         if queued.get('status') != 'queued':
             return app.jsonify({'error': 'Could not queue photo purge', **queued, 'success': False}), 503
@@ -1483,14 +1499,14 @@ def purge_all_trashed_photos():
         # Oldest first, so what remains is what would have purged last; a repeat finishes the rest.
         names = names[::-1][:app.BULK_MUTATION_MAX_ITEMS]
 
-    if len(names) >= app.BULK_MUTATION_ASYNC_THRESHOLD:
+    if len(names) >= min(app.BULK_MUTATION_ASYNC_THRESHOLD, app.PURGE_ASYNC_THRESHOLD):
         queued = app._enqueue_photo_hard_delete_job(user_id, names)
         if queued.get('status') != 'queued':
             return app.jsonify({'error': 'Could not queue photo purge', **queued, 'success': False}), 503
         return app.jsonify({**queued, 'accepted': len(names), 'deleted': [], 'errors': [], 'success': True}), 202
 
     deleted, errors = app._hard_delete_photos_now(user_id, names)
-    return app.jsonify({'deleted': deleted, 'errors': errors, 'success': True})
+    return app.jsonify({'deleted': deleted, 'errors': errors, 'success': True, 'timings': list(app.PURGE_STAGE_LOG)})
 
 
 @photos_bp.route('/photos/<filename>/rating', methods=['POST'])
