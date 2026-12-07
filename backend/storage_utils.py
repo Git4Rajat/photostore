@@ -25,7 +25,7 @@ from typing import BinaryIO, Callable, Dict, List, Optional, Sequence, Set, Tupl
 import numpy as np
 from azure.core import MatchConditions
 from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError, ResourceModifiedError
-from azure.data.tables import TableEntity, UpdateMode
+from azure.data.tables import EdmType, EntityProperty, TableEntity, UpdateMode
 from azure.storage.blob import ContentSettings as BlobContentSettings
 from werkzeug.utils import secure_filename
 from upload_diagnostics import timed_call, upload_phase
@@ -13133,6 +13133,12 @@ def delete_filename_owner_entry(user_id: str, filename: str) -> None:
         pass
 
 
+def _table_int(value: int):
+    # Table Storage maps a bare Python int to Int32; sizes over 2 GiB need an explicit Int64.
+    value = int(value)
+    return EntityProperty(value, EdmType.INT64) if abs(value) > 2**31 - 1 else value
+
+
 def reset_received_ranges(user_id: str, filename: str, total_size: int, expected_hash: Optional[str] = None) -> None:
     _require_context()
     metadata_table_client = _CTX['metadata_table_client']
@@ -13141,7 +13147,7 @@ def reset_received_ranges(user_id: str, filename: str, total_size: int, expected
     except Exception:
         entity = {'PartitionKey': user_id, 'RowKey': filename}
     entity['received_ranges'] = json.dumps([])
-    entity['upload_total_size'] = total_size
+    entity['upload_total_size'] = _table_int(total_size)
     entity['upload_started_at'] = datetime.now(timezone.utc).isoformat()
     if expected_hash:
         entity['upload_sha256_expected'] = expected_hash
@@ -13191,7 +13197,7 @@ def reset_upload_tracking_and_reserve_blob(
              and (not expected_hash or not existing_hash or existing_hash == expected_hash))
 
     entity['received_ranges'] = json.dumps([])
-    entity['upload_total_size'] = total_size
+    entity['upload_total_size'] = _table_int(total_size)
     entity['upload_started_at'] = datetime.now(timezone.utc).isoformat()
     if expected_hash:
         entity['upload_sha256_expected'] = expected_hash
@@ -13275,7 +13281,7 @@ def reset_upload_tracking_and_reserve_blobs_batch(
 
         if f.get('is_fresh'):
             entity['received_ranges'] = json.dumps([])
-            entity['upload_total_size'] = f['total_size']
+            entity['upload_total_size'] = _table_int(f['total_size'])
             entity['upload_started_at'] = datetime.now(timezone.utc).isoformat()
             if expected_hash:
                 entity['upload_sha256_expected'] = expected_hash

@@ -716,7 +716,7 @@ def finalize_direct_upload():
                                   partition_key=user_id, row_key=final_name)
         else:
             # uploadedAt dates the upload for the library's monthly cost estimate.
-            finalize_updates: app.Dict[str, object] = {'size': total_size, 'uploadedAt': app.cost_estimate.now_iso()}
+            finalize_updates: app.Dict[str, object] = {'size': app.storage_utils_module._table_int(total_size), 'uploadedAt': app.cost_estimate.now_iso()}
             finalize_updates.update(processing_diagnostics.upload_fields(data))
             if account_id:
                 finalize_updates['uploadedBy'] = account_id
@@ -900,7 +900,7 @@ def finalize_upload_batch():
             results.append({'index': idx, 'filename': filename, 'error': 'Uploaded blob not found'})
             continue
 
-        finalize_updates: app.Dict[str, object] = {'size': total_size, 'uploadedAt': app.cost_estimate.now_iso()}
+        finalize_updates: app.Dict[str, object] = {'size': app.storage_utils_module._table_int(total_size), 'uploadedAt': app.cost_estimate.now_iso()}
         finalize_updates.update(processing_diagnostics.upload_fields(item))
         if account_id:
             finalize_updates['uploadedBy'] = account_id
