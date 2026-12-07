@@ -120,7 +120,7 @@ def test_every_queue_scaler_counts_claimed_work_until_ack():
     assert seen == {'photostore-ipwork', 'photostore-clustering',
                     'photostore-library-ops', 'photostore-index-maintenance',
                     'photostore-index-maintenance-deferred', 'photostore-ipwork-deferred',
-                    'photostore-clustering-deferred'}
+                    'photostore-clustering-deferred', 'photostore-core-lane'}
 
 
 def test_upload_expiry_has_no_queue_resource_scaler_or_dependency():

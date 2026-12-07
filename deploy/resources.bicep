@@ -89,13 +89,15 @@ param waveClusterLiveFacePrefetchEnabled bool = true
 @description('Prefetch embeddings for a wave slice in parallel instead of one read per face (WAVE_CLUSTER_EMBEDDING_PREFETCH_ENABLED). Default true: matches the code default, so a template deploy changes nothing.')
 param waveClusterEmbeddingPrefetchEnabled bool = true
 
-@description('Record and compare the carry-forward baseline in shadow mode (telemetry only, no behaviour change) (WAVE_CLUSTER_BASELINE_SHADOW_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
-param waveClusterBaselineShadowEnabled bool = false
+@description('Record and compare the carry-forward baseline in shadow mode (telemetry only, no behaviour change) (WAVE_CLUSTER_BASELINE_SHADOW_ENABLED). Default true in the template (the code default stays false).')
+param waveClusterBaselineShadowEnabled bool = true
 
 @description('Reuse the previous wave end state as the next wave clustering baseline instead of rescanning the library (WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED). Needs LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT to hit during uploads. Default true in the template (the code default stays false).')
 param waveClusterBaselineCarryForwardEnabled bool = true
 @description('Acknowledge merge, undo, delete, rate and set-date edits from memory and apply them in the background (WRITE_BEHIND_ENABLED; the code default stays off). Covers merge, undo, delete, rate, set-date, like and label. An edit accepted but not yet applied is lost if the replica is killed, and a failure after the acknowledgement is only logged. On by default in the template.')
 param writeBehindEnabled bool = true
+@description('Send short queued jobs (restore, delete, rate, set-date, album add, within the 120 s job budget) to the core lane, a consumer thread inside core, instead of the cluster app (CORE_LANE_ENABLED; the code default stays off). On by default in the template. The consumer always runs and drains the queue, so switching this off strands nothing. See docs/job-size-policy.md.')
+param coreLaneEnabled bool = true
 @description('Seconds a closed upload intake stays open to the next selection of the chain, and how long Vision release waits for it (WAVE_COALESCE_HOLD_SECONDS). Several selections inside the hold share one wave, so cluster and index pay their per-wave setup once. 0 = one wave per closed intake. Default 90: matches the code default, so a template deploy changes nothing.')
 @minValue(0)
 @maxValue(3600)
@@ -108,10 +110,10 @@ param waveCoalesceMaxFiles int = 4000
 @description('A chain stops joining the same wave this many seconds after its first close (WAVE_COALESCE_MAX_SECONDS); bounds how long early files wait for Vision. Default 900: matches the code default.')
 @minValue(1)
 param waveCoalesceMaxSeconds int = 900
-@description('Carry a small browser metadata packet (under 16 KB) in the photo\'s table row instead of a separate blob write (UPLOAD_METADATA_INLINE_ENABLED). Larger packets and videos keep the blob. Default false: matches the code default, so a template deploy changes nothing.')
-param uploadMetadataInlineEnabled bool = false
-@description('Let the browser write the thumbnail and preview once, at the final derived/v1 name, through a create-only SAS, so the server records a receipt instead of re-uploading both (IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
-param directDerivativeUploadEnabled bool = false
+@description('Carry a small browser metadata packet (under 16 KB) in the photo\'s table row instead of a separate blob write (UPLOAD_METADATA_INLINE_ENABLED). Larger packets and videos keep the blob. Default true in the template (the code default stays false).')
+param uploadMetadataInlineEnabled bool = true
+@description('Let the browser write the thumbnail and preview once, at the final derived/v1 name, through a create-only SAS, so the server records a receipt instead of re-uploading both (IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED). Default true in the template (the code default stays false).')
+param directDerivativeUploadEnabled bool = true
 
 @description('Group-commit cluster decisions and write the people, members and face stamps of each page in coalesced Table transactions instead of per face (WAVE_CLUSTER_PAGE_APPLY_ENABLED). Default true in the template (the code default stays false).')
 param waveClusterPageApplyEnabled bool = true
@@ -666,6 +668,7 @@ var backendEnv = [
   { name: 'WAVE_CLUSTER_BASELINE_SHADOW_ENABLED', value: waveClusterBaselineShadowEnabled ? 'true' : 'false' }
   { name: 'WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED', value: waveClusterBaselineCarryForwardEnabled ? 'true' : 'false' }
   { name: 'WRITE_BEHIND_ENABLED', value: writeBehindEnabled ? 'true' : 'false' }
+  { name: 'CORE_LANE_ENABLED', value: coreLaneEnabled ? 'true' : 'false' }
   { name: 'WAVE_COALESCE_HOLD_SECONDS', value: string(waveCoalesceHoldSeconds) }
   { name: 'WAVE_COALESCE_MAX_FILES', value: string(waveCoalesceMaxFiles) }
   { name: 'WAVE_COALESCE_MAX_SECONDS', value: string(waveCoalesceMaxSeconds) }
@@ -987,6 +990,9 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
       ])
     }
     template: {
+      // A scale-down or a gunicorn recycle must let the core lane finish the chunk in hand (up to 30 s) and the
+      // write-behind drain (up to 20 s) inside gunicorn's 60 s graceful timeout. The platform default is 30 s.
+      terminationGracePeriodSeconds: 90
       revisionSuffix: deployRevisionTag
       containers: [
         {
@@ -1256,6 +1262,23 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
               metadata: {
                 concurrentRequests: '4'
               }
+            }
+          }
+          {
+            // The core lane queue (see core_lane.py). Every producer is a core request, so core is awake when a
+            // message is sent; this rule keeps a replica up for a job that outlasts the cooldown and adds
+            // replicas for a backlog. Three messages per replica: a new replica needs about 25 s to start and
+            // serves nothing meanwhile. 'all' counts messages being worked on, so a running job is not scaled in.
+            name: 'core-lane-queue'
+            custom: {
+              type: 'azure-queue'
+              metadata: {
+                accountName: storageAccountName
+                queueName: 'photostore-core-lane'
+                queueLength: '3'
+                queueLengthStrategy: 'all'
+              }
+              identity: 'system'
             }
           }
         ]
