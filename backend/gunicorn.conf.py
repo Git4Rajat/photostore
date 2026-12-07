@@ -15,7 +15,17 @@ def post_fork(server, worker):
 
 
 def post_worker_init(worker):
-    if os.environ.get('APP_ROLE', 'core').strip().lower() != 'upload':
+    role = os.environ.get('APP_ROLE', 'core').strip().lower()
+    if role in ('', 'core'):
+        # Runs after the app is loaded, so atexit order puts the consumer's stop ahead of the write-behind drain.
+        try:
+            import app
+            import core_lane
+            core_lane.start(app)
+        except Exception:
+            worker.log.exception('Core lane consumer could not start')
+        return
+    if role != 'upload':
         return
     try:
         from upload_diagnostics import start_upload_throughput
