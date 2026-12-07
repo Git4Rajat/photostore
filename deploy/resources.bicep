@@ -53,13 +53,13 @@ param emailDataLocation string = 'Europe'
 param browserUploadPreparation bool = true
 
 @description('Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest.')
-param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:17cfd2690ae20e440cba1544950209a8f4042b5938d55fbb8460e76b66a6c458'
+param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:f95d481c904d89fcfae5d6789195e6a9039c51dc6fcbfc40820520965a9c6987'
 
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
 param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:711702418f013950014fabab6135ffc657ddcd975a828d70fea65678b017569f'
 
 @description('Public vision (server-side image processing) image. Separate from coreImage (unlike the clustering `cluster` role, which reuses it) because vision needs torch/open_clip/onnxruntime/opencv/mediapipe/tesseract -- multiple GB of extra weight that would slow every core/cluster cold start if bundled into their shared image. Same digest-pinning guidance as coreImage applies.')
-param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:757efd474bb6c2e8fb7f27ad88df80347782f7d0e373e2db3cb45ac4976e8185'
+param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:63b8a1d8966dd47fb3c66c90f1724f4e5eec158f29684d7938da1dd4cfc43932'
 
 @description('Quota in GiB for the dedicated clustering FAISS checkpoint SMB share. Local SQLite/work files remain on ephemeral storage.')
 @minValue(1)
@@ -142,12 +142,12 @@ param enableWaveExecution bool = true
 @description('Enroll newly created empty libraries only. Existing libraries never change ownership.')
 param enableNewWaveLibraries bool = true
 @description('Exact-image capability ID. Fresh wave activation requires the seeded release certificate; never leave empty.')
-param waveCapabilityId string = '167ca3dec2aee81271ae549a0a89646610cb56e825dec9030424e2fd925496af'
+param waveCapabilityId string = 'a6496a0754e1cfd1d1ae2b4915276303f1233870d003974e07ea1fa71041e9ff'
 
 @description('Earlier release certificates this release may replace in place (set by the release pin job).')
-param waveCompatibleCapabilities string = 'c277dbdbb85a4ebde64de2e873a76a06ed3eab0e33ca17bd9bc2b00fe460cec6,4d25397352a3ed233099ea2b4f646203b8d1bdbf0314e1984b49ce8feaebc1fd,48c9f6eff8d1b93075ef6640313192deface49d6940800b57ecaea21d4b5e64c,3abb64babb3fd23c6e9cbd0a963c3b44a2c1249518e4fd9af950d4f96735ed60,0164ee08c7e48455539c9a76b24d2d82fea5ab352613909b98d06d62ae1dae0c,81e52e20f629d35598e7dfc9995b5f19f8cb396d5af3c443d4b9f5798514985c,4a3411e0d2196ebc60af74335972b8415a615721322b7f5ac20317a90cd85ee9,6ebe0e71e403856189bcf7821ec5e07c5d1c9b2df70fc38638c71474a7731b9c'
+param waveCompatibleCapabilities string = '167ca3dec2aee81271ae549a0a89646610cb56e825dec9030424e2fd925496af,c277dbdbb85a4ebde64de2e873a76a06ed3eab0e33ca17bd9bc2b00fe460cec6,4d25397352a3ed233099ea2b4f646203b8d1bdbf0314e1984b49ce8feaebc1fd,48c9f6eff8d1b93075ef6640313192deface49d6940800b57ecaea21d4b5e64c,3abb64babb3fd23c6e9cbd0a963c3b44a2c1249518e4fd9af950d4f96735ed60,0164ee08c7e48455539c9a76b24d2d82fea5ab352613909b98d06d62ae1dae0c,81e52e20f629d35598e7dfc9995b5f19f8cb396d5af3c443d4b9f5798514985c,4a3411e0d2196ebc60af74335972b8415a615721322b7f5ac20317a90cd85ee9'
 @description('Source commit of the pinned release (set by the release pin job).')
-param waveSourceCommit string = 'f60fe228d3f4801b010bef974914691362c03068'
+param waveSourceCommit string = 'e7d506cdf35517f997a5b420d02ce16aa2884631'
 @description('Fresh-install preparation only: block upload intake and run certificate seeding as a manual recovery job. Activate only after that job succeeds.')
 param waveBootstrapPending bool = false
 @description('Have Vision encode a text vector of each photo description while processing (about 126 ms per photo). Off by default: search ranks on the image vector and the indexes rebuild any text vector they need.')
