@@ -89,8 +89,8 @@ param waveClusterLiveFacePrefetchEnabled bool = true
 @description('Prefetch embeddings for a wave slice in parallel instead of one read per face (WAVE_CLUSTER_EMBEDDING_PREFETCH_ENABLED). Default true: matches the code default, so a template deploy changes nothing.')
 param waveClusterEmbeddingPrefetchEnabled bool = true
 
-@description('Record and compare the carry-forward baseline in shadow mode (telemetry only, no behaviour change) (WAVE_CLUSTER_BASELINE_SHADOW_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
-param waveClusterBaselineShadowEnabled bool = false
+@description('Record and compare the carry-forward baseline in shadow mode (telemetry only, no behaviour change) (WAVE_CLUSTER_BASELINE_SHADOW_ENABLED). Default true in the template (the code default stays false).')
+param waveClusterBaselineShadowEnabled bool = true
 
 @description('Reuse the previous wave end state as the next wave clustering baseline instead of rescanning the library (WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED). Needs LIBRARY_REVISION_UNOWNED_FACE_WRITES_EXEMPT to hit during uploads. Default true in the template (the code default stays false).')
 param waveClusterBaselineCarryForwardEnabled bool = true
@@ -110,10 +110,10 @@ param waveCoalesceMaxFiles int = 4000
 @description('A chain stops joining the same wave this many seconds after its first close (WAVE_COALESCE_MAX_SECONDS); bounds how long early files wait for Vision. Default 900: matches the code default.')
 @minValue(1)
 param waveCoalesceMaxSeconds int = 900
-@description('Carry a small browser metadata packet (under 16 KB) in the photo\'s table row instead of a separate blob write (UPLOAD_METADATA_INLINE_ENABLED). Larger packets and videos keep the blob. Default false: matches the code default, so a template deploy changes nothing.')
-param uploadMetadataInlineEnabled bool = false
-@description('Let the browser write the thumbnail and preview once, at the final derived/v1 name, through a create-only SAS, so the server records a receipt instead of re-uploading both (IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED). Default false: matches the code default, so a template deploy changes nothing.')
-param directDerivativeUploadEnabled bool = false
+@description('Carry a small browser metadata packet (under 16 KB) in the photo\'s table row instead of a separate blob write (UPLOAD_METADATA_INLINE_ENABLED). Larger packets and videos keep the blob. Default true in the template (the code default stays false).')
+param uploadMetadataInlineEnabled bool = true
+@description('Let the browser write the thumbnail and preview once, at the final derived/v1 name, through a create-only SAS, so the server records a receipt instead of re-uploading both (IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED). Default true in the template (the code default stays false).')
+param directDerivativeUploadEnabled bool = true
 
 @description('Group-commit cluster decisions and write the people, members and face stamps of each page in coalesced Table transactions instead of per face (WAVE_CLUSTER_PAGE_APPLY_ENABLED). Default true in the template (the code default stays false).')
 param waveClusterPageApplyEnabled bool = true

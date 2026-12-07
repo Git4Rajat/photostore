@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.37.4.10188",
-      "templateHash": "15194752284034152077"
+      "templateHash": "6268418388895998126"
     }
   },
   "parameters": {
@@ -147,9 +147,9 @@
     },
     "waveClusterBaselineShadowEnabled": {
       "type": "bool",
-      "defaultValue": false,
+      "defaultValue": true,
       "metadata": {
-        "description": "Record and compare the carry-forward baseline in shadow mode (telemetry only, no behaviour change) (WAVE_CLUSTER_BASELINE_SHADOW_ENABLED). Default false: matches the code default, so a template deploy changes nothing."
+        "description": "Record and compare the carry-forward baseline in shadow mode (telemetry only, no behaviour change) (WAVE_CLUSTER_BASELINE_SHADOW_ENABLED). Default true in the template (the code default stays false)."
       }
     },
     "waveClusterBaselineCarryForwardEnabled": {
@@ -200,16 +200,16 @@
     },
     "uploadMetadataInlineEnabled": {
       "type": "bool",
-      "defaultValue": false,
+      "defaultValue": true,
       "metadata": {
-        "description": "Carry a small browser metadata packet (under 16 KB) in the photo's table row instead of a separate blob write (UPLOAD_METADATA_INLINE_ENABLED). Larger packets and videos keep the blob. Default false: matches the code default, so a template deploy changes nothing."
+        "description": "Carry a small browser metadata packet (under 16 KB) in the photo's table row instead of a separate blob write (UPLOAD_METADATA_INLINE_ENABLED). Larger packets and videos keep the blob. Default true in the template (the code default stays false)."
       }
     },
     "directDerivativeUploadEnabled": {
       "type": "bool",
-      "defaultValue": false,
+      "defaultValue": true,
       "metadata": {
-        "description": "Let the browser write the thumbnail and preview once, at the final derived/v1 name, through a create-only SAS, so the server records a receipt instead of re-uploading both (IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED). Default false: matches the code default, so a template deploy changes nothing."
+        "description": "Let the browser write the thumbnail and preview once, at the final derived/v1 name, through a create-only SAS, so the server records a receipt instead of re-uploading both (IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED). Default true in the template (the code default stays false)."
       }
     },
     "waveClusterPageApplyEnabled": {
@@ -606,7 +606,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.37.4.10188",
-              "templateHash": "8977603961794132664"
+              "templateHash": "5753662265173669983"
             }
           },
           "parameters": {
@@ -755,9 +755,9 @@
             },
             "waveClusterBaselineShadowEnabled": {
               "type": "bool",
-              "defaultValue": false,
+              "defaultValue": true,
               "metadata": {
-                "description": "Record and compare the carry-forward baseline in shadow mode (telemetry only, no behaviour change) (WAVE_CLUSTER_BASELINE_SHADOW_ENABLED). Default false: matches the code default, so a template deploy changes nothing."
+                "description": "Record and compare the carry-forward baseline in shadow mode (telemetry only, no behaviour change) (WAVE_CLUSTER_BASELINE_SHADOW_ENABLED). Default true in the template (the code default stays false)."
               }
             },
             "waveClusterBaselineCarryForwardEnabled": {
@@ -808,16 +808,16 @@
             },
             "uploadMetadataInlineEnabled": {
               "type": "bool",
-              "defaultValue": false,
+              "defaultValue": true,
               "metadata": {
-                "description": "Carry a small browser metadata packet (under 16 KB) in the photo's table row instead of a separate blob write (UPLOAD_METADATA_INLINE_ENABLED). Larger packets and videos keep the blob. Default false: matches the code default, so a template deploy changes nothing."
+                "description": "Carry a small browser metadata packet (under 16 KB) in the photo's table row instead of a separate blob write (UPLOAD_METADATA_INLINE_ENABLED). Larger packets and videos keep the blob. Default true in the template (the code default stays false)."
               }
             },
             "directDerivativeUploadEnabled": {
               "type": "bool",
-              "defaultValue": false,
+              "defaultValue": true,
               "metadata": {
-                "description": "Let the browser write the thumbnail and preview once, at the final derived/v1 name, through a create-only SAS, so the server records a receipt instead of re-uploading both (IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED). Default false: matches the code default, so a template deploy changes nothing."
+                "description": "Let the browser write the thumbnail and preview once, at the final derived/v1 name, through a create-only SAS, so the server records a receipt instead of re-uploading both (IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED). Default true in the template (the code default stays false)."
               }
             },
             "waveClusterPageApplyEnabled": {
