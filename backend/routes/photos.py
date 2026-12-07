@@ -1466,7 +1466,7 @@ def purge_trashed_photos():
             'success': False,
         }), 413
 
-    if len(valid_names) >= app.BULK_MUTATION_ASYNC_THRESHOLD:
+    if len(valid_names) >= min(app.BULK_MUTATION_ASYNC_THRESHOLD, app.PURGE_ASYNC_THRESHOLD):
         queued = app._enqueue_photo_hard_delete_job(user_id, valid_names)
         if queued.get('status') != 'queued':
             return app.jsonify({'error': 'Could not queue photo purge', **queued, 'success': False}), 503
@@ -1499,7 +1499,7 @@ def purge_all_trashed_photos():
         # Oldest first, so what remains is what would have purged last; a repeat finishes the rest.
         names = names[::-1][:app.BULK_MUTATION_MAX_ITEMS]
 
-    if len(names) >= app.BULK_MUTATION_ASYNC_THRESHOLD:
+    if len(names) >= min(app.BULK_MUTATION_ASYNC_THRESHOLD, app.PURGE_ASYNC_THRESHOLD):
         queued = app._enqueue_photo_hard_delete_job(user_id, names)
         if queued.get('status') != 'queued':
             return app.jsonify({'error': 'Could not queue photo purge', **queued, 'success': False}), 503

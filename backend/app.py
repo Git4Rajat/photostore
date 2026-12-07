@@ -664,6 +664,8 @@ LIBRARY_DOWNLOAD_SAS_TTL_SECONDS = int(os.getenv('LIBRARY_DOWNLOAD_SAS_TTL_SECON
 DELETE_IO_CONCURRENCY = int(os.getenv('DELETE_IO_CONCURRENCY', '16'))
 # A purge chunk runs the whole face cascade at DELETE_IO_CONCURRENCY; measured on keepsake, chunks of 60 or fewer
 # finished and chunks of 100 or more failed with 'Automatic artifact scheduling unavailable'.
+# A purge of this many photos or more runs as the queued job, so the request answers before the ingress timeout.
+PURGE_ASYNC_THRESHOLD = max(1, int(os.getenv('PURGE_ASYNC_THRESHOLD', '100')))
 HARD_DELETE_CHUNK_SIZE = max(1, int(os.getenv('HARD_DELETE_CHUNK_SIZE', '40')))
 # Clean library runs its own bulk wipe (library_clean.py, docs/library-clean-dedicated.md); 'legacy' keeps
 # the old per-photo path for one release as a rollback.
