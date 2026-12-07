@@ -1351,6 +1351,39 @@ def _trigger_restore_index_rebuilds(user_id, reason):
                                    scope, reason, user_id, exc_info=True)
 
 
+def _finish_restore(user_id, restored, reason):
+    """Everything that follows the row writes of a restore, timed by stage."""
+    stages = {}
+    mark = started = app.time.perf_counter()
+
+    def stage(label):
+        nonlocal mark
+        now = app.time.perf_counter()
+        stages[label] = round(now - mark, 3)
+        mark = now
+
+    app._invalidate_metadata_scan_cache(user_id)
+    try:
+        app._set_faces_source_deleted_for_filenames(user_id, restored, False)
+    except Exception:
+        app.app.logger.warning('Could not mark restored-photo faces visible for %s', user_id, exc_info=True)
+    stage('show_faces')
+    try:
+        app.touch_user_search_indexes_state(user_id, filenames=restored)
+    except Exception:
+        pass
+    stage('touch_search')
+    try:
+        app.touch_user_people_index_state(user_id)
+    except Exception:
+        pass
+    stage('touch_people')
+    _trigger_restore_index_rebuilds(user_id, reason)
+    stage('trigger_rebuilds')
+    app.app.logger.info('restore timing photos=%d elapsed=%.3fs stages=%s', len(restored),
+                        app.time.perf_counter() - started, app.json.dumps(stages))
+
+
 @photos_bp.route('/photos/trash/restore', methods=['POST'])
 @photos_bp.route('/api/photos/trash/restore', methods=['POST'])
 def restore_trashed_photos():
@@ -1363,7 +1396,9 @@ def restore_trashed_photos():
     if not valid_names:
         return app.jsonify({'restored': restored, 'errors': errors, 'success': False})
 
+    _rows_started = app.time.perf_counter()
     outcomes = app._restore_deleted_rows(user_id, valid_names)
+    app.app.logger.info('restore rows photos=%d elapsed=%.3fs', len(valid_names), app.time.perf_counter() - _rows_started)
     for safe_name in valid_names:
         outcome = outcomes.get(safe_name, 'error')
         if outcome == 'restored':
@@ -1372,20 +1407,7 @@ def restore_trashed_photos():
             errors.append(f"{safe_name}: {'Not found' if outcome == 'not_found' else 'Could not restore'}")
 
     if restored:
-        app._invalidate_metadata_scan_cache(user_id)
-        try:
-            app._set_faces_source_deleted_for_filenames(user_id, restored, False)
-        except Exception:
-            app.app.logger.warning('Could not mark restored-photo faces visible for %s', user_id, exc_info=True)
-        try:
-            app.touch_user_search_indexes_state(user_id, filenames=restored)
-        except Exception:
-            pass
-        try:
-            app.touch_user_people_index_state(user_id)
-        except Exception:
-            pass
-        _trigger_restore_index_rebuilds(user_id, 'photo-restore')
+        _finish_restore(user_id, restored, 'photo-restore')
 
     return app.jsonify({'restored': restored, 'errors': errors, 'success': len(restored) > 0})
 
@@ -1406,7 +1428,9 @@ def restore_all_trashed_photos():
 
     restored = []
     errors: app.List[str] = []
+    _rows_started = app.time.perf_counter()
     outcomes = app._restore_deleted_rows(user_id, trashed_names)
+    app.app.logger.info('restore rows photos=%d elapsed=%.3fs', len(trashed_names), app.time.perf_counter() - _rows_started)
     for safe_name in trashed_names:
         outcome = outcomes.get(safe_name, 'error')
         if outcome == 'restored':
@@ -1415,20 +1439,7 @@ def restore_all_trashed_photos():
             errors.append(f"{safe_name}: {'Not found' if outcome == 'not_found' else 'Could not restore'}")
 
     if restored:
-        app._invalidate_metadata_scan_cache(user_id)
-        try:
-            app._set_faces_source_deleted_for_filenames(user_id, restored, False)
-        except Exception:
-            app.app.logger.warning('Could not mark restored-photo faces visible for %s', user_id, exc_info=True)
-        try:
-            app.touch_user_search_indexes_state(user_id, filenames=restored)
-        except Exception:
-            pass
-        try:
-            app.touch_user_people_index_state(user_id)
-        except Exception:
-            pass
-        _trigger_restore_index_rebuilds(user_id, 'photo-restore-all')
+        _finish_restore(user_id, restored, 'photo-restore-all')
 
     return app.jsonify({'restored': restored, 'errors': errors, 'success': len(restored) > 0})
 
