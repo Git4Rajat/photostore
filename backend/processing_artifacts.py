@@ -259,6 +259,37 @@ def direct_blob(metadata, kind):
     return None
 
 
+def owned_derivative_names(metadata, library):
+    """Every immutable ``derived/v1`` blob a photo's row points at, for deletion with the photo.
+
+    Names come from the receipts (``thumbnailArtifact`` / ``previewArtifact``) and, for browser-written
+    derivatives, from the recomputed direct names (the receipt may not exist yet between finalize and the
+    result CAS). A receipt is trusted only for a name inside this library's scope folder and bound to this
+    photo, so a malformed or foreign row can never aim a delete at another photo's blob. Names are unique
+    per (library, photo[, revision]), so no other live row can need them; callers still skip photos whose
+    physical blob is shared. Never raises on bad rows: it returns what it can prove.
+    """
+    metadata = metadata or {}
+    photo = metadata.get('anonymousImageId')
+    prefix = f"derived/v1/{hashlib.sha256(library.encode()).hexdigest()}/" if library else ''
+    names = set()
+    if not prefix:
+        return names
+    for kind in LIMITS:
+        try:
+            receipt = json.loads(metadata.get(kind + 'Artifact') or 'null')
+        except (TypeError, ValueError):
+            continue
+        blob = receipt.get('blob') if isinstance(receipt, dict) else None
+        if (isinstance(blob, str) and blob.startswith(prefix) and receipt.get('library') == library
+                and (not photo or receipt.get('photoId') == photo)):
+            names.add(blob)
+    marker = metadata.get('derivativeId')
+    if photo and marker and marker == direct_id(library, photo):
+        names.update(direct_name(library, photo, kind, marker) for kind in LIMITS)
+    return names
+
+
 def derivative_blob(metadata, kind, fallback):
     raw = (metadata or {}).get(kind + 'Artifact')
     if not raw:

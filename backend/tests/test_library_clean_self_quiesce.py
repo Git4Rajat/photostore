@@ -227,7 +227,7 @@ def test_a_real_clean_runs_end_to_end_behind_its_own_sign_off(leased, monkeypatc
                  '_cleanup_library_shadow_rows'):
         monkeypatch.setattr(app, name, lambda *a, **kw: None)
     monkeypatch.setattr(su, 'delete_user_people_embedding_index_data', lambda *a: None)
-    monkeypatch.setattr(app, '_delete_photo_blobs_if_present', lambda physical, extra=None: [])
+    monkeypatch.setattr(app, '_delete_photo_blobs_if_present', lambda physical, extra=None, **k: [])
     monkeypatch.setattr(app, '_shared_names_in_batch', lambda names, user: set())
 
     summary = app._run_library_clean('A', 'libclean:A:job')

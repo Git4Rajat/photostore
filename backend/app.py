@@ -11839,7 +11839,7 @@ def _legacy_library_clean(library_id: str) -> Dict:
         # narrow select= avoids pulling every photo's full metadata (tags,
         # embeddings, OCR text, etc.) just to delete it.
         metadata_rows = metadata_table_client.query_entities(
-            f"PartitionKey eq '{pk}'", select=['PartitionKey', 'RowKey', 'anonymousImageId'],
+            f"PartitionKey eq '{pk}'", select=['PartitionKey', 'RowKey', 'anonymousImageId', 'derivativeId', 'thumbnailArtifact', 'previewArtifact'],
         ) if metadata_table_client else []
     except Exception:
         app.logger.exception('Library cleanup metadata query failed for %s', library_id)
@@ -11877,7 +11877,7 @@ def _legacy_library_clean(library_id: str) -> Dict:
         # (plus the original name as a safety net) and drop the name mapping.
         physical_name = anonymous_id or filename
         extra = [filename] if anonymous_id else None
-        errors = _delete_photo_blobs_if_present(physical_name, extra)
+        errors = _delete_photo_blobs_if_present(physical_name, extra, library_id=library_id, metadata=row)
         if anonymous_id:
             try:
                 delete_image_name_mapping(library_id, anonymous_id)
@@ -16334,11 +16334,35 @@ def _delete_blob_if_present(container_name: str, blob_name: str) -> Optional[str
     return None
 
 
-def _delete_photo_blobs_if_present(blob_name: str, extra_blob_names: Optional[List[str]] = None) -> List[str]:
+def _derivative_blob_names(library_id: str, physical_names: List[str], metadata: Optional[Dict] = None,
+                           *, reservation: bool = False) -> List[str]:
+    """Thumbnail-container blobs derived from a photo, beyond ``<name>`` and ``metadata/<name>.bin``:
+    the legacy ``preview/`` and ``grid/`` caches, plus the immutable ``derived/v1`` blobs its receipts
+    name. ``reservation`` is for an upload that never finalized (no row or receipts): the browser may
+    already have written the direct names, which are recomputable from the reserved id."""
+    from processing_artifacts import direct_id, direct_name, owned_derivative_names
+    names: List[str] = []
+    for physical in physical_names:
+        if not physical:
+            continue
+        names += [f'preview/{physical}.jpg', f'grid/{physical}.webp']
+        if reservation and library_id:
+            marker = direct_id(library_id, physical)
+            names += [direct_name(library_id, physical, kind, marker) for kind in ('thumbnail', 'preview')]
+    if metadata:
+        names += sorted(owned_derivative_names(metadata, library_id))
+    return list(dict.fromkeys(names))
+
+
+def _delete_photo_blobs_if_present(blob_name: str, extra_blob_names: Optional[List[str]] = None, *,
+                                   library_id: str = '', metadata: Optional[Dict] = None,
+                                   reservation: bool = False) -> List[str]:
     """Delete the image + thumbnail blobs for a photo. ``blob_name`` is the physical
     blob (the anonymous UUID for anonymized photos, else the original filename);
     ``extra_blob_names`` lets callers also clear the original-filename blobs as a
-    belt-and-suspenders cleanup when unsure which naming a photo used."""
+    belt-and-suspenders cleanup when unsure which naming a photo used. Previews and
+    derived thumbnails go too; pass ``library_id`` and the row's ``metadata`` (or
+    ``reservation=True`` for a never-finalized upload) to resolve the receipt names."""
     names = [blob_name]
     for extra in (extra_blob_names or []):
         if extra and extra not in names:
@@ -16353,6 +16377,10 @@ def _delete_photo_blobs_if_present(blob_name: str, extra_blob_names: Optional[Li
         error = _delete_blob_if_present(BLOB_THUMBNAIL_CONTAINER, f'metadata/{name}.bin')
         if error:
             errors.append(f'blob metadata: {error}')
+    for derived in _derivative_blob_names(library_id, names, metadata, reservation=reservation):
+        error = _delete_blob_if_present(BLOB_THUMBNAIL_CONTAINER, derived)
+        if error:
+            errors.append(f'blob derivative: {error}')
     return errors
 
 
@@ -17587,7 +17615,18 @@ def _hard_delete_photos_chunk(
             blob_to_names.setdefault(safe_name, set()).add(safe_name)
     blob_names = list(blob_to_names.keys())
     metadata_blob_to_names = {f'metadata/{name}.bin': owners for name, owners in blob_to_names.items()}
+    # Previews and derived thumbnails: legacy caches by physical name, derived/v1 by receipt.
+    derivative_to_names: Dict[str, set] = {}
+    for safe_name, metadata in own_rows_by_name.items():
+        if safe_name in shared_names:
+            continue
+        anonymous_id = str((metadata or {}).get('anonymousImageId') or '').strip()
+        for derived in _derivative_blob_names(user_id, [anonymous_id or safe_name] + ([safe_name] if anonymous_id else []), metadata):
+            derivative_to_names.setdefault(derived, set()).add(safe_name)
     blob_errors_by_name: Dict[str, List[str]] = {}
+    for failed_blob in _batch_delete_blobs(BLOB_THUMBNAIL_CONTAINER, list(derivative_to_names)):
+        for safe_name in derivative_to_names.get(failed_blob, ()):
+            blob_errors_by_name.setdefault(safe_name, []).append('blob derivative: delete failed')
     for label, container_name in (('blob image', BLOB_IMAGE_CONTAINER), ('blob thumbnail', BLOB_THUMBNAIL_CONTAINER)):
         for failed_blob in _batch_delete_blobs(container_name, blob_names):
             for safe_name in blob_to_names.get(failed_blob, ()):
@@ -17775,7 +17814,7 @@ def _cleanup_failed_upload(user_id: str, filename: str, upload_id: str = '') -> 
                 app.logger.warning('Skipped deleting blob %s during cleanup of %s: now owned by %s.',
                                    pending_blob, filename, owner)
             elif pending_blob and pending_blob != permanent_blob:
-                cleanup['errors'].extend(_delete_photo_blobs_if_present(pending_blob))
+                cleanup['errors'].extend(_delete_photo_blobs_if_present(pending_blob, library_id=user_id, reservation=True))
                 try:
                     delete_image_name_mapping(user_id, pending_blob)
                 except Exception:
@@ -17823,7 +17862,8 @@ def _cleanup_failed_upload(user_id: str, filename: str, upload_id: str = '') -> 
                 )
             else:
                 extra = [filename] if anonymous_id else None
-                cleanup['errors'].extend(_delete_photo_blobs_if_present(physical_name, extra))
+                cleanup['errors'].extend(_delete_photo_blobs_if_present(
+                    physical_name, extra, library_id=user_id, metadata=metadata, reservation=True))
                 if anonymous_id:
                     try:
                         delete_image_name_mapping(user_id, anonymous_id)

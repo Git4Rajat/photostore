@@ -83,7 +83,7 @@ def test_shared_filename_survives_cleanup_while_owned_filename_is_deleted(
     deleted_blobs = []
     monkeypatch.setattr(
         app, '_delete_photo_blobs_if_present',
-        lambda physical_name, extra=None: deleted_blobs.append(physical_name) or [],
+        lambda physical_name, extra=None, **k: deleted_blobs.append(physical_name) or [],
     )
 
     batch_calls = []
