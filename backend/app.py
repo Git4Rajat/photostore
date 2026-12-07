@@ -680,6 +680,10 @@ HARD_DELETE_CHUNK_SIZE = max(1, int(os.getenv('HARD_DELETE_CHUNK_SIZE', '40')))
 # server had finished). A restore of this many photos or more runs as the queued job.
 RESTORE_ASYNC_THRESHOLD = max(1, int(os.getenv('RESTORE_ASYNC_THRESHOLD', '500')))
 RESTORE_CHUNK_SIZE = max(1, int(os.getenv('RESTORE_CHUNK_SIZE', '200')))
+# The library cleanup claim a purge chunk needs is a 600 s lease; the queued job waits a little longer than that,
+# an inline purge only long enough to ride out a brief hold.
+PURGE_JOB_CLAIM_WAIT_SECONDS = float(os.getenv('PURGE_JOB_CLAIM_WAIT_SECONDS', '660'))
+PURGE_INLINE_CLAIM_WAIT_SECONDS = float(os.getenv('PURGE_INLINE_CLAIM_WAIT_SECONDS', '15'))
 # Clean library runs its own bulk wipe (library_clean.py, docs/library-clean-dedicated.md); 'legacy' keeps
 # the old per-photo path for one release as a rollback.
 LIBRARY_CLEAN_ENGINE = os.getenv('LIBRARY_CLEAN_ENGINE', 'dedicated').strip().lower()
@@ -17326,7 +17330,9 @@ def _hard_delete_photos_now(
 
     for start in range(0, total, HARD_DELETE_CHUNK_SIZE):
         chunk = valid_names[start:start + HARD_DELETE_CHUNK_SIZE]
-        chunk_deleted, chunk_errors, chunk_person_ids = _hard_delete_photos_chunk(user_id, chunk)
+        # The queued job outwaits a held 10-minute cleanup claim; an inline request only rides out a short one.
+        claim_wait = PURGE_JOB_CLAIM_WAIT_SECONDS if progress is not None else PURGE_INLINE_CLAIM_WAIT_SECONDS
+        chunk_deleted, chunk_errors, chunk_person_ids = _hard_delete_photos_chunk(user_id, chunk, claim_wait)
         deleted.extend(chunk_deleted)
         errors.extend(chunk_errors)
         deleted_person_ids.update(chunk_person_ids)
@@ -17377,7 +17383,29 @@ def _run_artifact_cleanup_in_background(user_id: str) -> None:
 PURGE_STAGE_LOG: Deque[Dict] = deque(maxlen=20)  # recent purge chunks' stage seconds, for diagnosis
 
 
-def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[str], List[str], set]:
+def _fence_photo_deletion_waiting(user_id: str, filenames: List[str], claim_wait: float) -> None:
+    """Fence a purge chunk, waiting up to ``claim_wait`` seconds while another operation holds the library's
+    10-minute cleanup claim. The artifact cleanup that follows every chunk takes the same claim, so without the
+    wait a queued purge failed on its next chunk (600 photos left 40 in trash)."""
+    import processing_cleanup
+    from upload_waves import Conflict
+    deadline = time.monotonic() + max(0.0, claim_wait)
+    delay = 2.0
+    while True:
+        try:
+            processing_cleanup.fence_photo_deletion(jobs_table_client, metadata_table_client, user_id, filenames)
+            return
+        except Conflict as exc:
+            if 'already claimed' not in str(exc) or time.monotonic() + delay > deadline:
+                raise
+            app.logger.info('purge fence waiting for the library cleanup claim (%s) for %s', exc, user_id)
+            time.sleep(delay)
+            delay = min(delay * 1.5, 15.0)
+
+
+def _hard_delete_photos_chunk(
+    user_id: str, filenames: List[str], claim_wait: float = 0.0,
+) -> Tuple[List[str], List[str], set]:
     """One bounded chunk of _hard_delete_photos_now's cascade: blob + metadata
     row + dedup/collision index rows + faces/people + job-row + album
     cascades for up to BULK_MUTATION_CHUNK_SIZE filenames.
@@ -17396,7 +17424,7 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
         _stages[label] = round(now - _mark, 3)
         _mark = now
 
-    processing_cleanup.fence_photo_deletion(jobs_table_client,metadata_table_client,user_id,filenames)
+    _fence_photo_deletion_waiting(user_id, filenames, claim_wait)
     deleted: List[str] = []
     errors: List[str] = []
     if not filenames:
