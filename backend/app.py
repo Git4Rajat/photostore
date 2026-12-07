@@ -262,6 +262,7 @@ from cloudflare_proxy import OriginSecretGate, origin_auth_headers
 app.wsgi_app = OriginSecretGate(app.wsgi_app, os.getenv('ORIGIN_AUTH_SECRET', ''))
 worker_logger = logging.getLogger(__name__)
 import album_store
+import job_contract
 import share_snapshot
 import cost_estimate
 import perf_instrumentation
@@ -4166,8 +4167,22 @@ def _humanize_job(row: Dict) -> Dict:
         elif status == 'failed':
             title = 'Background task failed'
 
+    if status == 'partial':
+        failed_count = job_contract.contract_fields(row)['failedItems']
+        done_count = int(result.get('deleted') or row.get('processedItems') or 0)
+        if job_type == 'photo_soft_delete':
+            title = 'Photos moved to trash with errors'
+            message = f"{_plural(done_count, 'photo')} moved. {failed_count} failed."
+        elif job_type == 'photo_hard_delete':
+            title = 'Photos permanently deleted with errors'
+            message = f"{_plural(done_count, 'photo')} deleted. {failed_count} failed."
+        else:
+            title = 'Background task finished with errors'
+            message = f"{_plural(done_count, 'item')} done. {failed_count} failed."
+
     if status == 'failed' and not message:
-        message = error or 'Something went wrong.'
+        message = (job_contract.error_message(row.get('errorCode')) if row.get('errorCode')
+                   else error or 'Something went wrong.')
 
     suppress_notification = bool(result.get('isIntermediate')) and status == 'done'
 
@@ -4177,12 +4192,68 @@ def _humanize_job(row: Dict) -> Dict:
         'kind': kind,
         'title': title,
         'message': message,
+        'activeText': _job_active_text(job_type, status, row),
         'error': error,
+        **job_contract.contract_fields(row),
         'updatedAt': str(row.get('updatedAt') or ''),
         'suppressNotification': suppress_notification,
         'snapshotId': str(result.get('snapshotId') or ''),
         **({'indexScope': scope} if job_type == INDEX_BUILD_JOB_TYPE else {}),
     }
+
+
+# What a client shows while a job of this type waits or runs: (verb ending in -ing, noun).
+# A job type with no entry shows "Working…". Steps 4 to 6 add the moved actions here.
+_JOB_ACTIVE_WORDING = {
+    'photo_soft_delete': ('Deleting', 'photo'),
+    'photo_hard_delete': ('Permanently deleting', 'photo'),
+    'library_clean': ('Cleaning', 'photo'),
+    'library_download': ('Preparing the export of', 'photo'),
+}
+
+
+def _job_active_text(job_type: str, status: str, row: Dict) -> str:
+    """Wording for a job that is not finished; empty once it ends."""
+    if status == job_contract.QUEUED:
+        return 'Queued. Waiting for other work.'
+    if status != job_contract.RUNNING:
+        return ''
+    verb, noun = _JOB_ACTIVE_WORDING.get(job_type, ('', ''))
+    if not verb:
+        return 'Working…'
+    fields = job_contract.contract_fields(row)
+    total = fields['totalItems']
+    text = f"{verb} {total} {noun}{'' if total == 1 else 's'}…" if total else f'{verb}…'
+    return f"{text} {fields['percent']}%" if fields['percent'] is not None else text
+
+
+def _expire_if_stale(user_id: str, row: Dict) -> bool:
+    """Mark a queued or running job failed when its worker stopped writing. Returns True when it did.
+
+    A job this old that is still queued or running is dead: the worker crashed (for example an
+    out-of-memory kill) before it could write a final state. Without this a dead row shows as
+    in flight for ever. Index builds use their own limits: a queued build may wait for a stopped
+    worker, so only a running build expires.
+    """
+    status = str(row.get('status') or '').lower()
+    updated_at = str(row.get('updatedAt') or '')
+    job_type = str(row.get('jobType') or '')
+    stale_minutes = CLUSTERING_ACTIVE_JOB_STALE_MINUTES
+    expirable = status in job_contract.ACTIVE_STATES
+    if job_type == INDEX_BUILD_JOB_TYPE:
+        expirable = status == job_contract.RUNNING
+        stale_minutes = INDEX_BUILD_STALE_MINUTES_BY_SCOPE.get(str(row.get('indexScope') or 'full'), 45)
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=stale_minutes)).isoformat()
+    if not (expirable and updated_at and updated_at < cutoff):
+        return False
+    # libraryId makes the write re-derive the same partition as the original write, so it updates
+    # the real library clean and export row, not only the mirror in the user partition.
+    _upsert_job_status(
+        str(row.get('jobId') or ''), user_id, job_type, job_contract.FAILED,
+        error='Job did not finish (worker restarted or timed out)',
+        errorCode='worker_lost', libraryId=row.get('libraryId'),
+    )
+    return True
 
 
 def _row_without_etag(row: Dict) -> Dict:
@@ -16319,7 +16390,7 @@ def _enqueue_photo_soft_delete_job(user_id: str, filenames) -> Dict[str, str]:
         return {'status': 'queued', 'jobId': job_id}
     except Exception:
         app.logger.exception('Failed to queue bulk photo delete %s', job_id)
-        _upsert_job_status(job_id, user_id, 'photo_soft_delete', 'failed', error='Failed to queue photo delete')
+        _upsert_job_status(job_id, user_id, 'photo_soft_delete', 'failed', error='Failed to queue photo delete', errorCode='queue_unavailable')
         _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
         return {'status': 'failed', 'jobId': job_id}
 
@@ -16348,14 +16419,14 @@ def _run_photo_soft_delete_job(user_id: str, job_id: str, payload_blob_name: str
         result = _soft_delete_photos_now(user_id, filenames, progress=_progress)
         _upsert_job_status(
             job_id, user_id, 'photo_soft_delete', 'done',
-            totalItems=len(filenames), processedItems=len(filenames),
+            totalItems=len(filenames), processedItems=len(filenames), failedItems=len(result['errors']),
             result={'deleted': len(result['deleted']), 'errors': len(result['errors'])},
         )
         _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, payload_blob_name)
     except Exception:
         _upsert_job_status(
             job_id, user_id, 'photo_soft_delete', 'failed',
-            totalItems=len(filenames), error='Bulk photo delete failed',
+            totalItems=len(filenames), error='Bulk photo delete failed', errorCode='internal',
         )
         raise
 
@@ -16387,7 +16458,7 @@ def _enqueue_photo_hard_delete_job(user_id: str, filenames) -> Dict[str, str]:
         return {'status': 'queued', 'jobId': job_id}
     except Exception:
         app.logger.exception('Failed to queue bulk photo purge %s', job_id)
-        _upsert_job_status(job_id, user_id, 'photo_hard_delete', 'failed', error='Failed to queue photo purge')
+        _upsert_job_status(job_id, user_id, 'photo_hard_delete', 'failed', error='Failed to queue photo purge', errorCode='queue_unavailable')
         _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
         return {'status': 'failed', 'jobId': job_id}
 
@@ -16416,14 +16487,14 @@ def _run_photo_hard_delete_job(user_id: str, job_id: str, payload_blob_name: str
         deleted, errors = _hard_delete_photos_now(user_id, filenames, progress=_progress)
         _upsert_job_status(
             job_id, user_id, 'photo_hard_delete', 'done',
-            totalItems=len(filenames), processedItems=len(filenames),
+            totalItems=len(filenames), processedItems=len(filenames), failedItems=len(errors),
             result={'deleted': len(deleted), 'errors': len(errors)},
         )
         _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, payload_blob_name)
     except Exception:
         _upsert_job_status(
             job_id, user_id, 'photo_hard_delete', 'failed',
-            totalItems=len(filenames), error='Bulk photo purge failed',
+            totalItems=len(filenames), error='Bulk photo purge failed', errorCode='internal',
         )
         raise
 
@@ -20765,6 +20836,7 @@ from routes.explore import explore_bp
 from routes.index_events import index_events_bp
 from routes.upload_sessions import upload_sessions_bp
 from routes.activity import activity_bp
+from routes.jobs import jobs_bp
 
 # 2026-09-15: service splits, following the modularity work above. Each
 # split group is registered on its own dedicated container app instead of
@@ -20808,7 +20880,7 @@ else:
     # same-origin /health on core specifically wasn't worth it for zero
     # real memory/CPU savings. people_bp joined this role 2026-10-08; library
     # management joined 2026-11-02, leaving operations/public on archive.
-    for _bp in (auth_bp, photos_bp, albums_bp, system_bp, explore_bp, people_bp, library_bp, index_events_bp, upload_sessions_bp, activity_bp):
+    for _bp in (auth_bp, photos_bp, albums_bp, system_bp, explore_bp, people_bp, library_bp, index_events_bp, upload_sessions_bp, activity_bp, jobs_bp):
         app.register_blueprint(_bp)
 
 # Every role answers /health (system_bp only exists on the core role; upload has its own), so the

@@ -188,3 +188,12 @@ def test_upload_reconciliation_is_core_only():
     assert path in _rule_paths_for_role('core')
     assert path not in _rule_paths_for_role('upload')
     assert path not in _rule_paths_for_role('indexer')
+
+
+def test_job_reads_are_core_only():
+    core = _rule_paths_for_role('core')
+    indexer = _rule_paths_for_role('indexer')
+    assert {'/api/jobs', '/api/jobs/active'} <= core
+    assert '/api/jobs/active' not in indexer
+    assert '/api/jobs/status' not in core  # the older list stays on the indexer
+    assert '/api/jobs/status' in indexer

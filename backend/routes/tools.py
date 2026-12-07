@@ -383,17 +383,6 @@ def jobs_status():
             return app.jsonify({'jobs': []})
         app._maybe_sweep_old_job_rows(user_id)  # background, hourly per user
         cutoff = (app.datetime.now(app.timezone.utc) - app.timedelta(minutes=app.JOB_STATUS_WINDOW_MINUTES)).isoformat()
-        # A job of ANY type (clustering, ipwork, library_clean, preview, ...)
-        # this old and still queued/running is dead, not in-flight — the
-        # worker/ipworker crashed mid-job (e.g. OOM) and never wrote a
-        # terminal status. This used to only cover job_type == 'clustering'
-        # (mirroring _has_active_clustering_job's de-dupe cutoff), but any job
-        # type can be orphaned the same way — an old stuck 'ipwork' row was
-        # found stuck 15 days "running", keeping the server-processing
-        # indicator on forever with nothing left to actually process. Without
-        # this cutoff a dead row shows as perpetually "in flight" and its
-        # activity indicator never clears.
-        stale_cutoff = (app.datetime.now(app.timezone.utc) - app.timedelta(minutes=app.CLUSTERING_ACTIVE_JOB_STALE_MINUTES)).isoformat()
         try:
             # Jobs are userId-partitioned (library_clean/library_download are
             # mirrored into the initiator's userId partition too -- see
@@ -419,25 +408,8 @@ def jobs_status():
                 continue
             status = str(row.get('status') or '').lower()
             updated_at = str(row.get('updatedAt') or '')
-            job_type = str(row.get('jobType') or '')
-            row_stale_cutoff = stale_cutoff
-            eligible_for_expiry = status in {'queued', 'running'}
-            if job_type == app.INDEX_BUILD_JOB_TYPE:
-                # A queued job has not crashed: it may be waiting for a stopped
-                # worker or a bulk batch. Only expired running heartbeats fail.
-                eligible_for_expiry = status == 'running'
-                minutes = app.INDEX_BUILD_STALE_MINUTES_BY_SCOPE.get(str(row.get('indexScope') or 'full'), 45)
-                row_stale_cutoff = (app.datetime.now(app.timezone.utc) - app.timedelta(minutes=minutes)).isoformat()
-            if eligible_for_expiry and updated_at and updated_at < row_stale_cutoff:
-                # Passing libraryId through (when present) re-derives the same
-                # authoritative partition_key as the original write, so this
-                # updates the real (library_clean/library_download) row, not
-                # just this userId-partition mirror.
-                app._upsert_job_status(
-                    str(row.get('jobId') or ''), user_id, job_type, 'failed',
-                    error='Job did not finish (worker restarted or timed out)',
-                    libraryId=row.get('libraryId'),
-                )
+            # A dead job (its worker stopped writing) is failed here and shown on the next poll.
+            if app._expire_if_stale(user_id, row):
                 continue
             # Keep in-flight jobs, plus terminal ones that finished recently.
             # updatedAt is a UTC isoformat string, so lexicographic comparison
