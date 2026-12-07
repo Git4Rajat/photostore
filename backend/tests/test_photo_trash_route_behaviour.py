@@ -96,6 +96,7 @@ class TestPurge:
         assert http.post(self.URL, json={'filenames': ['x.txt']}).json['errors'] == ['x.txt: Invalid filename']
 
     def test_purges_deduped_names_and_reports_partial_failure(self, http, monkeypatch):
+        monkeypatch.setattr(app, 'PURGE_ASYNC_THRESHOLD', 100)
         seen = []
         monkeypatch.setattr(app, '_hard_delete_photos_now',
                             lambda user, names: seen.append(names) or (['a.jpg'], ['b.jpg: blob locked']))
