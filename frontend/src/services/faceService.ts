@@ -78,6 +78,8 @@ type BatchDeleteFacesResponse = {
     errors?: unknown[];
     deletedPersonIds?: unknown[];
     success?: boolean;
+    status?: string;
+    jobId?: string;
 };
 
 type BatchDeleteResponse = {
@@ -204,6 +206,9 @@ type MergeBatchPair = { targetPersonId: string; mergeIds: string[] };
 
 type MergeBatchResponse = {
     success?: boolean;
+    // A large batch runs in the background: the caller follows this job.
+    status?: string;
+    jobId?: string;
     results?: Array<{ targetPersonId: string; success: boolean; mergeId?: string; error?: string }>;
     // One coalesced propagation pass covers every named target in the batch,
     // instead of one job per pair — see backend merge_persons_batch.
@@ -310,6 +315,7 @@ const deleteFaces = async (faceIds: string[]) => {
         deletedPersonIds: Array.isArray(result.deletedPersonIds) ? result.deletedPersonIds.filter((id): id is string => typeof id === 'string') : [],
         errors: Array.isArray(result.errors) ? result.errors : [],
         success: result.success !== false,
+        ...(result.status === 'queued' && result.jobId ? { jobId: result.jobId } : {}),
     };
 };
 

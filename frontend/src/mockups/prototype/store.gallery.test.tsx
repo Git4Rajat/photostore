@@ -196,6 +196,51 @@ describe('index-backed gallery', () => {
         expect(store.toasts.map((t) => t.message)).toContain(message);
     });
 
+    it.each([
+        ['done', { status: 'done', failedItems: 0 }, 'Merged 2 pairs'],
+        ['failed', { status: 'failed', failedItems: 0 }, 'Couldn’t merge people'],
+        ['partial', { status: 'partial', failedItems: 1, hasFailedList: true }, 'Merged 1 of 2; 1 couldn’t be merged'],
+    ])('a queued merge batch is followed by the job tracker (%s)', async (_case, view, message) => {
+        mocks.post.mockImplementation(async (path: string) => (path === '/api/persons/merge/batch' ? { status: 'queued', jobId: 'job-8' } : { photos: [] }));
+        render(<StoreProvider><Probe /></StoreProvider>);
+        await waitFor(() => expect(store.photosLoading).toBe(false));
+        const pairs = [{ targetPersonId: 'pa', mergeIds: ['pb'] }, { targetPersonId: 'pc', mergeIds: ['pd'] }];
+        await act(async () => { store.mergeSuggestionsBatch(pairs); });
+        expect(mocks.post).toHaveBeenCalledWith('/api/persons/merge/batch', { merges: pairs });
+        await waitFor(() => expect(mocks.track).toHaveBeenCalledWith('job-8', expect.objectContaining({ label: 'Merging 2 pairs…' })));
+        expect(store.toasts.map((t) => t.message)).not.toContain('Merged 2 pairs');
+        mocks.failed.mockResolvedValue(['pc']);
+        await act(async () => { mocks.track.mock.calls[0][1].onSettled({ jobId: 'job-8', ...view }); });
+        expect(store.toasts.map((t) => t.message)).toContain(message);
+        if (view.status === 'partial') expect(mocks.failed).toHaveBeenCalledWith('job-8');
+    });
+
+    it('a merge batch that runs in the request reports the pairs that failed', async () => {
+        mocks.post.mockImplementation(async (path: string) => (path === '/api/persons/merge/batch'
+            ? { success: false, results: [{ targetPersonId: 'pa', success: true }, { targetPersonId: 'pc', success: false, error: 'x' }] }
+            : { photos: [] }));
+        render(<StoreProvider><Probe /></StoreProvider>);
+        await waitFor(() => expect(store.photosLoading).toBe(false));
+        await act(async () => { store.mergeSuggestionsBatch([{ targetPersonId: 'pa', mergeIds: ['pb'] }, { targetPersonId: 'pc', mergeIds: ['pd'] }]); });
+        await waitFor(() => expect(store.toasts.map((t) => t.message)).toContain('Merged 1 of 2; 1 couldn’t be merged'));
+        expect(mocks.track).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['done', { status: 'done', failedItems: 0 }, 'Removed 2 faces'],
+        ['failed', { status: 'failed', failedItems: 0 }, 'Couldn’t remove faces'],
+        ['partial', { status: 'partial', failedItems: 1 }, 'Removed 1 of 2; 1 couldn’t be removed'],
+    ])('a queued face removal is followed by the job tracker (%s)', async (_case, view, message) => {
+        mocks.post.mockImplementation(async (path: string) => (path === '/api/faces/delete' ? { status: 'queued', jobId: 'job-10' } : { photos: [] }));
+        render(<StoreProvider><Probe /></StoreProvider>);
+        await waitFor(() => expect(store.photosLoading).toBe(false));
+        await act(async () => { store.removeFacesBatch(['f1', 'f2']); });
+        await waitFor(() => expect(mocks.track).toHaveBeenCalledWith('job-10', expect.objectContaining({ label: 'Removing 2 faces…' })));
+        expect(store.toasts.map((t) => t.message)).not.toContain('Removed 2 faces');
+        await act(async () => { mocks.track.mock.calls[0][1].onSettled({ jobId: 'job-10', ...view }); });
+        expect(store.toasts.map((t) => t.message)).toContain(message);
+    });
+
     it('deleting a selection ends select mode and the toast offers no Undo', async () => {
         mocks.post.mockImplementation(async (path: string, data: {filenames?: string[]}) => (
             path === '/photos/delete' ? { deleted: data.filenames || [] } : { photos: [] }
