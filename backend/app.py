@@ -16964,8 +16964,9 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
     try:
         deleted_person_ids = _batch_remove_faces_for_filenames(user_id, ready_names_set)
     except Exception as exc:
-        app.logger.warning('Batch face removal failed for %s: %s', user_id, exc)
-        errors.extend(f'{name}: face cleanup failed' for name in sorted(ready_names_set))
+        app.logger.warning('Batch face removal failed for %s: %s', user_id, exc, exc_info=True)
+        reason = f'{type(exc).__name__}: {exc}'[:160]
+        errors.extend(f'{name}: face cleanup failed ({reason})' for name in sorted(ready_names_set))
         ready_names_set = set()
 
     _stage('faces')
