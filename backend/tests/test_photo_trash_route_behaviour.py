@@ -64,6 +64,7 @@ class TestRestore:
     def test_restores_found_photos_and_refreshes_indexes(self, http, monkeypatch, side_effects):
         monkeypatch.setattr(app, '_restore_deleted_rows', lambda user, names: {n: ('restored' if n != 'gone.jpg' else 'not_found') for n in names})
         body = http.post(self.URL, json={'filenames': ['a.jpg', 'gone.jpg', 'b.jpg']}).json
+        assert set(body.pop('timings')) >= {'rows', 'show_faces', 'trigger_rebuilds'}
         assert body == {'restored': ['a.jpg', 'b.jpg'], 'errors': ['gone.jpg: Not found'], 'success': True}
         assert side_effects['faces'] == [(['a.jpg', 'b.jpg'], False)]
         assert side_effects['search'] == [['a.jpg', 'b.jpg']]
