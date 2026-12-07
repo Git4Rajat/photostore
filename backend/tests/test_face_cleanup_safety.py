@@ -317,3 +317,20 @@ def test_dedupe_rescans_after_acquisition(cleanup_ctx, monkeypatch):
     result = app._dedupe_duplicate_faces('u1', dry_run=False)
     canonical_id = result['groups'][0]['canonicalFaceId']
     assert faces.rows[('u1', canonical_id)]['personId'] == 'fresh-name'
+
+def test_batch_cleanup_scans_faces_once_for_all_affected_people(cleanup_ctx, monkeypatch):
+    faces, _, people, _, _ = cleanup_ctx
+    for index, person in enumerate(('p1', 'p2', 'p3')):
+        _seed_face(faces, face_id=f'gone{index}', filename=f'photo{index}.jpg', personId=person)
+        _seed_face(faces, face_id=f'kept{index}', filename='keeper.jpg', personId=person)
+        people.upsert_entity({'PartitionKey': 'u1', 'RowKey': person,
+                              'faceIds': json.dumps([f'gone{index}', f'kept{index}'])})
+    loads, snapshots = [], []
+    summary = {'sentinel': {}}
+    monkeypatch.setattr(app, '_load_user_face_summary_by_id', lambda uid: loads.append(uid) or summary)
+    monkeypatch.setattr(app, '_update_person_rep_embedding',
+                        lambda uid, pid, face_summary=None: snapshots.append((pid, face_summary)))
+    app._batch_remove_faces_for_filenames('u1', {'photo0.jpg', 'photo1.jpg', 'photo2.jpg'})
+    assert len(loads) == 1
+    assert sorted(pid for pid, _ in snapshots) == ['p1', 'p2', 'p3']
+    assert all(snap is summary for _, snap in snapshots)
