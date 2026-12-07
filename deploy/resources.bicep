@@ -1039,8 +1039,17 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
             // bumped for this move -- watch real post-move WorkingSetBytes/
             // CpuPercentage (same methodology as every dated resize above)
             // and resize only if a measurement, not a guess, calls for it.
-            cpu: json('0.5')
-            memory: '1Gi'
+            //
+            // 2026-12-07: back to 1.0vCPU/2Gi -- a measurement called for it.
+            // 48 simulated users on the 0.5/1Gi core (6 request threads,
+            // write-behind on) ran at 14 req/s with 18% of requests failing
+            // from about minute 4 on; replicas peaked at 1.17GB working set
+            // on the 1Gi limit and one restarted. The same run on 1.0/2Gi,
+            // 5 replicas: 94 req/s, 99% ok, photo-list p95 1.7s, replica peak
+            // 1.4GB and CPU pinned at 1.0 core. Memory needs more than 1Gi
+            // whatever the CPU; whether 0.75/1.5Gi would hold was not tried.
+            cpu: json('1.0')
+            memory: '2Gi'
           }
           env: concat(backendEnv, originAuthEnv, [
             { name: 'APP_ROLE', value: 'core' }
