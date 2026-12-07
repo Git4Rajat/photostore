@@ -68,6 +68,7 @@ def contract_fields(row: Dict) -> Dict:
         'percent': percent(row),
         'errorCode': str(row.get('errorCode') or '') or None,
         'dedupeKey': str(row.get('dedupeKey') or '') or None,
+        'hasFailedList': bool(row.get('failedItemsBlob')),
     }
 
 

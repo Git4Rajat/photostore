@@ -11,6 +11,8 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from flask import Blueprint
 
+import json
+
 import app
 import ordering_utils
 import search_db
@@ -1338,6 +1340,19 @@ def list_trashed_photos():
     return app.jsonify(response_payload)
 
 
+def _queue_restore(user_id, names, errors):
+    queued = app._enqueue_photo_restore_job(user_id, names)
+    if queued.get('status') != 'queued':
+        return app.jsonify({'error': 'Could not queue photo restore', **queued, 'success': False}), 503
+    return app.jsonify({
+        **queued,
+        'accepted': len(names),
+        'restored': [],
+        'errors': errors,
+        'success': True,
+    }), 202
+
+
 def _trigger_restore_index_rebuilds(user_id, reason):
     """Restore dirties people, sort and albums together (touch_user_* above), so
     request each scope's bounded rebuild. Same path for all three: core tries
@@ -1393,31 +1408,19 @@ def restore_trashed_photos():
         return error
 
     valid_names, errors = _parse_filenames_request()
-    restored = []
     if not valid_names:
-        return app.jsonify({'restored': restored, 'errors': errors, 'success': False})
+        return app.jsonify({'restored': [], 'errors': errors, 'success': False})
+    if len(valid_names) > app.BULK_MUTATION_MAX_ITEMS:
+        return app.jsonify({
+            'error': f'Too many photos; maximum is {app.BULK_MUTATION_MAX_ITEMS}',
+            'success': False,
+        }), 413
+    if len(valid_names) >= app.RESTORE_ASYNC_THRESHOLD:
+        return _queue_restore(user_id, valid_names, errors)
 
-    if len(valid_names) >= min(app.BULK_MUTATION_ASYNC_THRESHOLD, app.RESTORE_ASYNC_THRESHOLD):
-        queued = app._enqueue_photo_restore_job(user_id, valid_names)
-        if queued.get('status') != 'queued':
-            return app.jsonify({'error': 'Could not queue photo restore', **queued, 'success': False}), 503
-        return app.jsonify({**queued, 'accepted': len(valid_names), 'restored': [], 'errors': errors, 'success': True}), 202
-
-    _rows_started = app.time.perf_counter()
-    outcomes = app._restore_deleted_rows(user_id, valid_names)
-    app.app.logger.info('restore rows photos=%d elapsed=%.3fs', len(valid_names), app.time.perf_counter() - _rows_started)
-    for safe_name in valid_names:
-        outcome = outcomes.get(safe_name, 'error')
-        if outcome == 'restored':
-            restored.append(safe_name)
-        else:
-            errors.append(f"{safe_name}: {'Not found' if outcome == 'not_found' else 'Could not restore'}")
-
-    timings = {'rows': round(app.time.perf_counter() - _rows_started, 3)}
-    if restored:
-        timings.update(_finish_restore(user_id, restored, 'photo-restore'))
-
-    return app.jsonify({'restored': restored, 'errors': errors, 'success': len(restored) > 0, 'timings': timings})
+    result = app._restore_photos_now(user_id, valid_names, reason='photo-restore')
+    errors.extend(result['errors'])
+    return app.jsonify({'restored': result['restored'], 'errors': errors, 'success': bool(result['restored']), 'timings': result['timings']})
 
 
 @photos_bp.route('/photos/trash/restore-all', methods=['POST'])
@@ -1426,37 +1429,39 @@ def restore_all_trashed_photos():
     """The Activity drawer's "Restore all" strip action -- every currently-
     trashed photo, without the caller needing to already know filenames
     (unlike /photos/trash/restore, which the RecentlyDeletedPage selection
-    flow uses)."""
+    flow uses). Large sets run as the queued restore job."""
     user_id, error = app._require_user_id()
     if error:
         return error
 
-    trashed_names = [e['RowKey'] for e in app._trash_index_entries(user_id)]
-    trashed_names = [name for name in trashed_names if name]
+    names = list(dict.fromkeys(e['RowKey'] for e in app._trash_index_entries(user_id) if e.get('RowKey')))
+    if len(names) > app.BULK_MUTATION_MAX_ITEMS:
+        names = names[:app.BULK_MUTATION_MAX_ITEMS]
+    if len(names) >= app.RESTORE_ASYNC_THRESHOLD:
+        return _queue_restore(user_id, names, [])
 
-    if len(trashed_names) >= min(app.BULK_MUTATION_ASYNC_THRESHOLD, app.RESTORE_ASYNC_THRESHOLD):
-        queued = app._enqueue_photo_restore_job(user_id, trashed_names)
-        if queued.get('status') != 'queued':
-            return app.jsonify({'error': 'Could not queue photo restore', **queued, 'success': False}), 503
-        return app.jsonify({**queued, 'accepted': len(trashed_names), 'restored': [], 'errors': [], 'success': True}), 202
+    result = app._restore_photos_now(user_id, names, reason='photo-restore-all')
+    return app.jsonify({'restored': result['restored'], 'errors': result['errors'], 'success': bool(result['restored']), 'timings': result['timings']})
 
-    restored = []
-    errors: app.List[str] = []
-    _rows_started = app.time.perf_counter()
-    outcomes = app._restore_deleted_rows(user_id, trashed_names)
-    app.app.logger.info('restore rows photos=%d elapsed=%.3fs', len(trashed_names), app.time.perf_counter() - _rows_started)
-    for safe_name in trashed_names:
-        outcome = outcomes.get(safe_name, 'error')
-        if outcome == 'restored':
-            restored.append(safe_name)
-        else:
-            errors.append(f"{safe_name}: {'Not found' if outcome == 'not_found' else 'Could not restore'}")
 
-    timings = {'rows': round(app.time.perf_counter() - _rows_started, 3)}
-    if restored:
-        timings.update(_finish_restore(user_id, restored, 'photo-restore-all'))
-
-    return app.jsonify({'restored': restored, 'errors': errors, 'success': len(restored) > 0, 'timings': timings})
+@photos_bp.route('/api/jobs/<job_id>/failed-items', methods=['GET'])
+def job_failed_items(job_id: str):
+    """Names a finished bulk job could not change, so the browser rolls back only those photos."""
+    user_id, error = app._require_user_id()
+    if error:
+        return error
+    row = app._get_job_row(user_id, job_id)
+    blob = str((row or {}).get('failedItemsBlob') or '')
+    names = []
+    if blob and blob.startswith(f'bulk-mutations/{user_id}/'):
+        try:
+            payload = json.loads(app.download_file_from_blob(app.BLOB_MERGE_PAYLOADS_CONTAINER, blob).decode('utf-8'))
+            names = [str(n) for n in payload.get('filenames') or []]
+        except Exception:
+            app.app.logger.warning('Could not read the failed list of %s', job_id, exc_info=True)
+    response = app.jsonify({'jobId': job_id, 'filenames': names})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 @photos_bp.route('/photos/trash/purge', methods=['POST'])

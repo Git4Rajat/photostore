@@ -72,7 +72,7 @@ def test_job_restores_in_chunks_and_finishes_once(monkeypatch):
     app._run_photo_restore_job('owner', 'j1', 'blob')
     assert chunks == [names[0:2], names[2:4], names[4:5]]
     assert finished == [(['0.jpg', '1.jpg', '2.jpg', '4.jpg'], 'photo-restore-job')]
-    assert statuses[-1] == ('photo_restore', 'done', 5, {'restored': 4, 'errors': 1})
+    assert statuses[-1] == ('photo_restore', 'partial', 5, {'restored': 4, 'errors': 1})
 
 
 def test_job_failure_is_recorded_and_reraised(monkeypatch):

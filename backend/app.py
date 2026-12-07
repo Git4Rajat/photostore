@@ -557,7 +557,9 @@ UPLOAD_SESSIONS_TABLE = os.getenv('UPLOAD_SESSIONS_TABLE', 'photouploadsessions'
 # CRUD requests below this size finish on the request thread. Larger requests
 # are persisted as blob-backed jobs so queue messages stay far below Azure
 # Queue Storage's message-size limit and workers can make bounded progress.
-BULK_MUTATION_ASYNC_THRESHOLD = int(os.getenv('BULK_MUTATION_ASYNC_THRESHOLD', '2000'))
+BULK_MUTATION_ASYNC_THRESHOLD = int(os.getenv('BULK_MUTATION_ASYNC_THRESHOLD', '500'))
+# The failed-name list a partial job keeps for the browser, so it rolls back only those photos.
+JOB_FAILED_ITEMS_MAX = 5000
 BULK_MUTATION_CHUNK_SIZE = max(1, int(os.getenv('BULK_MUTATION_CHUNK_SIZE', '500')))
 BULK_MUTATION_MAX_ITEMS = max(
     BULK_MUTATION_ASYNC_THRESHOLD,
@@ -4188,8 +4190,11 @@ def _humanize_job(row: Dict) -> Dict:
 
     if status == 'partial':
         failed_count = job_contract.contract_fields(row)['failedItems']
-        done_count = int(result.get('deleted') or row.get('processedItems') or 0)
-        if job_type == 'photo_soft_delete':
+        done_count = int(result.get('deleted') or result.get('restored') or row.get('processedItems') or 0)
+        if job_type == 'photo_restore':
+            title = 'Photos restored with errors'
+            message = f"{_plural(done_count, 'photo')} restored. {failed_count} failed."
+        elif job_type == 'photo_soft_delete':
             title = 'Photos moved to trash with errors'
             message = f"{_plural(done_count, 'photo')} moved. {failed_count} failed."
         elif job_type == 'photo_hard_delete':
@@ -4226,6 +4231,7 @@ def _humanize_job(row: Dict) -> Dict:
 _JOB_ACTIVE_WORDING = {
     'photo_soft_delete': ('Deleting', 'photo'),
     'photo_hard_delete': ('Permanently deleting', 'photo'),
+    'photo_restore': ('Restoring', 'photo'),
     'library_clean': ('Cleaning', 'photo'),
     'library_download': ('Preparing the export of', 'photo'),
 }
@@ -16386,209 +16392,206 @@ def _soft_delete_photos_now(
     return {'deleted': deleted, 'errors': errors, 'success': bool(deleted)}
 
 
-def _enqueue_photo_soft_delete_job(user_id: str, filenames) -> Dict[str, str]:
-    """Persist a large filename list in Blob Storage and queue only its pointer."""
-    job_id = f"photo-delete:{user_id}:{uuid.uuid4().hex}"
+def _job_is_live(user_id: str, job_id: str) -> bool:
+    """True while a job is queued or running and its worker still writes to it."""
+    try:
+        row = jobs_table_client.get_entity(partition_key=user_id, row_key=job_id)
+    except Exception:
+        return False
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=CLUSTERING_ACTIVE_JOB_STALE_MINUTES)).isoformat()
+    return (str(row.get('status') or '').lower() in job_contract.ACTIVE_STATES
+            and str(row.get('updatedAt') or '') >= cutoff)
+
+
+def _bulk_dedupe_key(job_type: str, user_id: str, scope: str) -> str:
+    return f'{job_type}:{user_id}:{scope}'
+
+
+def _names_scope(filenames) -> str:
+    """Same photos, same scope: a repeated request for the same list joins the running job."""
+    digest = hashlib.sha1('\n'.join(sorted(set(filenames))).encode('utf-8')).hexdigest()
+    return digest[:16]
+
+
+def _enqueue_bulk_photo_job(job_type: str, id_prefix: str, user_id: str, filenames, noun: str,
+                            scope: str = '') -> Dict[str, object]:
+    """Persist a large filename list in Blob Storage and queue only its pointer.
+
+    One contract for delete, purge and restore: payload blob, job row, one message, and one active
+    job per (library, action, photo list). A repeat request joins the active job (`deduped`).
+    """
+    job_id = f"{id_prefix}:{user_id}:{uuid.uuid4().hex}"
     blob_name = f'bulk-mutations/{user_id}/{job_id}.json'
+    dedupe_key = _bulk_dedupe_key(job_type, user_id, scope or _names_scope(filenames))
     payload = json.dumps({'filenames': list(filenames)}, separators=(',', ':')).encode('utf-8')
     try:
         upload_file_to_blob(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name, payload, 'application/json')
         _upsert_job_status(
-            job_id, user_id, 'photo_soft_delete', 'queued',
-            totalItems=len(filenames), processedItems=0, payloadBlobName=blob_name,
+            job_id, user_id, job_type, 'queued',
+            totalItems=len(filenames), processedItems=0, payloadBlobName=blob_name, dedupeKey=dedupe_key,
         )
+        if jobs_table_client is not None:
+            owner, deduped = job_contract.claim_job(
+                jobs_table_client, user_id, dedupe_key, job_id, lambda other: _job_is_live(user_id, other))
+            if deduped:
+                # The first request already runs: drop this one's row and payload, and hand back the first job.
+                try:
+                    jobs_table_client.delete_entity(partition_key=user_id, row_key=job_id)
+                except Exception:
+                    pass
+                _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
+                return {'status': 'queued', 'jobId': owner, 'deduped': True}
         if library_ops_queue_client is None:
             raise RuntimeError('library operations queue is unavailable')
         library_ops_queue_client.send_message(json.dumps({
-            'type': 'photo_soft_delete',
+            'type': job_type,
             'userId': user_id,
             'user_id': user_id,
             'jobId': job_id,
             'payloadBlobName': blob_name,
         }, separators=(',', ':')))
-        return {'status': 'queued', 'jobId': job_id}
+        return {'status': 'queued', 'jobId': job_id, 'deduped': False}
     except Exception:
-        app.logger.exception('Failed to queue bulk photo delete %s', job_id)
-        _upsert_job_status(job_id, user_id, 'photo_soft_delete', 'failed', error='Failed to queue photo delete', errorCode='queue_unavailable')
+        app.logger.exception('Failed to queue bulk %s %s', noun, job_id)
+        _upsert_job_status(job_id, user_id, job_type, 'failed', error=f'Failed to queue photo {noun}',
+                           errorCode='queue_unavailable')
         _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
         return {'status': 'failed', 'jobId': job_id}
+
+
+def _error_names(errors) -> List[str]:
+    """Filenames from the "name: reason" strings the bulk functions return, in order, without repeats."""
+    names: List[str] = []
+    for item in errors or []:
+        name = str(item).split(': ', 1)[0].strip()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def _run_bulk_photo_job(
+    job_type: str, user_id: str, job_id: str, payload_blob_name: str, noun: str,
+    work: Callable[..., Tuple[List[str], List[str]]],
+) -> None:
+    """Run one queued bulk photo job. `work(user_id, names, progress)` returns (done names, error strings).
+
+    Ends `done` when nothing failed, `partial` when some photos did and some did not, and `failed`
+    when none changed. A partial or failed job keeps the failed names in a blob, so the browser can
+    roll back only those photos. A raised error leaves the payload for the queue retry.
+    """
+    if not payload_blob_name:
+        raise ValueError(f'bulk photo {noun} payload is missing')
+    raw = download_file_from_blob(BLOB_MERGE_PAYLOADS_CONTAINER, payload_blob_name)
+    payload = json.loads(raw.decode('utf-8'))
+    filenames = payload.get('filenames') if isinstance(payload, dict) else None
+    if not isinstance(filenames, list) or not filenames:
+        raise ValueError(f'bulk photo {noun} payload has no filenames')
+
+    total = len(filenames)
+    _upsert_job_status(job_id, user_id, job_type, 'running',
+                       totalItems=total, processedItems=0, payloadBlobName=payload_blob_name)
+
+    def _progress(processed: int, count: int) -> None:
+        _upsert_job_status(job_id, user_id, job_type, 'running',
+                           totalItems=count, processedItems=processed, payloadBlobName=payload_blob_name)
+
+    try:
+        done_names, errors = work(user_id, filenames, _progress)
+        failed_names = _error_names(errors)
+        extra: Dict[str, object] = {}
+        if failed_names:
+            blob = f'bulk-mutations/{user_id}/{job_id}.failed.json'
+            try:
+                upload_file_to_blob(
+                    BLOB_MERGE_PAYLOADS_CONTAINER, blob,
+                    json.dumps({'filenames': failed_names[:JOB_FAILED_ITEMS_MAX]}, separators=(',', ':')).encode('utf-8'),
+                    'application/json')
+                extra['failedItemsBlob'] = blob
+            except Exception:
+                app.logger.warning('Could not keep the failed list of %s', job_id, exc_info=True)
+        status = ('done' if not errors else 'partial' if done_names else 'failed')
+        if status == 'failed':
+            extra['errorCode'] = 'internal'
+            extra['error'] = f'No photo could be {noun}d'
+        result_key = 'restored' if job_type == 'photo_restore' else 'deleted'
+        _upsert_job_status(
+            job_id, user_id, job_type, status,
+            totalItems=total, processedItems=total, failedItems=len(errors),
+            result={result_key: len(done_names), 'errors': len(errors)}, **extra,
+        )
+        _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, payload_blob_name)
+    except Exception:
+        _upsert_job_status(job_id, user_id, job_type, 'failed', totalItems=total,
+                           error=f'Bulk photo {noun} failed', errorCode='internal')
+        raise
+
+
+def _enqueue_photo_soft_delete_job(user_id: str, filenames) -> Dict[str, object]:
+    return _enqueue_bulk_photo_job('photo_soft_delete', 'photo-delete', user_id, filenames, 'delete')
 
 
 def _run_photo_soft_delete_job(user_id: str, job_id: str, payload_blob_name: str) -> None:
-    if not payload_blob_name:
-        raise ValueError('bulk photo delete payload is missing')
-    raw = download_file_from_blob(BLOB_MERGE_PAYLOADS_CONTAINER, payload_blob_name)
-    payload = json.loads(raw.decode('utf-8'))
-    filenames = payload.get('filenames') if isinstance(payload, dict) else None
-    if not isinstance(filenames, list) or not filenames:
-        raise ValueError('bulk photo delete payload has no filenames')
-
-    _upsert_job_status(
-        job_id, user_id, 'photo_soft_delete', 'running',
-        totalItems=len(filenames), processedItems=0, payloadBlobName=payload_blob_name,
-    )
-
-    def _progress(processed: int, total: int) -> None:
-        _upsert_job_status(
-            job_id, user_id, 'photo_soft_delete', 'running',
-            totalItems=total, processedItems=processed, payloadBlobName=payload_blob_name,
-        )
-
-    try:
-        result = _soft_delete_photos_now(user_id, filenames, progress=_progress)
-        _upsert_job_status(
-            job_id, user_id, 'photo_soft_delete', 'done',
-            totalItems=len(filenames), processedItems=len(filenames), failedItems=len(result['errors']),
-            result={'deleted': len(result['deleted']), 'errors': len(result['errors'])},
-        )
-        _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, payload_blob_name)
-    except Exception:
-        _upsert_job_status(
-            job_id, user_id, 'photo_soft_delete', 'failed',
-            totalItems=len(filenames), error='Bulk photo delete failed', errorCode='internal',
-        )
-        raise
+    def work(uid, names, progress):
+        result = _soft_delete_photos_now(uid, names, progress=progress)
+        return list(result['deleted']), list(result['errors'])
+    _run_bulk_photo_job('photo_soft_delete', user_id, job_id, payload_blob_name, 'delete', work)
 
 
-def _enqueue_photo_hard_delete_job(user_id: str, filenames) -> Dict[str, str]:
-    """Persist a large filename list in Blob Storage and queue only its pointer.
-
-    Mirrors _enqueue_photo_soft_delete_job -- same payload-blob/queue/job-status
-    contract, different job type, used for the irreversible purge path.
-    """
-    job_id = f"photo-purge:{user_id}:{uuid.uuid4().hex}"
-    blob_name = f'bulk-mutations/{user_id}/{job_id}.json'
-    payload = json.dumps({'filenames': list(filenames)}, separators=(',', ':')).encode('utf-8')
-    try:
-        upload_file_to_blob(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name, payload, 'application/json')
-        _upsert_job_status(
-            job_id, user_id, 'photo_hard_delete', 'queued',
-            totalItems=len(filenames), processedItems=0, payloadBlobName=blob_name,
-        )
-        if library_ops_queue_client is None:
-            raise RuntimeError('library operations queue is unavailable')
-        library_ops_queue_client.send_message(json.dumps({
-            'type': 'photo_hard_delete',
-            'userId': user_id,
-            'user_id': user_id,
-            'jobId': job_id,
-            'payloadBlobName': blob_name,
-        }, separators=(',', ':')))
-        return {'status': 'queued', 'jobId': job_id}
-    except Exception:
-        app.logger.exception('Failed to queue bulk photo purge %s', job_id)
-        _upsert_job_status(job_id, user_id, 'photo_hard_delete', 'failed', error='Failed to queue photo purge', errorCode='queue_unavailable')
-        _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
-        return {'status': 'failed', 'jobId': job_id}
+def _enqueue_photo_hard_delete_job(user_id: str, filenames, scope: str = '') -> Dict[str, object]:
+    return _enqueue_bulk_photo_job('photo_hard_delete', 'photo-purge', user_id, filenames, 'purge', scope)
 
 
 def _run_photo_hard_delete_job(user_id: str, job_id: str, payload_blob_name: str) -> None:
-    if not payload_blob_name:
-        raise ValueError('bulk photo purge payload is missing')
-    raw = download_file_from_blob(BLOB_MERGE_PAYLOADS_CONTAINER, payload_blob_name)
-    payload = json.loads(raw.decode('utf-8'))
-    filenames = payload.get('filenames') if isinstance(payload, dict) else None
-    if not isinstance(filenames, list) or not filenames:
-        raise ValueError('bulk photo purge payload has no filenames')
-
-    _upsert_job_status(
-        job_id, user_id, 'photo_hard_delete', 'running',
-        totalItems=len(filenames), processedItems=0, payloadBlobName=payload_blob_name,
-    )
-
-    def _progress(processed: int, total: int) -> None:
-        _upsert_job_status(
-            job_id, user_id, 'photo_hard_delete', 'running',
-            totalItems=total, processedItems=processed, payloadBlobName=payload_blob_name,
-        )
-
-    try:
-        deleted, errors = _hard_delete_photos_now(user_id, filenames, progress=_progress)
-        _upsert_job_status(
-            job_id, user_id, 'photo_hard_delete', 'done',
-            totalItems=len(filenames), processedItems=len(filenames), failedItems=len(errors),
-            result={'deleted': len(deleted), 'errors': len(errors)},
-        )
-        _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, payload_blob_name)
-    except Exception:
-        _upsert_job_status(
-            job_id, user_id, 'photo_hard_delete', 'failed',
-            totalItems=len(filenames), error='Bulk photo purge failed', errorCode='internal',
-        )
-        raise
+    def work(uid, names, progress):
+        deleted, errors = _hard_delete_photos_now(uid, names, progress=progress)
+        return list(deleted), list(errors)
+    _run_bulk_photo_job('photo_hard_delete', user_id, job_id, payload_blob_name, 'purge', work)
 
 
-def _enqueue_photo_restore_job(user_id: str, filenames) -> Dict[str, str]:
-    """Same payload-blob/queue/job-status contract as _enqueue_photo_hard_delete_job, for a large restore."""
-    job_id = f"photo-restore:{user_id}:{uuid.uuid4().hex}"
-    blob_name = f'bulk-mutations/{user_id}/{job_id}.json'
-    payload = json.dumps({'filenames': list(filenames)}, separators=(',', ':')).encode('utf-8')
-    try:
-        upload_file_to_blob(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name, payload, 'application/json')
-        _upsert_job_status(
-            job_id, user_id, 'photo_restore', 'queued',
-            totalItems=len(filenames), processedItems=0, payloadBlobName=blob_name,
-        )
-        if library_ops_queue_client is None:
-            raise RuntimeError('library operations queue is unavailable')
-        library_ops_queue_client.send_message(json.dumps({
-            'type': 'photo_restore',
-            'userId': user_id,
-            'user_id': user_id,
-            'jobId': job_id,
-            'payloadBlobName': blob_name,
-        }, separators=(',', ':')))
-        return {'status': 'queued', 'jobId': job_id}
-    except Exception:
-        app.logger.exception('Failed to queue bulk photo restore %s', job_id)
-        _upsert_job_status(job_id, user_id, 'photo_restore', 'failed', error='Failed to queue photo restore')
-        _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
-        return {'status': 'failed', 'jobId': job_id}
+def _enqueue_photo_restore_job(user_id: str, filenames, scope: str = '') -> Dict[str, object]:
+    return _enqueue_bulk_photo_job('photo_restore', 'photo-restore', user_id, filenames, 'restore', scope)
 
 
 def _run_photo_restore_job(user_id: str, job_id: str, payload_blob_name: str) -> None:
-    if not payload_blob_name:
-        raise ValueError('bulk photo restore payload is missing')
-    raw = download_file_from_blob(BLOB_MERGE_PAYLOADS_CONTAINER, payload_blob_name)
-    payload = json.loads(raw.decode('utf-8'))
-    filenames = payload.get('filenames') if isinstance(payload, dict) else None
-    if not isinstance(filenames, list) or not filenames:
-        raise ValueError('bulk photo restore payload has no filenames')
+    def work(uid, names, progress):
+        result = _restore_photos_now(uid, names, reason='photo-restore-job', progress=progress)
+        return list(result['restored']), list(result['errors'])
+    _run_bulk_photo_job('photo_restore', user_id, job_id, payload_blob_name, 'restore', work)
 
-    def _status(state: str, processed: int, **extra) -> None:
-        _upsert_job_status(
-            job_id, user_id, 'photo_restore', state,
-            totalItems=len(filenames), processedItems=processed, payloadBlobName=payload_blob_name, **extra,
-        )
 
-    _status('running', 0)
+def _restore_photos_now(
+    user_id: str,
+    filenames,
+    *,
+    reason: str = 'photo-restore',
+    progress: Optional[Callable[[int, int], None]] = None,
+) -> Dict[str, object]:
+    """Restore photos from Recently Deleted. The request path and the worker both run this.
+
+    Rows restore a chunk at a time (`_restore_deleted_rows`). Faces and the derived indexes are
+    refreshed once at the end, so the cost does not grow with the number of chunks.
+    """
     from routes import photos as photo_routes
-    restored, errors = [], 0
-    try:
-        for start in range(0, len(filenames), RESTORE_CHUNK_SIZE):
-            chunk = filenames[start:start + RESTORE_CHUNK_SIZE]
-            outcomes = _restore_deleted_rows(user_id, chunk)
-            for name in chunk:
-                if outcomes.get(name) == 'restored':
-                    restored.append(name)
-                else:
-                    errors += 1
-            _status('running', min(start + len(chunk), len(filenames)))
-        # Faces, search/people index state and rebuild triggers once for the whole set, not per chunk.
-        if restored:
-            photo_routes._finish_restore(user_id, restored, 'photo-restore-job')
-        _upsert_job_status(
-            job_id, user_id, 'photo_restore', 'done',
-            totalItems=len(filenames), processedItems=len(filenames),
-            result={'restored': len(restored), 'errors': errors},
-        )
-        _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, payload_blob_name)
-    except Exception:
-        _upsert_job_status(
-            job_id, user_id, 'photo_restore', 'failed',
-            totalItems=len(filenames), error='Bulk photo restore failed',
-        )
-        raise
+    names = [str(name or '').strip() for name in filenames if str(name or '').strip()]
+    restored: List[str] = []
+    errors: List[str] = []
+    total = len(names)
+    rows_started = time.perf_counter()
+    for start in range(0, total, RESTORE_CHUNK_SIZE):
+        chunk = names[start:start + RESTORE_CHUNK_SIZE]
+        outcomes = _restore_deleted_rows(user_id, chunk)
+        for name in chunk:
+            outcome = outcomes.get(name, 'error')
+            if outcome == 'restored':
+                restored.append(name)
+            else:
+                errors.append(f"{name}: {'Not found' if outcome == 'not_found' else 'Could not restore'}")
+        if progress is not None:
+            progress(min(start + len(chunk), total), total)
+    timings = {'rows': round(time.perf_counter() - rows_started, 3)}
+    if restored:
+        timings.update(photo_routes._finish_restore(user_id, restored, reason))
+    return {'restored': restored, 'errors': errors, 'success': bool(restored), 'timings': timings}
 
 
 def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bool) -> Dict[str, int]:
@@ -18145,11 +18148,7 @@ def _handle_clustering_queue_payload(payload: Dict, job_id: str, user_id: str, j
 
     if job_type == 'photo_restore':
         try:
-            _run_photo_restore_job(
-                user_id,
-                job_id,
-                str(payload.get('payloadBlobName') or ''),
-            )
+            _run_photo_restore_job(user_id, job_id, str(payload.get('payloadBlobName') or ''))
         except Exception:
             worker_logger.exception('Bulk photo restore failed for %s', user_id)
             raise
