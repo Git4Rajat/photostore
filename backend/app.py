@@ -17498,9 +17498,13 @@ def _batch_remove_faces_for_filenames(user_id: str, names_set: set) -> set:
 
         with ThreadPoolExecutor(max_workers=DELETE_IO_CONCURRENCY) as executor:
             list(executor.map(_delete_filename_faces, generations))
+        # One face scan for every affected person. Without the shared snapshot each call reloads
+        # the summary (the writes above invalidated its cache), so a 40-photo purge chunk rescanned
+        # the whole face table once per person: 82 of its 99 s on a 5.5k-face library.
+        face_summary = _load_user_face_summary_by_id(user_id) if updated_people else None
         for person_id in updated_people:
             _renew_face_filename_mutations(user_id, generations)
-            _update_person_rep_embedding(user_id, person_id)
+            _update_person_rep_embedding(user_id, person_id, face_summary)
         for filename, generation in generations.items():
             _renew_face_filename_write(user_id, filename, generation)
             _finish_face_filename_write(user_id, filename, generation, [])
