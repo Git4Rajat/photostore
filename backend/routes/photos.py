@@ -1577,6 +1577,19 @@ def rate_multiple_photos():
     if not valid_names:
         return app.jsonify({'rated': rated, 'errors': errors, 'success': False})
 
+    if len(valid_names) > app.BULK_MUTATION_MAX_ITEMS:
+        return app.jsonify({
+            'error': f'Too many photos; maximum is {app.BULK_MUTATION_MAX_ITEMS}',
+            'success': False,
+        }), 413
+    if len(valid_names) >= app.PHOTO_METADATA_ASYNC_THRESHOLD:
+        queued = app._enqueue_photo_rate_job(user_id, valid_names, rating)
+        if queued.get('status') != 'queued':
+            return app.jsonify({'error': 'Could not queue the rating', **queued, 'success': False}), 503
+        return app.jsonify({
+            **queued, 'accepted': len(valid_names), 'rated': [], 'rating': rating, 'errors': errors, 'success': True,
+        }), 202
+
     with app.storage_utils_module.deferred_index_publication(user_id):
         outcomes = app._update_metadata_entities_batch(user_id, valid_names, {'rating': rating})
 
@@ -1622,6 +1635,20 @@ def set_capture_date_multiple():
     updated = []
     if not valid_names:
         return app.jsonify({'updated': updated, 'errors': errors, 'success': False})
+
+    if len(valid_names) > app.BULK_MUTATION_MAX_ITEMS:
+        return app.jsonify({
+            'error': f'Too many photos; maximum is {app.BULK_MUTATION_MAX_ITEMS}',
+            'success': False,
+        }), 413
+    if len(valid_names) >= app.PHOTO_METADATA_ASYNC_THRESHOLD:
+        queued = app._enqueue_photo_date_job(user_id, valid_names, stored)
+        if queued.get('status') != 'queued':
+            return app.jsonify({'error': 'Could not queue the date', **queued, 'success': False}), 503
+        return app.jsonify({
+            **queued, 'accepted': len(valid_names), 'updated': [], 'date': stored or None, 'errors': errors,
+            'success': True,
+        }), 202
 
     # One transaction per group of rows, and one index publication for the request (see
     # app._update_metadata_entities_batch and storage_utils.deferred_index_publication).

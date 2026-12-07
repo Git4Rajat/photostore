@@ -91,3 +91,22 @@ All three share the bulk runner. The queued item is a person id, a face id, or o
   the active job read.
 - A single merge, a single delete, and the suggestion pairs below the limits stay in the request.
 - `POST /api/people/assign-unclustered` already queues a `people_recluster` job. It has no change.
+
+## Rate and date jobs
+
+`photo_rate` and `photo_set_date` use the bulk runner. A request for `PHOTO_METADATA_ASYNC_THRESHOLD`
+(500) photos or more queues. Below it, the request runs the write and answers `200`. A bad rating or
+date answers `400` before anything queues. The job writes `PHOTO_METADATA_JOB_CHUNK` (500) photos at a
+time, refreshes the index after each chunk, and reports progress.
+
+- The same photos with the same value join the active job. The same photos with a different value are
+  a new job.
+- One rate or date job runs at a time for a library, oldest first (`submittedAt`), so the last request
+  wins. A job that must wait goes back to the queue for 30 s, stays `queued`, and refreshes its row.
+  After 720 waits (6 hours) it fails. A dead earlier job (row not written for the stale limit) does not
+  block.
+- A small rate or date that runs in the request does not wait for a queued job. If the same photo gets
+  a small edit while a large job runs, the large job can write over it.
+- The job keeps the names of failed photos in a blob (`hasFailedList`). The browser keeps the edits
+  pending while the job runs and rolls back only the failed photos.
+- A new job type that reaches an old worker goes back to the queue. Deploy the worker first.
