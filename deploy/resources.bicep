@@ -96,6 +96,8 @@ param waveClusterBaselineShadowEnabled bool = false
 param waveClusterBaselineCarryForwardEnabled bool = true
 @description('Acknowledge merge, undo, delete, rate and set-date edits from memory and apply them in the background (WRITE_BEHIND_ENABLED; the code default stays off). Covers merge, undo, delete, rate, set-date, like and label. An edit accepted but not yet applied is lost if the replica is killed, and a failure after the acknowledgement is only logged. On by default in the template.')
 param writeBehindEnabled bool = true
+@description('Send short queued jobs (restore, delete, rate, set-date, album add, within the 120 s job budget) to the core lane, a consumer thread inside core, instead of the cluster app (CORE_LANE_ENABLED; the code default stays off). The consumer always runs and drains the queue, so switching this off strands nothing. See docs/job-size-policy.md.')
+param coreLaneEnabled bool = false
 @description('Seconds a closed upload intake stays open to the next selection of the chain, and how long Vision release waits for it (WAVE_COALESCE_HOLD_SECONDS). Several selections inside the hold share one wave, so cluster and index pay their per-wave setup once. 0 = one wave per closed intake. Default 90: matches the code default, so a template deploy changes nothing.')
 @minValue(0)
 @maxValue(3600)
@@ -666,6 +668,7 @@ var backendEnv = [
   { name: 'WAVE_CLUSTER_BASELINE_SHADOW_ENABLED', value: waveClusterBaselineShadowEnabled ? 'true' : 'false' }
   { name: 'WAVE_CLUSTER_BASELINE_CARRY_FORWARD_ENABLED', value: waveClusterBaselineCarryForwardEnabled ? 'true' : 'false' }
   { name: 'WRITE_BEHIND_ENABLED', value: writeBehindEnabled ? 'true' : 'false' }
+  { name: 'CORE_LANE_ENABLED', value: coreLaneEnabled ? 'true' : 'false' }
   { name: 'WAVE_COALESCE_HOLD_SECONDS', value: string(waveCoalesceHoldSeconds) }
   { name: 'WAVE_COALESCE_MAX_FILES', value: string(waveCoalesceMaxFiles) }
   { name: 'WAVE_COALESCE_MAX_SECONDS', value: string(waveCoalesceMaxSeconds) }
@@ -987,6 +990,9 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
       ])
     }
     template: {
+      // A scale-down or a gunicorn recycle must let the core lane finish the chunk in hand (up to 30 s) and the
+      // write-behind drain (up to 20 s) inside gunicorn's 60 s graceful timeout. The platform default is 30 s.
+      terminationGracePeriodSeconds: 90
       revisionSuffix: deployRevisionTag
       containers: [
         {
@@ -1256,6 +1262,23 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
               metadata: {
                 concurrentRequests: '4'
               }
+            }
+          }
+          {
+            // The core lane queue (see core_lane.py). Every producer is a core request, so core is awake when a
+            // message is sent; this rule keeps a replica up for a job that outlasts the cooldown and adds
+            // replicas for a backlog. Three messages per replica: a new replica needs about 25 s to start and
+            // serves nothing meanwhile. 'all' counts messages being worked on, so a running job is not scaled in.
+            name: 'core-lane-queue'
+            custom: {
+              type: 'azure-queue'
+              metadata: {
+                accountName: storageAccountName
+                queueName: 'photostore-core-lane'
+                queueLength: '3'
+                queueLengthStrategy: 'all'
+              }
+              identity: 'system'
             }
           }
         ]
