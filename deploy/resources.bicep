@@ -200,7 +200,7 @@ param enableLogAnalytics bool = false
 @description('Serve shared albums from a static snapshot on the storage account first. Requires the storage static website to be enabled (deploy/enable-share-snapshot.sh).')
 param enableShareSnapshot bool = true
 
-@description('Enable a blob lifecycle policy that auto-tiers full-resolution originals ("images/" container) and cached previews ("thumbnails/preview/") down to Cool then Cold as they go unviewed, to cut storage cost on libraries that mostly hold older, rarely-opened photos. Keyed off last-access time (not upload date), so a photo someone keeps revisiting stays Hot. Small thumbnails and album covers are deliberately excluded -- they are read on every gallery/album page load, so the per-operation cost of a cooler tier would outweigh the storage savings.')
+@description('Enable a blob lifecycle policy that auto-tiers full-resolution originals ("images/" container) and cached and server-published previews ("thumbnails/preview/", "thumbnails/derived/v1/") down to Cool then Cold as they go unviewed, to cut storage cost on libraries that mostly hold older, rarely-opened photos. Keyed off last-access time (not upload date), so a photo someone keeps revisiting stays Hot. Small thumbnails and album covers are deliberately excluded -- they are read on every gallery/album page load, so the per-operation cost of a cooler tier would outweigh the storage savings.')
 param enableBlobLifecycleManagement bool = true
 
 @description('Days with no read access before an original/preview blob tiers Hot -> Cool.')
@@ -538,6 +538,33 @@ resource blobLifecyclePolicy 'Microsoft.Storage/storageAccounts/managementPolici
             filters: {
               blobTypes: [ 'blockBlob' ]
               prefixMatch: [ 'thumbnails/preview/' ]
+            }
+            actions: {
+              baseBlob: {
+                tierToCool: { daysAfterLastAccessTimeGreaterThan: blobCoolAfterDays }
+                tierToCold: { daysAfterLastAccessTimeGreaterThan: blobColdAfterDays }
+              }
+            }
+          }
+        }
+        // Server-published derivatives are named
+        // thumbnails/derived/v1/<scope>/<key>/<kind>/<hash>.jpg (processing_artifacts.py),
+        // where <scope>/<key> are hashes, so `<kind>` (preview vs thumbnail) is a
+        // middle segment that prefixMatch cannot target. The narrowest usable prefix
+        // therefore also covers derived thumbnails (~2.6 KB each, <1% of the bytes).
+        // That is acceptable: tiering keys off last access, so a thumbnail that is
+        // still rendered stays Hot, and one idle for blobCoolAfterDays is by
+        // definition not on the gallery's hot path. Blob index tags were rejected:
+        // they would need a write-time code change and could not tier the existing
+        // derived previews (already written untagged).
+        {
+          name: 'ageOutDerivedPreviews'
+          enabled: true
+          type: 'Lifecycle'
+          definition: {
+            filters: {
+              blobTypes: [ 'blockBlob' ]
+              prefixMatch: [ 'thumbnails/derived/v1/' ]
             }
             actions: {
               baseBlob: {

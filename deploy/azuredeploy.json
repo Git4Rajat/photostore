@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.37.4.10188",
-      "templateHash": "467794449590445315"
+      "templateHash": "15374660591329771622"
     }
   },
   "parameters": {
@@ -596,7 +596,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.37.4.10188",
-              "templateHash": "15033829777442361661"
+              "templateHash": "2796771399583729565"
             }
           },
           "parameters": {
@@ -997,7 +997,7 @@
               "type": "bool",
               "defaultValue": true,
               "metadata": {
-                "description": "Enable a blob lifecycle policy that auto-tiers full-resolution originals (\"images/\" container) and cached previews (\"thumbnails/preview/\") down to Cool then Cold as they go unviewed, to cut storage cost on libraries that mostly hold older, rarely-opened photos. Keyed off last-access time (not upload date), so a photo someone keeps revisiting stays Hot. Small thumbnails and album covers are deliberately excluded -- they are read on every gallery/album page load, so the per-operation cost of a cooler tier would outweigh the storage savings."
+                "description": "Enable a blob lifecycle policy that auto-tiers full-resolution originals (\"images/\" container) and cached and server-published previews (\"thumbnails/preview/\", \"thumbnails/derived/v1/\") down to Cool then Cold as they go unviewed, to cut storage cost on libraries that mostly hold older, rarely-opened photos. Keyed off last-access time (not upload date), so a photo someone keeps revisiting stays Hot. Small thumbnails and album covers are deliberately excluded -- they are read on every gallery/album page load, so the per-operation cost of a cooler tier would outweigh the storage savings."
               }
             },
             "blobCoolAfterDays": {
@@ -1363,6 +1363,31 @@
                           ],
                           "prefixMatch": [
                             "thumbnails/preview/"
+                          ]
+                        },
+                        "actions": {
+                          "baseBlob": {
+                            "tierToCool": {
+                              "daysAfterLastAccessTimeGreaterThan": "[parameters('blobCoolAfterDays')]"
+                            },
+                            "tierToCold": {
+                              "daysAfterLastAccessTimeGreaterThan": "[parameters('blobColdAfterDays')]"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "name": "ageOutDerivedPreviews",
+                      "enabled": true,
+                      "type": "Lifecycle",
+                      "definition": {
+                        "filters": {
+                          "blobTypes": [
+                            "blockBlob"
+                          ],
+                          "prefixMatch": [
+                            "thumbnails/derived/v1/"
                           ]
                         },
                         "actions": {
