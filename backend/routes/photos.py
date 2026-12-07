@@ -1397,6 +1397,12 @@ def restore_trashed_photos():
     if not valid_names:
         return app.jsonify({'restored': restored, 'errors': errors, 'success': False})
 
+    if len(valid_names) >= min(app.BULK_MUTATION_ASYNC_THRESHOLD, app.RESTORE_ASYNC_THRESHOLD):
+        queued = app._enqueue_photo_restore_job(user_id, valid_names)
+        if queued.get('status') != 'queued':
+            return app.jsonify({'error': 'Could not queue photo restore', **queued, 'success': False}), 503
+        return app.jsonify({**queued, 'accepted': len(valid_names), 'restored': [], 'errors': errors, 'success': True}), 202
+
     _rows_started = app.time.perf_counter()
     outcomes = app._restore_deleted_rows(user_id, valid_names)
     app.app.logger.info('restore rows photos=%d elapsed=%.3fs', len(valid_names), app.time.perf_counter() - _rows_started)
@@ -1427,6 +1433,12 @@ def restore_all_trashed_photos():
 
     trashed_names = [e['RowKey'] for e in app._trash_index_entries(user_id)]
     trashed_names = [name for name in trashed_names if name]
+
+    if len(trashed_names) >= min(app.BULK_MUTATION_ASYNC_THRESHOLD, app.RESTORE_ASYNC_THRESHOLD):
+        queued = app._enqueue_photo_restore_job(user_id, trashed_names)
+        if queued.get('status') != 'queued':
+            return app.jsonify({'error': 'Could not queue photo restore', **queued, 'success': False}), 503
+        return app.jsonify({**queued, 'accepted': len(trashed_names), 'restored': [], 'errors': [], 'success': True}), 202
 
     restored = []
     errors: app.List[str] = []

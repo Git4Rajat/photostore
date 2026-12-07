@@ -667,6 +667,10 @@ DELETE_IO_CONCURRENCY = int(os.getenv('DELETE_IO_CONCURRENCY', '16'))
 # A purge of this many photos or more runs as the queued job, so the request answers before the ingress timeout.
 PURGE_ASYNC_THRESHOLD = max(1, int(os.getenv('PURGE_ASYNC_THRESHOLD', '100')))
 HARD_DELETE_CHUNK_SIZE = max(1, int(os.getenv('HARD_DELETE_CHUNK_SIZE', '40')))
+# Restore takes about 0.1 s per photo (2,348 photos took over the 240 s ingress limit and answered 504 after the
+# server had finished). A restore of this many photos or more runs as the queued job.
+RESTORE_ASYNC_THRESHOLD = max(1, int(os.getenv('RESTORE_ASYNC_THRESHOLD', '500')))
+RESTORE_CHUNK_SIZE = max(1, int(os.getenv('RESTORE_CHUNK_SIZE', '200')))
 # Clean library runs its own bulk wipe (library_clean.py, docs/library-clean-dedicated.md); 'legacy' keeps
 # the old per-photo path for one release as a rollback.
 LIBRARY_CLEAN_ENGINE = os.getenv('LIBRARY_CLEAN_ENGINE', 'dedicated').strip().lower()
@@ -4094,6 +4098,14 @@ def _humanize_job(row: Dict) -> Dict:
             message = f"{_plural(count, 'photo')} moved to Recently Deleted."
         elif status == 'failed':
             title = 'Could not finish deleting photos'
+    elif job_type == 'photo_restore':
+        kind = 'bulk_mutation'
+        count = int(result.get('restored') or row.get('totalItems') or 0)
+        if status == 'done':
+            title = 'Photos restored'
+            message = f"{_plural(count, 'photo')} restored from Recently Deleted."
+        elif status == 'failed':
+            title = 'Could not finish restoring photos'
     elif job_type == 'photo_hard_delete':
         kind = 'bulk_mutation'
         count = int(result.get('deleted') or row.get('totalItems') or 0)
@@ -16416,6 +16428,79 @@ def _run_photo_hard_delete_job(user_id: str, job_id: str, payload_blob_name: str
         raise
 
 
+def _enqueue_photo_restore_job(user_id: str, filenames) -> Dict[str, str]:
+    """Same payload-blob/queue/job-status contract as _enqueue_photo_hard_delete_job, for a large restore."""
+    job_id = f"photo-restore:{user_id}:{uuid.uuid4().hex}"
+    blob_name = f'bulk-mutations/{user_id}/{job_id}.json'
+    payload = json.dumps({'filenames': list(filenames)}, separators=(',', ':')).encode('utf-8')
+    try:
+        upload_file_to_blob(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name, payload, 'application/json')
+        _upsert_job_status(
+            job_id, user_id, 'photo_restore', 'queued',
+            totalItems=len(filenames), processedItems=0, payloadBlobName=blob_name,
+        )
+        if library_ops_queue_client is None:
+            raise RuntimeError('library operations queue is unavailable')
+        library_ops_queue_client.send_message(json.dumps({
+            'type': 'photo_restore',
+            'userId': user_id,
+            'user_id': user_id,
+            'jobId': job_id,
+            'payloadBlobName': blob_name,
+        }, separators=(',', ':')))
+        return {'status': 'queued', 'jobId': job_id}
+    except Exception:
+        app.logger.exception('Failed to queue bulk photo restore %s', job_id)
+        _upsert_job_status(job_id, user_id, 'photo_restore', 'failed', error='Failed to queue photo restore')
+        _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
+        return {'status': 'failed', 'jobId': job_id}
+
+
+def _run_photo_restore_job(user_id: str, job_id: str, payload_blob_name: str) -> None:
+    if not payload_blob_name:
+        raise ValueError('bulk photo restore payload is missing')
+    raw = download_file_from_blob(BLOB_MERGE_PAYLOADS_CONTAINER, payload_blob_name)
+    payload = json.loads(raw.decode('utf-8'))
+    filenames = payload.get('filenames') if isinstance(payload, dict) else None
+    if not isinstance(filenames, list) or not filenames:
+        raise ValueError('bulk photo restore payload has no filenames')
+
+    def _status(state: str, processed: int, **extra) -> None:
+        _upsert_job_status(
+            job_id, user_id, 'photo_restore', state,
+            totalItems=len(filenames), processedItems=processed, payloadBlobName=payload_blob_name, **extra,
+        )
+
+    _status('running', 0)
+    from routes import photos as photo_routes
+    restored, errors = [], 0
+    try:
+        for start in range(0, len(filenames), RESTORE_CHUNK_SIZE):
+            chunk = filenames[start:start + RESTORE_CHUNK_SIZE]
+            outcomes = _restore_deleted_rows(user_id, chunk)
+            for name in chunk:
+                if outcomes.get(name) == 'restored':
+                    restored.append(name)
+                else:
+                    errors += 1
+            _status('running', min(start + len(chunk), len(filenames)))
+        # Faces, search/people index state and rebuild triggers once for the whole set, not per chunk.
+        if restored:
+            photo_routes._finish_restore(user_id, restored, 'photo-restore-job')
+        _upsert_job_status(
+            job_id, user_id, 'photo_restore', 'done',
+            totalItems=len(filenames), processedItems=len(filenames),
+            result={'restored': len(restored), 'errors': errors},
+        )
+        _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, payload_blob_name)
+    except Exception:
+        _upsert_job_status(
+            job_id, user_id, 'photo_restore', 'failed',
+            totalItems=len(filenames), error='Bulk photo restore failed',
+        )
+        raise
+
+
 def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bool) -> Dict[str, int]:
     """Hide/show a soft-deleted photo's faces from derived People views without
     destroying the face/person assignment, so restore can make them visible
@@ -17965,6 +18050,18 @@ def _handle_clustering_queue_payload(payload: Dict, job_id: str, user_id: str, j
             )
         except Exception:
             worker_logger.exception('Bulk photo delete failed for %s', user_id)
+            raise
+        return
+
+    if job_type == 'photo_restore':
+        try:
+            _run_photo_restore_job(
+                user_id,
+                job_id,
+                str(payload.get('payloadBlobName') or ''),
+            )
+        except Exception:
+            worker_logger.exception('Bulk photo restore failed for %s', user_id)
             raise
         return
 
