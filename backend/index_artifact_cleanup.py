@@ -13,7 +13,7 @@ ETags fence deletion of changed bytes, NOT replacement of a manifest pointer.
 Grace applies to BOTH bytes and the last pointer update (retirement time): an
 old blob freshly retired may still have readers. Readers must finish within
 the configured grace; an indefinitely paused reader needs its own reservation.
-Tag embeddings use min(configured grace, 1 h); see SHORT_GRACE_SECONDS.
+Tag embeddings and lexical artifacts use min(configured grace, 1 h); see SHORT_GRACE_SECONDS.
 """
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -37,7 +37,7 @@ MAX_REFERENCES = 128
 # request, so the 24 h default would keep every generation of the last day and,
 # because the manifest is rewritten inside it, defer the whole kind. The
 # sidecar is only read by publishers under the catalog lock.
-SHORT_GRACE_SECONDS = {'tag_embedding': 60 * 60}
+SHORT_GRACE_SECONDS = {'tag_embedding': 60 * 60, 'lexical_artifact': 60 * 60}
 
 
 class CleanupDeferred(RuntimeError):
