@@ -6,16 +6,22 @@ before a full build; immutable copies preserve exactly what a receipt covers.
 """
 import hashlib
 import json
+import logging
 import tempfile
+import time
 
 from azure.core import MatchConditions
-from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
+from azure.core.exceptions import ResourceExistsError, ResourceModifiedError, ResourceNotFoundError
 
 import index_updates
 from execution_lease import guard_operations
 from index_publication import guarded_publication, serialize_catalog
 from upload_waves import digest
 
+_LOGGER = logging.getLogger(__name__)
+# Server-side copies of a multi-GB artifact normally finish in seconds; bound the wait.
+SERVER_COPY_TIMEOUT_SECONDS = 300
+SERVER_COPY_POLL_SECONDS = 1
 ACCEPTED_SCOPES = ('sort', 'access', 'people', 'albums', 'search', 'vector', 'people_embedding', 'dedup')
 # New waves no longer require the (unread) photo-vector artifact; obligations
 # recorded earlier by in-flight waves still verify/publish via ACCEPTED_SCOPES.
@@ -91,6 +97,9 @@ class CatalogPublisher:
         props = source.get_blob_properties()
         if str(props.etag) != version:
             raise RuntimeError('Published artifact changed before receipt capture')
+        copied = self._server_copy(source, props, container, name, version, obligation)
+        if copied is not None:
+            return copied
         content = hashlib.sha256()
         with tempfile.TemporaryFile() as data:
             for chunk in source.download_blob(etag=props.etag, match_condition=MatchConditions.IfNotModified,
@@ -110,14 +119,60 @@ class CatalogPublisher:
                 raise RuntimeError('Immutable publication generation differs')
         return dict(container=container, blob=target, etag=str(published.etag), sha256=sha, size=size)
 
+    def _server_copy(self, source, props, container, name, version, obligation):
+        """Copy inside the storage account without moving the bytes through this worker.
+
+        The copy is conditional on the exact source ETag, so it holds precisely the bytes
+        a receipt covers; that ETag (not a content hash) names and identifies the copy.
+        Returns None to fall back to the streaming copy on any failure."""
+        target = ('wave-projections/'+digest(self.store.library)+'/'+obligation+'/'
+                  +digest([container,name])+'/e-'+digest(version))
+        client = self.raw(container,target)
+        def fall_back(error):
+            _LOGGER.warning('Server-side projection copy failed for %s/%s; streaming instead', container, name, exc_info=error)
+            try:
+                client.delete_blob()
+            except Exception:
+                pass
+        self.check()
+        try:
+            client.start_copy_from_url(source.url, metadata={'sourceEtag':version}, source_if_match=version,
+                                       if_none_match='*')
+        except (ResourceExistsError, ResourceModifiedError):
+            pass  # An earlier attempt already created this exact-ETag copy; verify it below.
+        except Exception as error:
+            fall_back(error)
+            return None
+        deadline = time.monotonic()+SERVER_COPY_TIMEOUT_SECONDS
+        while True:
+            self.check()
+            try:
+                published = client.get_blob_properties()
+                status = getattr(published.copy, 'status', None)
+                if status not in (None, 'success', 'pending') or (status == 'pending' and time.monotonic() > deadline):
+                    raise RuntimeError(f'Server-side copy {status}')
+                if status == 'pending':
+                    time.sleep(SERVER_COPY_POLL_SECONDS)
+                    continue
+                if (published.size != props.size or (published.metadata or {}).get('sourceEtag') != version
+                        or str(source.get_blob_properties().etag) != version):
+                    raise RuntimeError('Server-side copy differs from its source')
+            except Exception as error:
+                fall_back(error)
+                return None
+            break
+        return dict(container=container, blob=target, etag=str(published.etag), sourceEtag=version, size=props.size)
+
     def _verify(self, proof):
         if proof.get('libraryId') != self.store.library or proof.get('waveId') != self.wave_id:
             raise ValueError('Publication proof scope mismatch')
         for output in proof['outputs']:
             self.check()
             props = self.raw(output['container'],output['blob']).get_blob_properties()
+            stored = props.metadata or {}
             if (str(props.etag) != output['etag'] or props.size != output['size']
-                    or props.metadata.get('sha256') != output['sha256']):
+                    or (stored.get('sha256') != output['sha256'] if 'sha256' in output
+                        else stored.get('sourceEtag') != output.get('sourceEtag'))):
                 raise RuntimeError('Publication generation missing or changed')
 
     def verify(self, scope, obligation):
