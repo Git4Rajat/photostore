@@ -11,6 +11,8 @@ export interface IndexPushOptions {
     onProcessing?: () => void;
     // A step or stage change of a wave's progress bar; advisory, the summary read is authoritative.
     onProgress?: (message: { waveId: string; stage: string; step?: number | null; etaSeconds?: number | null }) => void;
+    // "A queued job ended": the listener reads the job by id, the push carries no result.
+    onJob?: (message: { jobId: string; status: string }) => void;
     // Whether the socket is up, so pollers can slow down while it is and speed back up when it is not.
     onConnection?: (connected: boolean) => void;
 }
@@ -67,6 +69,7 @@ export const startIndexReadyPush = (ready: () => void, options: IndexPushOptions
                     if (message.type === 'index-ready') ready();
                     else if (message.type === 'processing') options.onProcessing?.();
                     else if (message.type === 'processing-progress') options.onProgress?.(message);
+                    else if (message.type === 'job') options.onJob?.(message);
                 } catch { /* Ignore malformed or non-index messages. */ }
             };
             connection.onerror = () => connection.close();

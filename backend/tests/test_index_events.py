@@ -98,3 +98,93 @@ def test_processing_push_stops_at_the_daily_budget(monkeypatch):
     for index in range(20):
         index_events.publish_processing('A', f'wave-{index}')
     assert len(sent) == 3
+
+
+def test_job_push_names_the_job_and_its_end_state(monkeypatch):
+    sent = _capture(monkeypatch)
+    index_events._job_budget.update(day=None, used=0)
+    assert index_events.publish_job('A', 'job-1', 'partial') is True
+    assert sent == [(('A', 'job', 'job-1'), {'type': 'job', 'libraryId': 'A', 'jobId': 'job-1', 'status': 'partial'})]
+
+
+def test_job_push_is_disabled_without_an_endpoint(monkeypatch):
+    monkeypatch.delenv('INDEX_EVENTS_ENDPOINT', raising=False)
+    assert index_events.publish_job('A', 'job-1', 'done') is False
+
+
+def test_job_push_coalesces_per_job_and_stops_at_its_own_budget(monkeypatch):
+    monkeypatch.setenv('INDEX_EVENTS_ENDPOINT', 'https://service')
+    monkeypatch.setattr(index_events, '_running', True)  # keep the flush thread from starting
+    index_events._pending.clear()
+    index_events._job_budget.update(day=None, used=0)
+    monkeypatch.setattr(index_events, 'JOB_DAILY_BUDGET', 2)
+    for _ in range(4):
+        index_events.publish_job('A', 'job-1', 'done')
+    assert index_events._job_budget['used'] == 1  # one job, one share
+    assert index_events.publish_job('A', 'job-2', 'done') is True
+    assert index_events.publish_job('A', 'job-3', 'done') is False
+    # The job share leaves the processing and progress shares alone.
+    assert index_events._budget['used'] == 0 and index_events._progress['used'] == 0
+    index_events._pending.clear()
+
+
+def _job_pushes(monkeypatch):
+    pushed = []
+    monkeypatch.setattr(index_events, 'publish_job', lambda library, job_id, status: pushed.append((library, job_id, status)))
+    return pushed
+
+
+@pytest.mark.parametrize('status', ['done', 'partial', 'failed'])
+def test_a_job_end_is_pushed_to_its_library(monkeypatch, status):
+    from tests.fakes import FakeTable
+    monkeypatch.setattr(app, 'jobs_table_client', FakeTable())
+    pushed = _job_pushes(monkeypatch)
+    app._upsert_job_status('job-1', 'lib', 'photo_soft_delete', status)
+    assert pushed == [('lib', 'job-1', status)]
+
+
+@pytest.mark.parametrize('status', ['queued', 'running'])
+def test_a_job_that_is_still_open_pushes_nothing(monkeypatch, status):
+    from tests.fakes import FakeTable
+    monkeypatch.setattr(app, 'jobs_table_client', FakeTable())
+    pushed = _job_pushes(monkeypatch)
+    app._upsert_job_status('job-1', 'lib', 'photo_soft_delete', status)
+    assert pushed == []
+
+
+@pytest.mark.parametrize('job_type', ['ipwork', 'index_build', 'upload_wave', 'media_preview'])
+def test_jobs_with_their_own_signal_push_nothing(monkeypatch, job_type):
+    from tests.fakes import FakeTable
+    monkeypatch.setattr(app, 'jobs_table_client', FakeTable())
+    pushed = _job_pushes(monkeypatch)
+    app._upsert_job_status('job-1', 'lib', job_type, 'done')
+    assert pushed == []
+
+
+def test_a_library_job_pushes_to_the_library_not_the_account(monkeypatch):
+    from tests.fakes import FakeTable
+    monkeypatch.setattr(app, 'jobs_table_client', FakeTable())
+    pushed = _job_pushes(monkeypatch)
+    app._upsert_job_status('clean-1', 'account-7', 'library_clean', 'done', libraryId='lib-9')
+    assert pushed == [('lib-9', 'clean-1', 'done')]
+
+
+def test_a_failed_push_does_not_fail_the_job_write(monkeypatch):
+    from tests.fakes import FakeTable
+    table = FakeTable()
+    monkeypatch.setattr(app, 'jobs_table_client', table)
+    monkeypatch.setattr(index_events, 'publish_job', Mock(side_effect=OSError('offline')))
+    app._upsert_job_status('job-1', 'lib', 'photo_soft_delete', 'done')
+    assert table.rows[('lib', 'job-1')]['status'] == 'done'
+
+
+def test_a_dead_job_failed_on_read_is_pushed(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from tests.fakes import FakeTable
+    table = FakeTable()
+    monkeypatch.setattr(app, 'jobs_table_client', table)
+    pushed = _job_pushes(monkeypatch)
+    old = (datetime.now(timezone.utc) - timedelta(minutes=app.CLUSTERING_ACTIVE_JOB_STALE_MINUTES + 5)).isoformat()
+    row = {'PartitionKey': 'lib', 'RowKey': 'j', 'jobId': 'j', 'jobType': 'photo_soft_delete', 'status': 'running', 'updatedAt': old}
+    assert app._expire_if_stale('lib', row) is True
+    assert pushed == [('lib', 'j', 'failed')]

@@ -10,6 +10,7 @@ import { waveLiveEnabled, waveShadowEnabled } from '../services/uploadWaveClient
 import { bindWaveChild, declareWaveSelection, retryWaveOperation, pruneStaleWaveOperations, sameWaveLineage, waveParentFor } from '../services/uploadWaveOperations';
 import { hasPendingEdits } from '../services/pendingEdits';
 import { startIndexReadyPush } from '../services/indexReadyPush';
+import { nudgeJobs, setJobPushLive } from '../services/jobTracker';
 import { reportIndexBuilding } from '../services/indexBuilding';
 import { preloadLocalIndexes } from '../services/preloadLocalIndexes';
 import { startMediaTokenAutoRefresh } from '../services/mediaToken';
@@ -1186,8 +1187,10 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     useEffect(() => startIndexReadyPush(() => scheduleDataRefresh(0), {
         onProcessing: () => { processingNudgeRef.current?.(); signalProcessing(); },
         onProgress: () => signalProcessing(),
+        onJob: () => nudgeJobs(),
         onConnection: (connected) => {
             indexPushLiveRef.current = connected;
+            setJobPushLive(connected);
             setProcessingPushLive(connected);
             // Coming up may follow a missed advisory: read the summary once.
             if (connected) processingNudgeRef.current?.();

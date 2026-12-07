@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
     get: vi.fn(), post: vi.fn(), index: vi.fn(), token: vi.fn(),
     albumsIndex: vi.fn(),
-    labelPerson: vi.fn(), poll: vi.fn(), postTools: vi.fn(), findFaces: vi.fn(),
+    labelPerson: vi.fn(), poll: vi.fn(), track: vi.fn(), postTools: vi.fn(), findFaces: vi.fn(),
 }));
 vi.mock('../../services/apiClient', () => ({ get: mocks.get, post: mocks.post, postTools: mocks.postTools }));
 vi.mock('../../services/localSortIndex', () => ({
@@ -24,6 +24,7 @@ vi.mock('../../services/thumbnailAccessCache', () => ({ resolveThumbnailAccessUr
 vi.mock('../../services/localAlbumsIndex', () => ({ getLocalAlbumsIndex: mocks.albumsIndex, invalidateLocalAlbumsIndex: vi.fn() }));
 vi.mock('../../services/localPeopleIndex', () => ({ invalidateLocalPeopleIndex: vi.fn() }));
 vi.mock('../../services/jobNotifications', () => ({ requestJobPoll: mocks.poll }));
+vi.mock('../../services/jobTracker', () => ({ trackJob: mocks.track }));
 
 import { __resetPendingEditsForTests, beginPendingEdit, confirmPendingEdit, rollbackPendingEdit, pendingEditScope } from '../../services/pendingEdits';
 import { AlbumsPage } from './pages/AlbumsPage';
@@ -56,6 +57,7 @@ describe('index-backed gallery', () => {
         mocks.albumsIndex.mockReset().mockResolvedValue([]);
         mocks.labelPerson.mockReset().mockResolvedValue({ success: true });
         mocks.poll.mockReset();
+        mocks.track.mockReset();
         mocks.postTools.mockReset().mockRejectedValue(new Error('Source unavailable'));
     });
     afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -74,6 +76,25 @@ describe('index-backed gallery', () => {
         expect(store.selection).toEqual([]);
     });
 
+    it.each([
+        ['done', { status: 'done', failedItems: 0 }, 'Deleted 2 items', false],
+        ['failed', { status: 'failed', failedItems: 0 }, 'Couldn’t delete photos', true],
+        ['partial', { status: 'partial', failedItems: 1 }, 'Deleted 1 of 2 items; 1 couldn’t be deleted', false],
+    ])('a queued delete is followed by the job tracker and reports its end (%s)', async (_case, view, message, rolledBack) => {
+        mocks.post.mockImplementation(async (path: string) => (path === '/photos/delete' ? { status: 'queued', jobId: 'job-1' } : { photos: [] }));
+        render(<StoreProvider><Probe /></StoreProvider>);
+        await waitFor(() => expect(store.photosLoading).toBe(false));
+        await act(async () => { store.deletePhotos(['p1.jpg', 'p2.jpg']); });
+        await waitFor(() => expect(mocks.track).toHaveBeenCalledTimes(1));
+        expect(mocks.track).toHaveBeenCalledWith('job-1', expect.objectContaining({ label: 'Deleting 2 items…' }));
+        expect(mocks.poll).not.toHaveBeenCalled();
+        act(() => { mocks.track.mock.calls[0][1].onSettled(view); });
+        const messages = store.toasts.map((t) => t.message);
+        if (rolledBack) expect(store.photos.some((p) => p.id === 'p1.jpg')).toBe(true);
+        if (_case === 'failed') expect(messages).not.toContain('Deleted 2 items');
+        else expect(messages).toContain(message);
+    });
+
     it('deleting a selection ends select mode and the toast offers no Undo', async () => {
         mocks.post.mockImplementation(async (path: string, data: {filenames?: string[]}) => (
             path === '/photos/delete' ? { deleted: data.filenames || [] } : { photos: [] }
@@ -89,7 +110,7 @@ describe('index-backed gallery', () => {
     });
 
     it.each([
-        ['queued on the worker', () => Promise.resolve({ success: true, queued: true }), 'Looking for more faces. You’ll get a notification when it’s done.', true],
+        ['queued on the worker', () => Promise.resolve({ success: true, queued: true, propagateJobId: 'job-9' }), 'Looking for more faces. You’ll get a notification when it’s done.', true],
         ['run inline', () => Promise.resolve({ success: true, queued: false, autoAssignedFaces: 3 }), 'Added 3 matching faces', false],
         ['too few faces', () => Promise.resolve({ success: true, queued: false, skipped: 'not enough anchor faces' }), 'This person needs at least 2 faces before more can be found', false],
         ['failed', () => Promise.reject(new Error('offline')), 'Couldn’t look for more faces', false],
@@ -99,7 +120,8 @@ describe('index-backed gallery', () => {
         await act(async () => { await store.findMoreFaces('p1'); });
         expect(mocks.findFaces).toHaveBeenCalledWith('p1');
         expect(store.toasts.map((t) => t.message)).toContain(message);
-        expect(mocks.poll).toHaveBeenCalledTimes(polls ? 1 : 0);
+        expect(mocks.track).toHaveBeenCalledTimes(polls ? 1 : 0);
+        if (polls) expect(mocks.track).toHaveBeenCalledWith('job-9', expect.objectContaining({ notify: true }));
     });
 
     it('Show in Gallery loads the page holding a far-down photo and opens the viewer on the gallery sequence', async () => {

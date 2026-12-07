@@ -1744,6 +1744,8 @@
 .pd-wb.bad { border-color: var(--danger); }
 .pd-wbh { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
 .pd-wbh span { color: var(--muted); font-size: 12px; }
+.jd-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.jd-job { display: flex; flex-direction: column; gap: 8px; }
 .pd-wx { all: unset; margin-left: auto; width: 24px; height: 24px; display: grid; place-items: center; color: var(--muted); cursor: pointer; border-radius: 50%; }
 .pd-wx:focus-visible { outline: 2px solid var(--accent); }
 .pd-wx svg { width: 14px; height: 14px; }

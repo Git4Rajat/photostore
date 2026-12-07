@@ -51,6 +51,19 @@ describe('index publication push', () => {
         stop();
     });
 
+    it('passes a job-ended message to its listener and ignores another library', async () => {
+        const { startIndexReadyPush } = await import('./indexReadyPush');
+        const refresh = vi.fn(); const onJob = vi.fn(); const stop = startIndexReadyPush(refresh, { onJob }); await flush();
+        sockets[0].onopen?.();
+        refresh.mockClear();
+        sockets[0].onmessage?.({ data: JSON.stringify({ type: 'job', libraryId: 'A', jobId: 'job-1', status: 'done' }) });
+        sockets[0].onmessage?.({ data: JSON.stringify({ type: 'job', libraryId: 'B', jobId: 'job-2', status: 'done' }) });
+        expect(onJob).toHaveBeenCalledTimes(1);
+        expect(onJob).toHaveBeenCalledWith(expect.objectContaining({ jobId: 'job-1', status: 'done' }));
+        expect(refresh).not.toHaveBeenCalled(); // a job end alone does not reload the indexes
+        stop();
+    });
+
     it('rejects delayed messages after switching libraries and renegotiates', async () => {
         const { startIndexReadyPush } = await import('./indexReadyPush');
         const refresh = vi.fn(); const stop = startIndexReadyPush(refresh); await flush();
