@@ -125,3 +125,14 @@ def test_the_worker_routes_album_messages(monkeypatch):
     app._handle_clustering_queue_payload({'type': 'album_add_photos', 'payloadBlobName': 'b', 'albumId': 'al'}, 'j', 'u1', 'album_add_photos')
     app._handle_clustering_queue_payload({'type': 'smart_album_create', 'rule': 'location'}, 'j2', 'u1', 'smart_album_create')
     assert calls == [('add', 'u1', 'j', 'b', 'al'), ('smart', 'u1', 'j2', 'location')]
+
+
+def test_an_unknown_job_type_goes_back_to_the_queue(monkeypatch):
+    # A newer web revision can queue a type an older worker does not know. The worker must not
+    # acknowledge it, or the job is lost.
+    with pytest.raises(app.UnsupportedJobType):
+        app._handle_clustering_queue_payload({'type': 'brand_new_job'}, 'j', 'u1', 'brand_new_job')
+
+
+def test_a_message_without_a_job_id_is_still_dropped_quietly():
+    app._handle_clustering_queue_payload({'type': 'brand_new_job'}, '', 'u1', 'brand_new_job')

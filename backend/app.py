@@ -18282,6 +18282,10 @@ def _maybe_enqueue_coalesced_rerun(job_id: Optional[str], user_id: str) -> None:
     _enqueue_clustering_job(user_id, job_type='people_cluster', payload={'trigger': 'coalesced_rerun'})
 
 
+class UnsupportedJobType(RuntimeError):
+    """The queue message names a job type this worker revision does not run."""
+
+
 def _handle_clustering_queue_payload(payload: Dict, job_id: str, user_id: str, job_type: str,
                                      *, incremental_assign=None, prepared=None) -> None:
     if payload.get('type') == 'upload_session_expiry':
@@ -18592,6 +18596,11 @@ def _handle_clustering_queue_payload(payload: Dict, job_id: str, user_id: str, j
                 _upsert_job_status(job_id, user_id, 'people_admin_repair', 'failed', error='Repair action failed', action=action)
         return
 
+    if job_id and job_type not in _clustering_job_types():
+        # A job type this worker does not know. During a rollout the web role can run a newer revision
+        # than this worker. Acknowledging the message would lose the job, so it goes back to the queue
+        # for a newer worker. The retry limit sends it to the dead-letter queue if none ever takes it.
+        raise UnsupportedJobType(f'Job type {job_type!r} is not handled by this worker revision')
     if not (job_type in _clustering_job_types() and _people_features_available()):
         return
     if job_id:
