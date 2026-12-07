@@ -766,39 +766,14 @@ def delete_person_clusters():
     if not isinstance(person_ids, list):
         return app.jsonify({'error': 'personIds must be a list'}), 400
 
-    deleted_person_ids = []
-    errors = []
-    affected_filenames = set()
-    faces_updated = 0
     wanted = [str(raw or '').strip() for raw in person_ids]
     wanted = [pid for pid in dict.fromkeys(wanted) if pid]
-    # Clusters are independent, so several are removed at once (tens of thousands can be selected).
-    results = app._io_pool_map(
-        lambda pid: app._delete_person_cluster(user_id, pid, rebuild_metadata=False), wanted, workers=6)
-    for person_id_value, result in zip(wanted, results):
-        if result.get('deleted'):
-            deleted_person_ids.append(person_id_value)
-            faces_updated += int(result.get('facesUpdated') or 0)
-            affected_filenames.update(result.get('filenames') or [])
-        else:
-            errors.append({'personId': person_id_value, 'error': 'person not found'})
-
-    metadata_rebuild = app._rebuild_metadata_faces_for_filenames(user_id, affected_filenames)
-    if deleted_person_ids:
-        app.mark_people_dirty(user_id, deleted_person_ids)
-        # One coalesced trigger for the whole request. Large batches must not
-        # enqueue one index job per cluster.
-        try:
-            app._trigger_indexer_rebuild(user_id, reason='people-delete', scope='people')
-        except Exception:
-            app.app.logger.warning('Could not queue People index rebuild after batch delete', exc_info=True)
-    return app.jsonify({
-        'success': len(errors) == 0,
-        'deletedPersonIds': deleted_person_ids,
-        'errors': errors,
-        'facesUpdated': faces_updated,
-        'metadataRebuild': metadata_rebuild,
-    })
+    if len(wanted) >= app.PEOPLE_DELETE_ASYNC_THRESHOLD:
+        queued = app._enqueue_people_delete_job(user_id, wanted)
+        if queued.get('status') != 'queued':
+            return app.jsonify({'error': 'Could not queue the delete', **queued, 'success': False}), 503
+        return app.jsonify({**queued, 'accepted': len(wanted), 'deletedPersonIds': [], 'errors': [], 'success': True}), 202
+    return app.jsonify(app._delete_persons_now(user_id, wanted))
 
 @people_bp.route('/api/persons/<person_id>/merge', methods=['POST'])
 def merge_persons(person_id: str):
@@ -886,70 +861,13 @@ def merge_persons_batch():
     if len(pairs) > app.PEOPLE_MERGE_BATCH_MAX:
         return app.jsonify({'error': f'too many merges in one batch (max {app.PEOPLE_MERGE_BATCH_MAX})'}), 400
 
-    results = []
-    named_target_ids: app.List[str] = []
-    seen_targets = set()
-    dirty_person_ids: set = set()
-    # One face-ownership snapshot for the whole batch (every merge's own writes invalidate the
-    # shared cache, which would otherwise force a full face-table rescan per pair).
-    face_summary = app._load_user_face_summary_by_id(user_id)
-    for pair in pairs:
-        target_id = str((pair or {}).get('targetPersonId') or (pair or {}).get('personId') or '') if isinstance(pair, dict) else ''
-        source_ids = pair.get('mergeIds') if isinstance(pair, dict) else None
-        if not target_id or not isinstance(source_ids, list) or not source_ids:
-            results.append({'targetPersonId': target_id, 'success': False, 'error': 'invalid pair'})
-            continue
-        try:
-            core = app._merge_persons_core(user_id, target_id, source_ids, face_summary=face_summary)
-        except app.PersonMergeUnsupported as error:
-            results.append({'targetPersonId': target_id, 'success': False, 'error': str(error)})
-            continue
-        if core is None:
-            results.append({'targetPersonId': target_id, 'success': False, 'error': 'base person not found'})
-            continue
-        results.append({'targetPersonId': target_id, 'success': True, 'mergeId': core['mergeId']})
-        dirty_person_ids.add(target_id)
-        dirty_person_ids.update(source_ids)
-        if target_id not in seen_targets and app._person_is_named(user_id, target_id):
-            seen_targets.add(target_id)
-            named_target_ids.append(target_id)
-
-    propagate_job_id = None
-    auto_assigned_total = 0
-    if named_target_ids:
-        queued = app._enqueue_propagate_batch_job(user_id, named_target_ids)
-        if queued.get('status') == 'queued':
-            propagate_job_id = queued.get('jobId')
-        elif queued.get('status') != 'unavailable':
-            app.app.logger.warning('Skipped identity propagation after batch merge: %s', queued.get('status'))
-        else:
-            # No worker available (local/dev): fall back to running each pass
-            # inline so behaviour is unchanged when there is no queue.
-            for target_id in named_target_ids:
-                try:
-                    propagation = app._propagate_person_identity(user_id, target_id, apply=True, collect_suggestions=False)
-                    auto_assigned_total += int(propagation.get('autoAssignedCount') or 0)
-                except Exception:
-                    app.app.logger.exception('Identity propagation after batch merge failed for %s', target_id)
-
-    if any(result.get('success') for result in results):
-        app.mark_people_dirty(user_id, list(dirty_person_ids))
-        try:
-            app.touch_user_people_index_state(user_id)
-        except Exception:
-            app.app.logger.warning('Could not dirty People index after batch merge', exc_info=True)
-        try:
-            app._trigger_indexer_rebuild(user_id, reason='people-merge-batch', scope='people')
-        except Exception:
-            app.app.logger.warning('Could not queue People index rebuild after batch merge', exc_info=True)
-
-    return app.jsonify({
-        'success': all(r.get('success') for r in results),
-        'results': results,
-        'propagateJobId': propagate_job_id,
-        'autoAssignedFaces': auto_assigned_total,
-        'targetPersonIds': named_target_ids,
-    })
+    if len(pairs) >= app.PEOPLE_MERGE_BATCH_ASYNC_THRESHOLD:
+        queued = app._enqueue_people_merge_job(user_id, pairs)
+        if queued.get('status') != 'queued':
+            return app.jsonify({'error': 'Could not queue the merges', **queued, 'success': False}), 503
+        return app.jsonify({**queued, 'accepted': len(pairs), 'results': [], 'propagateJobId': None,
+                            'autoAssignedFaces': 0, 'targetPersonIds': [], 'success': True}), 202
+    return app.jsonify(app._merge_persons_batch_now(user_id, pairs))
 
 @people_bp.route('/api/persons/merge/<merge_id>/undo', methods=['POST'])
 def undo_merge(merge_id: str):
@@ -1230,7 +1148,14 @@ def delete_faces():
     face_ids = data.get('faceIds', [])
     if not isinstance(face_ids, list):
         return app.jsonify({'error': 'faceIds must be a list'}), 400
-    result = app._delete_faces_bulk(user_id, [str(fid or '') for fid in face_ids])
+    wanted = [str(fid or '') for fid in face_ids]
+    if len(wanted) >= app.FACES_DELETE_ASYNC_THRESHOLD:
+        queued = app._enqueue_faces_delete_job(user_id, wanted)
+        if queued.get('status') != 'queued':
+            return app.jsonify({'error': 'Could not queue the face delete', **queued, 'success': False}), 503
+        return app.jsonify({**queued, 'accepted': len(wanted), 'deleted': [], 'errors': [],
+                            'deletedPersonIds': [], 'success': True}), 202
+    result = app._delete_faces_bulk(user_id, wanted)
     status = int(result.pop('status', 200))
     return app.jsonify({'success': len(result.get('errors') or []) == 0, **result}), status
 

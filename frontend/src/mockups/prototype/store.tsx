@@ -3221,19 +3221,51 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         });
         invalidateLocalPeopleIndex();
         const done = pendingToast(`Deleting ${removed.length === 1 ? '1 person' : `${removed.length} people`}…`);
+        // Put back the people the server did not delete, where the optimistic removal took them from.
+        const rollBack = (failedIds: string[]) => {
+            const failedSet = new Set(failedIds);
+            const back = removed.filter((person) => failedSet.has(person.id));
+            failedIds.forEach((id) => deletedPeopleRef.current.delete(id));
+            if (back.length) setPeople((prev) => [...prev, ...back.filter((person) => !prev.some((p) => p.id === person.id))]);
+            setPeopleTotal((prev) => prev + back.length);
+            const backUnnamed = back.filter((person) => !person.name).length;
+            if (backUnnamed) setPeopleUnnamedTotal((prev) => prev + backUnnamed);
+            invalidateLocalPeopleIndex();
+        };
         void faceService.deletePersons(ids)
-            .then(() => {
+            .then((result) => {
                 done();
+                if (result.jobId) {
+                    // The server deletes these in the background. The Activity card shows the job until it ends.
+                    trackJob(result.jobId, {
+                        label: `Deleting ${removed.length === 1 ? '1 person' : `${removed.length} people`}…`,
+                        onSettled: (view) => {
+                            const failedCount = view.failedItems ?? 0;
+                            if (view.status === 'failed') {
+                                rollBack(ids);
+                                toast('Couldn’t delete people', undefined, undefined, 'error');
+                                return;
+                            }
+                            if (failedCount) {
+                                void (view.hasFailedList ? fetchFailedItems(view.jobId) : Promise.resolve([])).then((failedIds) => {
+                                    if (failedIds.length) rollBack(failedIds);
+                                    invalidateLocalPeopleIndex();
+                                });
+                                toast(`Deleted ${Math.max(0, ids.length - failedCount)} of ${ids.length}; ${failedCount} couldn’t be deleted`, undefined, undefined, 'error');
+                            } else {
+                                toast(`Deleted ${removed.length} ${removed.length === 1 ? 'person' : 'people'}`);
+                            }
+                            publishLibraryChange('people-deleted', ['people'], { itemCount: ids.length - failedCount, entityIds: ids });
+                        },
+                    });
+                    return;
+                }
                 publishLibraryChange('people-deleted', ['people'], { itemCount: ids.length, entityIds: ids });
                 toast(`Deleted ${removed.length} ${removed.length === 1 ? 'person' : 'people'}`);
             })
             .catch(() => {
                 done();
-                idSet.forEach((id) => deletedPeopleRef.current.delete(id));
-                if (removed.length) setPeople((prev) => [...prev, ...removed]);
-                setPeopleTotal((prev) => prev + removed.length);
-                if (removedUnnamed) setPeopleUnnamedTotal((prev) => prev + removedUnnamed);
-                invalidateLocalPeopleIndex();
+                rollBack(ids);
                 toast('Couldn’t delete people', undefined, undefined, 'error');
             });
     }, [people, extraPeople, toast, pendingToast]);

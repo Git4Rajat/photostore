@@ -18,7 +18,10 @@ vi.mock('../../services/mediaToken', () => ({
 }));
 vi.mock('../../services/backgroundRequestQueue', () => ({ enqueueBackgroundRequest: (task: () => Promise<unknown>) => task() }));
 vi.mock('../../services/indexBuilding', () => ({ reportIndexBuilding: vi.fn(), onIndexReady: () => () => {} }));
-vi.mock('../../services/faceService', () => ({ default: { labelPerson: mocks.labelPerson, findPersonFaces: mocks.findFaces } }));
+vi.mock('../../services/faceService', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../../services/faceService')>();
+    return { ...actual, default: { ...actual.default, labelPerson: mocks.labelPerson, findPersonFaces: mocks.findFaces } };
+});
 vi.mock('../../services/libraryClient', () => ({}));
 vi.mock('../../services/thumbnailAccessCache', () => ({ resolveThumbnailAccessUrls: vi.fn() }));
 vi.mock('../../services/localAlbumsIndex', () => ({ getLocalAlbumsIndex: mocks.albumsIndex, invalidateLocalAlbumsIndex: vi.fn() }));
@@ -175,6 +178,21 @@ describe('index-backed gallery', () => {
         expect(ended).toBe(false);
         await act(async () => { mocks.track.mock.calls[0][1].onSettled({ jobId: 'job-6', ...view }); });
         await waitFor(() => expect(ended).toBe(true));
+        expect(store.toasts.map((t) => t.message)).toContain(message);
+    });
+
+    it.each([
+        ['done', { status: 'done', failedItems: 0 }, 'Deleted 0 people'],
+        ['failed', { status: 'failed', failedItems: 0 }, 'Couldn’t delete people'],
+        ['partial', { status: 'partial', failedItems: 1 }, 'Deleted 1 of 2; 1 couldn’t be deleted'],
+    ])('a queued people delete is followed by the job tracker (%s)', async (_case, view, message) => {
+        mocks.post.mockImplementation(async (path: string) => (path === '/api/persons/delete' ? { status: 'queued', jobId: 'job-7' } : { photos: [] }));
+        render(<StoreProvider><Probe /></StoreProvider>);
+        await waitFor(() => expect(store.photosLoading).toBe(false));
+        await act(async () => { store.deletePeopleBatch(['pa', 'pb']); });
+        await waitFor(() => expect(mocks.track).toHaveBeenCalledWith('job-7', expect.objectContaining({ label: 'Deleting 0 people…' })));
+        expect(store.toasts.map((t) => t.message)).not.toContain('Deleted 0 people');
+        await act(async () => { mocks.track.mock.calls[0][1].onSettled({ jobId: 'job-7', ...view }); });
         expect(store.toasts.map((t) => t.message)).toContain(message);
     });
 

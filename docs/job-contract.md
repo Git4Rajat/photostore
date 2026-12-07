@@ -78,3 +78,16 @@ One shared path in `app.py` (`_enqueue_bulk_photo_job`, `_run_bulk_photo_job`) r
   at a time for a library. The job view has `albumId` when it made an album. The browser call ends
   when the job ends.
 - Remove, rename, delete and purge of albums stay in the request: each is one row or one batch.
+
+## People jobs
+
+All three share the bulk runner. The queued item is a person id, a face id, or one JSON merge pair.
+
+- `people_delete`: a delete of 20 people or more queues. The metadata rebuild and the People index
+  request run once at the end. A partial end keeps the failed ids (`hasFailedList`).
+- `faces_delete`: a delete of 500 faces or more queues. The worker runs it in chunks of 1000.
+- `people_merge_batch`: a batch of 10 pairs or more queues. The identity propagation is still one
+  job for all named targets. Its job id is not in the batch job's view: the browser adopts it from
+  the active job read.
+- A single merge, a single delete, and the suggestion pairs below the limits stay in the request.
+- `POST /api/people/assign-unclustered` already queues a `people_recluster` job. It has no change.
