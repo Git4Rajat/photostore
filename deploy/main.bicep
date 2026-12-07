@@ -134,7 +134,7 @@ param waveCapabilityId string = '4d25397352a3ed233099ea2b4f646203b8d1bdbf0314e19
 @description('Earlier release certificates this release may replace in place (set by the release pin job).')
 param waveCompatibleCapabilities string = '48c9f6eff8d1b93075ef6640313192deface49d6940800b57ecaea21d4b5e64c,3abb64babb3fd23c6e9cbd0a963c3b44a2c1249518e4fd9af950d4f96735ed60,0164ee08c7e48455539c9a76b24d2d82fea5ab352613909b98d06d62ae1dae0c,81e52e20f629d35598e7dfc9995b5f19f8cb396d5af3c443d4b9f5798514985c,4a3411e0d2196ebc60af74335972b8415a615721322b7f5ac20317a90cd85ee9,6ebe0e71e403856189bcf7821ec5e07c5d1c9b2df70fc38638c71474a7731b9c,662b46dd6a23b7955d432b3cc2c504c24e1cc894e45ff366e46321c57987da51,8eb24ddd3f4fb8ae36c794e810b5d765966e4f7461e1985919e9ee47095669b3'
 @description('Source commit of the pinned release (set by the release pin job).')
-param waveSourceCommit string = '253226d50af67f08b0fc28ff57dd4fd0363bb79d'
+param waveSourceCommit string = '339eaceb6cbf290df23dcc0c3e2728aeb7f8f0e7'
 param waveBootstrapPending bool = false
 param semanticTextEmbeddingEnabled bool = false
 @description('Serve gallery pages from each library database (tile rows) instead of one table read per photo. Off by default; settled photos only, and a photo changed on the serving replica in the last 10 minutes is read live. Libraries built before this release must rebuild their database first.')
