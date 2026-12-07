@@ -81,6 +81,8 @@ type BatchDeleteFacesResponse = {
 };
 
 type BatchDeleteResponse = {
+    status?: string;
+    jobId?: string;
     deletedPersonIds?: unknown[];
     errors?: unknown[];
     success?: boolean;
@@ -268,6 +270,8 @@ const deletePersons = async (personIds: string[]) => {
             deletedPersonIds: Array.isArray(result.deletedPersonIds) ? result.deletedPersonIds.filter((id): id is string => typeof id === 'string') : [],
             errors: Array.isArray(result.errors) ? result.errors : [],
             success: result.success !== false,
+            // A large delete runs in the background: the caller follows this job.
+            ...(result.status === 'queued' && result.jobId ? { jobId: result.jobId } : {}),
         };
     } catch {
         // Older deployments may not have the batch endpoint yet; keep the UI functional during rollout.
@@ -287,6 +291,7 @@ const deletePersons = async (personIds: string[]) => {
         deletedPersonIds,
         errors,
         success: errors.length === 0,
+        jobId: undefined as string | undefined,
     };
 };
 

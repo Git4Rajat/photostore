@@ -560,6 +560,10 @@ UPLOAD_SESSIONS_TABLE = os.getenv('UPLOAD_SESSIONS_TABLE', 'photouploadsessions'
 BULK_MUTATION_ASYNC_THRESHOLD = int(os.getenv('BULK_MUTATION_ASYNC_THRESHOLD', '500'))
 # Adding photos to an album checks each name and writes one member row each (about 2 calls a photo).
 ALBUM_ADD_ASYNC_THRESHOLD = 500
+# People work: each cluster delete reads and rewrites its faces; each merge rewrites two people's faces.
+PEOPLE_DELETE_ASYNC_THRESHOLD = 20
+FACES_DELETE_ASYNC_THRESHOLD = 500
+PEOPLE_MERGE_BATCH_ASYNC_THRESHOLD = 10
 # The failed-name list a partial job keeps for the browser, so it rolls back only those photos.
 JOB_FAILED_ITEMS_MAX = 5000
 BULK_MUTATION_CHUNK_SIZE = max(1, int(os.getenv('BULK_MUTATION_CHUNK_SIZE', '500')))
@@ -4122,6 +4126,30 @@ def _humanize_job(row: Dict) -> Dict:
             message = f"{_plural(count, 'photo')} moved to Recently Deleted."
         elif status == 'failed':
             title = 'Could not finish deleting photos'
+    elif job_type == 'people_delete':
+        kind = 'bulk_mutation'
+        count = int(result.get('deleted') or row.get('totalItems') or 0)
+        if status == 'done':
+            title = 'People deleted'
+            message = f"{_plural(count, 'person')} deleted."
+        elif status == 'failed':
+            title = 'Could not delete people'
+    elif job_type == 'faces_delete':
+        kind = 'bulk_mutation'
+        count = int(result.get('deleted') or row.get('totalItems') or 0)
+        if status == 'done':
+            title = 'Faces removed'
+            message = f"{_plural(count, 'face')} removed."
+        elif status == 'failed':
+            title = 'Could not remove faces'
+    elif job_type == 'people_merge_batch':
+        kind = 'bulk_mutation'
+        count = int(result.get('merged') or row.get('totalItems') or 0)
+        if status == 'done':
+            title = 'People merged'
+            message = f"{_plural(count, 'merge')} done."
+        elif status == 'failed':
+            title = 'Could not merge people'
     elif job_type == 'album_add_photos':
         kind = 'bulk_mutation'
         count = int(result.get('added') or 0)
@@ -4208,8 +4236,17 @@ def _humanize_job(row: Dict) -> Dict:
 
     if status == 'partial':
         failed_count = job_contract.contract_fields(row)['failedItems']
-        done_count = int(result.get('deleted') or result.get('restored') or result.get('added') or row.get('processedItems') or 0)
-        if job_type == 'album_add_photos':
+        done_count = int(result.get('deleted') or result.get('restored') or result.get('added') or result.get('merged') or row.get('processedItems') or 0)
+        if job_type == 'people_delete':
+            title = 'People deleted with errors'
+            message = f"{_plural(done_count, 'person')} deleted. {failed_count} failed."
+        elif job_type == 'faces_delete':
+            title = 'Faces removed with errors'
+            message = f"{_plural(done_count, 'face')} removed. {failed_count} failed."
+        elif job_type == 'people_merge_batch':
+            title = 'People merged with errors'
+            message = f"{_plural(done_count, 'merge')} done. {failed_count} failed."
+        elif job_type == 'album_add_photos':
             title = 'Photos added to album with errors'
             message = f"{_plural(done_count, 'photo')} added. {failed_count} failed."
         elif job_type == 'photo_restore':
@@ -4255,6 +4292,9 @@ _JOB_ACTIVE_WORDING = {
     'photo_hard_delete': ('Permanently deleting', 'photo'),
     'photo_restore': ('Restoring', 'photo'),
     'album_add_photos': ('Adding', 'photo'),
+    'people_delete': ('Deleting', 'person'),
+    'faces_delete': ('Removing', 'face'),
+    'people_merge_batch': ('Merging', 'pair'),
     'smart_album_create': ('Creating a smart album', ''),
     'library_clean': ('Cleaning', 'photo'),
     'library_download': ('Preparing the export of', 'photo'),
@@ -14797,6 +14837,188 @@ def _delete_faces_bulk(user_id: str, face_ids: List[str]) -> Dict:
     }
 
 
+def _delete_persons_now(user_id: str, person_ids, progress: Optional[Callable[[int, int], None]] = None) -> Dict:
+    """Delete several people. The request path and the worker both run this.
+
+    Clusters are independent, so a chunk is removed at once. The metadata rebuild and the People
+    index request run once at the end, so their cost does not grow with the number of chunks.
+    """
+    wanted = [str(raw or '').strip() for raw in person_ids]
+    wanted = [pid for pid in dict.fromkeys(wanted) if pid]
+    deleted_person_ids: List[str] = []
+    errors: List[Dict] = []
+    affected_filenames: set = set()
+    faces_updated = 0
+    total = len(wanted)
+    for start in range(0, total, BULK_MUTATION_CHUNK_SIZE):
+        chunk = wanted[start:start + BULK_MUTATION_CHUNK_SIZE]
+        results = _io_pool_map(lambda pid: _delete_person_cluster(user_id, pid, rebuild_metadata=False), chunk, workers=6)
+        for person_id_value, result in zip(chunk, results):
+            if result.get('deleted'):
+                deleted_person_ids.append(person_id_value)
+                faces_updated += int(result.get('facesUpdated') or 0)
+                affected_filenames.update(result.get('filenames') or [])
+            else:
+                errors.append({'personId': person_id_value, 'error': 'person not found'})
+        if progress is not None:
+            progress(min(start + len(chunk), total), total)
+
+    metadata_rebuild = _rebuild_metadata_faces_for_filenames(user_id, affected_filenames)
+    if deleted_person_ids:
+        mark_people_dirty(user_id, deleted_person_ids)
+        # One coalesced trigger for the whole request. Large batches must not enqueue one index job per cluster.
+        try:
+            _trigger_indexer_rebuild(user_id, reason='people-delete', scope='people')
+        except Exception:
+            app.logger.warning('Could not queue People index rebuild after batch delete', exc_info=True)
+    return {
+        'success': len(errors) == 0,
+        'deletedPersonIds': deleted_person_ids,
+        'errors': errors,
+        'facesUpdated': faces_updated,
+        'metadataRebuild': metadata_rebuild,
+    }
+
+
+def _delete_faces_chunked(user_id: str, face_ids, progress: Optional[Callable[[int, int], None]] = None) -> Dict:
+    """Reject many faces, a chunk at a time, so a long delete reports progress."""
+    wanted = [str(fid or '') for fid in face_ids]
+    deleted: List[str] = []
+    errors: List[Dict] = []
+    deleted_person_ids: List[str] = []
+    total = len(wanted)
+    for start in range(0, max(total, 1), FACES_DELETE_CHUNK_SIZE):
+        chunk = wanted[start:start + FACES_DELETE_CHUNK_SIZE]
+        result = _delete_faces_bulk(user_id, chunk)
+        if int(result.get('status') or 200) >= 400:
+            return {**result, 'deleted': deleted, 'errors': errors, 'deletedPersonIds': deleted_person_ids}
+        deleted.extend(result.get('deleted') or [])
+        errors.extend(result.get('errors') or [])
+        deleted_person_ids.extend(result.get('deletedPersonIds') or [])
+        if progress is not None:
+            progress(min(start + len(chunk), total), total)
+    return {'deleted': deleted, 'errors': errors, 'deletedPersonIds': deleted_person_ids}
+
+
+FACES_DELETE_CHUNK_SIZE = 1000
+
+
+def _merge_persons_batch_now(user_id: str, pairs, progress: Optional[Callable[[int, int], None]] = None) -> Dict:
+    """Merge several approved suggestion pairs. The request path and the worker both run this.
+
+    Identity propagation, which scans every face, is one background job for every named target.
+    """
+    results: List[Dict] = []
+    named_target_ids: List[str] = []
+    seen_targets: set = set()
+    dirty_person_ids: set = set()
+    # One face-ownership snapshot for the whole batch (every merge's own writes invalidate the
+    # shared cache, which would otherwise force a full face-table rescan per pair).
+    face_summary = _load_user_face_summary_by_id(user_id)
+    total = len(pairs)
+    for index, pair in enumerate(pairs):
+        target_id = str((pair or {}).get('targetPersonId') or (pair or {}).get('personId') or '') if isinstance(pair, dict) else ''
+        source_ids = pair.get('mergeIds') if isinstance(pair, dict) else None
+        if not target_id or not isinstance(source_ids, list) or not source_ids:
+            results.append({'targetPersonId': target_id, 'success': False, 'error': 'invalid pair'})
+            continue
+        try:
+            core = _merge_persons_core(user_id, target_id, source_ids, face_summary=face_summary)
+        except PersonMergeUnsupported as error:
+            results.append({'targetPersonId': target_id, 'success': False, 'error': str(error)})
+            continue
+        if core is None:
+            results.append({'targetPersonId': target_id, 'success': False, 'error': 'base person not found'})
+            continue
+        results.append({'targetPersonId': target_id, 'success': True, 'mergeId': core['mergeId']})
+        dirty_person_ids.add(target_id)
+        dirty_person_ids.update(source_ids)
+        if target_id not in seen_targets and _person_is_named(user_id, target_id):
+            seen_targets.add(target_id)
+            named_target_ids.append(target_id)
+        if progress is not None:
+            progress(index + 1, total)
+
+    propagate_job_id = None
+    auto_assigned_total = 0
+    if named_target_ids:
+        queued = _enqueue_propagate_batch_job(user_id, named_target_ids)
+        if queued.get('status') == 'queued':
+            propagate_job_id = queued.get('jobId')
+        elif queued.get('status') != 'unavailable':
+            app.logger.warning('Skipped identity propagation after batch merge: %s', queued.get('status'))
+        else:
+            # No worker available (local/dev): run each pass inline so behaviour is unchanged without a queue.
+            for target_id in named_target_ids:
+                try:
+                    propagation = _propagate_person_identity(user_id, target_id, apply=True, collect_suggestions=False)
+                    auto_assigned_total += int(propagation.get('autoAssignedCount') or 0)
+                except Exception:
+                    app.logger.exception('Identity propagation after batch merge failed for %s', target_id)
+
+    if any(result.get('success') for result in results):
+        mark_people_dirty(user_id, list(dirty_person_ids))
+        try:
+            touch_user_people_index_state(user_id)
+        except Exception:
+            app.logger.warning('Could not dirty People index after batch merge', exc_info=True)
+        try:
+            _trigger_indexer_rebuild(user_id, reason='people-merge-batch', scope='people')
+        except Exception:
+            app.logger.warning('Could not queue People index rebuild after batch merge', exc_info=True)
+
+    return {
+        'success': all(r.get('success') for r in results),
+        'results': results,
+        'propagateJobId': propagate_job_id,
+        'autoAssignedFaces': auto_assigned_total,
+        'targetPersonIds': named_target_ids,
+    }
+
+
+def _error_strings(errors, key: str) -> List[str]:
+    """"id: reason" strings, the shape the bulk job runner reads, from the error dicts these functions return."""
+    return [f"{item.get(key)}: {item.get('error')}" if isinstance(item, dict) else str(item) for item in errors or []]
+
+
+def _enqueue_people_delete_job(user_id: str, person_ids) -> Dict[str, object]:
+    return _enqueue_bulk_photo_job('people_delete', 'people-delete', user_id, person_ids, 'delete')
+
+
+def _run_people_delete_job(user_id: str, job_id: str, payload_blob_name: str) -> None:
+    def work(uid, ids, progress):
+        result = _delete_persons_now(uid, ids, progress=progress)
+        return list(result['deletedPersonIds']), _error_strings(result['errors'], 'personId')
+    _run_bulk_photo_job('people_delete', user_id, job_id, payload_blob_name, 'delete', work)
+
+
+def _enqueue_faces_delete_job(user_id: str, face_ids) -> Dict[str, object]:
+    return _enqueue_bulk_photo_job('faces_delete', 'faces-delete', user_id, face_ids, 'delete')
+
+
+def _run_faces_delete_job(user_id: str, job_id: str, payload_blob_name: str) -> None:
+    def work(uid, ids, progress):
+        result = _delete_faces_chunked(uid, ids, progress=progress)
+        return list(result['deleted']), _error_strings(result['errors'], 'faceId')
+    _run_bulk_photo_job('faces_delete', user_id, job_id, payload_blob_name, 'delete', work)
+
+
+def _enqueue_people_merge_job(user_id: str, pairs) -> Dict[str, object]:
+    """Queue a batch of merge pairs. Each pair is kept as one JSON string, like a name in a photo job."""
+    return _enqueue_bulk_photo_job('people_merge_batch', 'people-merge', user_id,
+                                   [json.dumps(pair, sort_keys=True, separators=(',', ':')) for pair in pairs], 'merge')
+
+
+def _run_people_merge_job(user_id: str, job_id: str, payload_blob_name: str) -> None:
+    def work(uid, items, progress):
+        pairs = [json.loads(item) for item in items]
+        result = _merge_persons_batch_now(uid, pairs, progress=progress)
+        merged = [r['targetPersonId'] for r in result['results'] if r.get('success')]
+        errors = [f"{r.get('targetPersonId') or 'pair'}: {r.get('error')}" for r in result['results'] if not r.get('success')]
+        return merged, errors
+    _run_bulk_photo_job('people_merge_batch', user_id, job_id, payload_blob_name, 'merge', work)
+
+
 def _split_face_into_new_person(user_id: str, person_id: str, face_id: str) -> Dict:
     if person_table_client is None or face_table_client is None:
         return {'success': False, 'error': 'People features not configured', 'status': 503}
@@ -16495,8 +16717,8 @@ def _error_names(errors) -> List[str]:
     return names
 
 
-_BULK_PAST = {'delete': 'deleted', 'purge': 'purged', 'restore': 'restored', 'add': 'added'}
-_BULK_RESULT_KEY = {'photo_restore': 'restored', 'album_add_photos': 'added'}
+_BULK_PAST = {'delete': 'deleted', 'purge': 'purged', 'restore': 'restored', 'add': 'added', 'merge': 'merged'}
+_BULK_RESULT_KEY = {'photo_restore': 'restored', 'album_add_photos': 'added', 'people_merge_batch': 'merged'}
 
 
 def _run_bulk_photo_job(
@@ -18242,6 +18464,19 @@ def _handle_clustering_queue_payload(payload: Dict, job_id: str, user_id: str, j
             worker_logger.exception('Bulk photo delete failed for %s', user_id)
             raise
         return
+
+    for people_type, runner, label in (
+        ('people_delete', _run_people_delete_job, 'People delete'),
+        ('faces_delete', _run_faces_delete_job, 'Face delete'),
+        ('people_merge_batch', _run_people_merge_job, 'People merge'),
+    ):
+        if job_type == people_type:
+            try:
+                runner(user_id, job_id, str(payload.get('payloadBlobName') or ''))
+            except Exception:
+                worker_logger.exception('%s failed for %s', label, user_id)
+                raise
+            return
 
     if job_type == 'album_add_photos':
         try:
