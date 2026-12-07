@@ -44,6 +44,7 @@ export const indexNotificationGroup = (job: JobStatusRecord): string | undefined
     return job.status === 'failed' ? `${group}:failed:${job.jobId}` : group;
 };
 
+// 'partial' (some items done, some failed) is final too.
 // 'skipped' (ipwork-only -- lease lost to another racer, or the photo was
 // already fully processed by the time this message was dequeued) is just as
 // final as 'done'/'failed': nothing further will happen to that job. Treating
@@ -52,7 +53,7 @@ export const indexNotificationGroup = (job: JobStatusRecord): string | undefined
 // stream of these is produced on any active library
 // (confirmed live 2026-09-14: every recent ipwork job was status='skipped',
 // reason='already_done', with zero actual in-flight work).
-export const TERMINAL_JOB_STATUSES = new Set(['done', 'failed', 'skipped']);
+export const TERMINAL_JOB_STATUSES = new Set(['done', 'partial', 'failed', 'skipped']);
 
 // Job kinds worth interrupting the user with a toast. Everything still lands in
 // the notification bell; previews are frequent + low-signal so they stay quiet.

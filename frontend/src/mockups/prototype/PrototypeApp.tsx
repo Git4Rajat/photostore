@@ -1,6 +1,7 @@
 import IndexBuildBar from './components/IndexBuildBar';
 import UploadDock, { PickerWaitCard } from './components/UploadDock';
 import ProcessingDock from './components/ProcessingDock';
+import JobDock from './components/JobDock';
 import { WidgetStackProvider } from './components/WidgetStack';
 import { clearLocalSortIndexRemovals, invalidateLocalSortIndex, removeLocalSortIndexRows } from '../../services/localSortIndex';
 import { invalidateLocalAlbumsIndex } from '../../services/localAlbumsIndex';
@@ -330,6 +331,7 @@ const Shell: React.FC<{ onSignOut: () => void }> = ({ onSignOut }) => {
                             <PickerWaitCard />
                             <UploadDock />
                             <ProcessingDock />
+                            <JobDock />
                         </WidgetStackProvider>
                         <ScrollToTopButton />
                         <StoreFloatingSelectButton />

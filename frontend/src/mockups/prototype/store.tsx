@@ -20,6 +20,7 @@ import { invalidateLocalPeopleIndex } from '../../services/localPeopleIndex';
 import { resolveThumbnailAccessUrls } from '../../services/thumbnailAccessCache';
 import { enqueueBackgroundRequest } from '../../services/backgroundRequestQueue';
 import { requestJobPoll } from '../../services/jobNotifications';
+import { trackJob } from '../../services/jobTracker';
 import { publishLibraryChange } from '../../services/libraryChanges';
 import { chunk, measureGridCapacity, pageSizeForCapacity, runWithLimit } from '../../services/gridCapacity';
 import faceService from '../../services/faceService';
@@ -1876,9 +1877,32 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }));
             void request.then((response) => {
                 done();
+                if (response?.status === 'queued' && response.jobId) {
+                    // The server finishes this in the background. The Activity card shows it until it ends.
+                    trackJob(response.jobId, {
+                        label: `Deleting ${plural(ids.length, 'item')}…`,
+                        onSettled: (view) => {
+                            const failedCount = view.failedItems ?? 0;
+                            if (view.status === 'failed') {
+                                rollBack(ids);
+                                toast('Couldn’t delete photos', undefined, undefined, 'error');
+                                return;
+                            }
+                            const succeeded = Math.max(0, ids.length - failedCount);
+                            if (failedCount) {
+                                // The server does not say which photos failed, so read the gallery again.
+                                reloadPhotos();
+                                toast(`Deleted ${succeeded} of ${plural(ids.length, 'item')}; ${failedCount} couldn’t be deleted`, undefined, undefined, 'error');
+                            } else {
+                                toast(`Deleted ${plural(ids.length, 'item')}`);
+                            }
+                            publishLibraryChange('photos-deleted', ['photos', 'people', 'albums', 'explore', 'trash'], { itemCount: succeeded });
+                        },
+                    });
+                    return;
+                }
                 if (response?.status === 'queued') {
                     toast(`Moving ${plural(ids.length, 'item')} to Recently Deleted`);
-                    requestJobPoll();
                     return;
                 }
                 // The server reports per-photo failures in a 200 response; a photo it could not trash would
@@ -1909,7 +1933,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 toast('Couldn’t delete photos', undefined, undefined, 'error');
             });
         },
-        [photosByIds, adjustPeopleCountsForPhotos, removeFromEverywhere, toast, pendingToast, clearSelection, applyPhotoDeleteCount, applyPhotoRestoreCount],
+        [photosByIds, adjustPeopleCountsForPhotos, removeFromEverywhere, toast, pendingToast, clearSelection, applyPhotoDeleteCount, applyPhotoRestoreCount, reloadPhotos],
     );
 
     const reloadTrash = useCallback(async () => {
@@ -2791,7 +2815,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             done();
             if (result?.queued) {
                 toast('Looking for more faces. You’ll get a notification when it’s done.');
-                requestJobPoll();
+                if (result.propagateJobId) {
+                    trackJob(result.propagateJobId, {
+                        label: 'Looking for more faces…',
+                        notify: true,
+                        onSettled: (view) => {
+                            if (view.status !== 'done') return;
+                            invalidateLocalPeopleIndex();
+                            publishLibraryChange('person-faces-found', ['people'], {});
+                            void openPerson(id);
+                            void fetchPeople();
+                        },
+                    });
+                }
                 return;
             }
             if (result?.skipped === 'not enough anchor faces') {
