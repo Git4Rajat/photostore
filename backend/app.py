@@ -662,6 +662,9 @@ LIBRARY_DOWNLOAD_SAS_TTL_SECONDS = int(os.getenv('LIBRARY_DOWNLOAD_SAS_TTL_SECON
 # -- pure network I/O wait each time, same shape as the library-export
 # downloads above, so overlapping them is the same low-risk win.
 DELETE_IO_CONCURRENCY = int(os.getenv('DELETE_IO_CONCURRENCY', '16'))
+# A purge chunk runs the whole face cascade at DELETE_IO_CONCURRENCY; measured on keepsake, chunks of 60 or fewer
+# finished and chunks of 100 or more failed with 'Automatic artifact scheduling unavailable'.
+HARD_DELETE_CHUNK_SIZE = max(1, int(os.getenv('HARD_DELETE_CHUNK_SIZE', '40')))
 # Clean library runs its own bulk wipe (library_clean.py, docs/library-clean-dedicated.md); 'legacy' keeps
 # the old per-photo path for one release as a rollback.
 LIBRARY_CLEAN_ENGINE = os.getenv('LIBRARY_CLEAN_ENGINE', 'dedicated').strip().lower()
@@ -16822,8 +16825,8 @@ def _hard_delete_photos_now(
     valid_names += _attached_live_clips(user_id, valid_names)
     total = len(valid_names)
 
-    for start in range(0, total, BULK_MUTATION_CHUNK_SIZE):
-        chunk = valid_names[start:start + BULK_MUTATION_CHUNK_SIZE]
+    for start in range(0, total, HARD_DELETE_CHUNK_SIZE):
+        chunk = valid_names[start:start + HARD_DELETE_CHUNK_SIZE]
         chunk_deleted, chunk_errors, chunk_person_ids = _hard_delete_photos_chunk(user_id, chunk)
         deleted.extend(chunk_deleted)
         errors.extend(chunk_errors)
