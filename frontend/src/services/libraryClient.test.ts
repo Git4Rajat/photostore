@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ token: vi.fn(), storeToken: vi.fn(), publish: vi.fn() }));
-vi.mock('./authClient', () => ({ getAccessToken: mocks.token }));
+const mocks = vi.hoisted(() => ({ token: vi.fn(), storeToken: vi.fn(), publish: vi.fn(), signOut: vi.fn(), trackJob: vi.fn() }));
+vi.mock('./authClient', () => ({ getAccessToken: mocks.token, signOut: mocks.signOut }));
+vi.mock('./jobTracker', () => ({ trackJob: mocks.trackJob }));
 vi.mock('./passwordAuthClient', () => ({ setSessionToken: mocks.storeToken }));
 vi.mock('./libraryChanges', () => ({ publishLibraryChange: mocks.publish }));
 vi.mock('./apiClient', async () => {
@@ -16,6 +17,8 @@ beforeEach(() => {
     mocks.token.mockReset().mockResolvedValue('session');
     mocks.storeToken.mockReset();
     mocks.publish.mockReset();
+    mocks.signOut.mockReset();
+    mocks.trackJob.mockReset();
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -53,6 +56,43 @@ it('routes deletion, cleanup and both download mechanisms to archive', async () 
     for (const [url] of fetchMock.mock.calls) expect(url).toMatch(/^https:\/\/archive\/api\/library/);
     expect(fetchMock.mock.calls[0][1].method).toBe('DELETE');
     expect(mocks.publish).toHaveBeenCalledWith('library-cleanup', expect.any(Array), expect.objectContaining({ jobId: 'job', notifyCurrentTab: true }));
+});
+
+it('follows delete library as a job and signs out three seconds after it is done', async () => {
+    vi.useFakeTimers();
+    try {
+        expect(await library.deleteLibrary()).toBe('job');
+        expect(mocks.signOut).not.toHaveBeenCalled(); // the account is still there while the job runs
+        const [jobId, options] = mocks.trackJob.mock.calls[0];
+        expect(jobId).toBe('job');
+        expect(options).toMatchObject({ label: 'Deleting your library…', notify: true });
+        options.onSettled({ status: 'done' });
+        vi.advanceTimersByTime(library.DELETE_SIGN_OUT_DELAY_MS - 1);
+        expect(mocks.signOut).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+        expect(mocks.signOut).toHaveBeenCalledTimes(1);
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
+it('stays signed in when the delete-library job fails', async () => {
+    vi.useFakeTimers();
+    try {
+        await library.deleteLibrary();
+        mocks.trackJob.mock.calls[0][1].onSettled({ status: 'failed' });
+        vi.advanceTimersByTime(60_000);
+        expect(mocks.signOut).not.toHaveBeenCalled();
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
+it('signs out at once when an older server answers with no job', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'ok' }) });
+    expect(await library.deleteLibrary()).toBe('');
+    expect(mocks.trackJob).not.toHaveBeenCalled();
+    expect(mocks.signOut).toHaveBeenCalledTimes(1);
 });
 
 it('checks the delete-library password on core, apart from the archive request that carries its proof', async () => {

@@ -160,6 +160,26 @@ const SharingPage: React.FC = () => {
     const [cleanOpen, setCleanOpen] = useState(false);
     const [cleanStart, setCleanStart] = useState<'warn' | 'password'>('warn');
     const ownerEmail = members.find((m) => m.isSelf)?.email || '';
+    // "Delete this library": the server queues a job and the job tray shows its progress.
+    // The browser signs out when the job is done (see deleteLibrary in libraryClient).
+    const [deleting, setDeleting] = useState(false);
+    const deleteWholeLibrary = async () => {
+        const ok = await confirmDialog({
+            title: 'Delete this library?',
+            message: `This permanently deletes ${libraryName || 'this library'}, all its photos and your account. It can’t be undone.`,
+            confirmLabel: 'Delete library',
+            danger: true,
+        });
+        if (!ok) return;
+        setDeleting(true);
+        toast('Deleting your library…');
+        try {
+            await library.deleteLibrary();
+        } catch (err) {
+            setDeleting(false);
+            toast(err instanceof Error ? err.message : 'Could not delete the library.', undefined, undefined, 'error');
+        }
+    };
     const otherMembers = members.filter((m) => !m.isSelf).map((m) => m.email || m.userId);
     // The result lands in Notifications (a toast only where there is no panel).
     const reportCleanSend = (outcome: Promise<library.CleanRequestResult>, proof?: string) => {
@@ -288,6 +308,10 @@ const SharingPage: React.FC = () => {
                         <div className="pt-library-danger">
                             <button data-ro="" type="button" className="pt-linkish danger" onClick={() => { setCleanStart('warn'); setCleanOpen(true); }}>Delete everything in this library…</button>
                             <small>Removes every photo for every member. Asks for {passwordMode ? 'your password and ' : ''}an email confirmation first.</small>
+                            <button data-ro="" type="button" className="pt-linkish danger" disabled={deleting || otherMembers.length > 0} onClick={() => void deleteWholeLibrary()}>
+                                {deleting ? 'Deleting your library…' : 'Delete this library and my account…'}
+                            </button>
+                            <small>{otherMembers.length > 0 ? 'Remove all other members first.' : 'Deletes the library, every photo and your account. Progress shows in the job tray.'}</small>
                         </div>
                     )}
                 </div>

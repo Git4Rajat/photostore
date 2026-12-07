@@ -7,7 +7,8 @@
 
 import { resolveApiUrl } from './apiClient';
 import { publishLibraryChange } from './libraryChanges';
-import { getAccessToken } from './authClient';
+import { getAccessToken, signOut } from './authClient';
+import { trackJob } from './jobTracker';
 import * as passwordAuth from './passwordAuthClient';
 
 interface LibrarySummary {
@@ -330,11 +331,35 @@ export const transferOwnership = async (
     }
 };
 
-export const deleteLibrary = async (): Promise<void> => {
+// How long the "Library deleted" notice stays before the browser signs out.
+export const DELETE_SIGN_OUT_DELAY_MS = 3000;
+
+/**
+ * Starts deleting the library as a server job and follows it in the job tray ("Deleting your library… 40%").
+ * The server removes the account last, so the session works until the job ends. When the job is done the
+ * notice shows, then the browser signs out. A failed job keeps the library and the account, and its
+ * notice says why. Returns the job id. A server from before the job has already removed the account:
+ * the browser signs out at once and the id is empty.
+ */
+export const deleteLibrary = async (): Promise<string> => {
     const response = await authedFetch('/api/library', { method: 'DELETE' });
     if (!response.ok) {
         throw new Error(await parseError(response, 'Could not delete the library.'));
     }
+    const body = await response.json().catch(() => ({})) as { jobId?: string };
+    const jobId = typeof body?.jobId === 'string' ? body.jobId : '';
+    if (!jobId) {
+        void signOut();
+        return '';
+    }
+    trackJob(jobId, {
+        label: 'Deleting your library…',
+        notify: true,
+        onSettled: (view) => {
+            if (view.status === 'done') window.setTimeout(() => { void signOut(); }, DELETE_SIGN_OUT_DELAY_MS);
+        },
+    });
+    return jobId;
 };
 
 export interface CleanRequestResult {
