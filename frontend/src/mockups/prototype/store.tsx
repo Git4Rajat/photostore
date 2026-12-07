@@ -2332,8 +2332,33 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         async (rule: string): Promise<{ albumId: string; count: number; message?: string }> => {
             const done = pendingToast('Creating smart album…');
             try {
-                const res = await post<{ album?: Album; count?: number; photoCount?: number; message?: string }>('/albums/autocreate', { rule });
+                const res = await post<{ album?: Album; count?: number; photoCount?: number; message?: string; status?: string; jobId?: string }>('/albums/autocreate', { rule });
                 done();
+                if (res?.status === 'queued' && res.jobId) {
+                    // The worker scans the library. The Activity card shows the job; this call ends when the job does.
+                    const jobId = res.jobId;
+                    return await new Promise<{ albumId: string; count: number; message?: string }>((resolve) => {
+                        trackJob(jobId, {
+                            label: 'Creating a smart album…',
+                            onSettled: (view) => {
+                                if (view.status !== 'done') {
+                                    toast('Couldn’t create smart album', undefined, undefined, 'error');
+                                    resolve({ albumId: '', count: 0 });
+                                    return;
+                                }
+                                if (!view.albumId) {
+                                    resolve({ albumId: '', count: 0, message: view.message });
+                                    return;
+                                }
+                                invalidateLocalAlbumsIndex();
+                                void fetchAlbums(true).then(() => {
+                                    publishLibraryChange('album-created', ['albums'], { itemCount: 1 });
+                                    resolve({ albumId: view.albumId as string, count: Math.max(1, view.totalItems ?? 1) });
+                                });
+                            },
+                        });
+                    });
+                }
                 const created = res?.album;
                 // `count` is albums created; the toast wants the album's photos.
                 const count = Number(res?.photoCount ?? created?.photoCount ?? res?.count ?? 0);
@@ -2350,7 +2375,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 return { albumId: '', count: 0 };
             }
         },
-        [toast, pendingToast],
+        [toast, pendingToast, fetchAlbums],
     );
 
     // Tracks the rename transaction chain per album, same shape/reasoning as
@@ -2441,12 +2466,47 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             const done = pendingToast(`Adding ${ids.length} to “${albumDisplayName(album?.name) || 'album'}”…`);
             // Returned so a caller adding several chunks can await each one: the server
             // read-modify-writes the album row, so concurrent adds overwrite each other.
-            return post<{ success?: boolean; added?: string[]; errors?: string[]; album?: Album }>(
+            const undoOptimistic = (count: number, drop: Set<string>) => {
+                setAlbums((prev) => prev.map((a) => (a.id === albumId ? { ...a, photoCount: Math.max(0, a.photoCount - count) } : a)));
+                setAlbumPhotos((prev) => (prev[albumId]
+                    ? { ...prev, [albumId]: prev[albumId].filter((p) => !drop.has(p.id)) }
+                    : prev));
+            };
+            return post<{ success?: boolean; added?: string[]; errors?: string[]; album?: Album; status?: string; jobId?: string }>(
                 `/albums/${encodeURIComponent(albumId)}/photos/add`, { filenames: ids },
             )
                 .then((res) => {
                     done();
                     if (scope !== pendingEditScope()) return;
+                    if (res?.status === 'queued' && res.jobId) {
+                        // The server adds these in the background. The Activity card shows the job; this call ends when the job does.
+                        const jobId = res.jobId;
+                        const albumName = albumDisplayName(album?.name) || 'album';
+                        return new Promise<void>((resolve) => {
+                            trackJob(jobId, {
+                                label: `Adding ${ids.length} to “${albumName}”…`,
+                                onSettled: (view) => {
+                                    resolve();
+                                    if (scope !== pendingEditScope() || deleted()) return;
+                                    const failedCount = view.failedItems ?? 0;
+                                    if (view.status === 'failed') {
+                                        undoOptimistic(ids.length, idSet);
+                                        toast('Couldn’t add photos to album', undefined, undefined, 'error');
+                                        return;
+                                    }
+                                    if (failedCount) {
+                                        // The server does not keep which photos failed for an add; read the album again.
+                                        undoOptimistic(failedCount, new Set());
+                                        toast(`Added ${Math.max(0, ids.length - failedCount)} of ${ids.length} to “${albumName}”; ${failedCount} couldn’t be added`, undefined, undefined, 'error');
+                                    } else {
+                                        toast(`Added ${ids.length} to “${albumName}”`);
+                                    }
+                                    publishLibraryChange('album-photos-added', ['albums'], { itemCount: ids.length - failedCount });
+                                    void openAlbum(albumId);
+                                },
+                            });
+                        });
+                    }
                     // Update the creation receipt straight from this response,
                     // not just from the follow-up detail refresh below: the
                     // membership is already confirmed saved at this point, so

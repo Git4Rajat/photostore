@@ -558,6 +558,8 @@ UPLOAD_SESSIONS_TABLE = os.getenv('UPLOAD_SESSIONS_TABLE', 'photouploadsessions'
 # are persisted as blob-backed jobs so queue messages stay far below Azure
 # Queue Storage's message-size limit and workers can make bounded progress.
 BULK_MUTATION_ASYNC_THRESHOLD = int(os.getenv('BULK_MUTATION_ASYNC_THRESHOLD', '500'))
+# Adding photos to an album checks each name and writes one member row each (about 2 calls a photo).
+ALBUM_ADD_ASYNC_THRESHOLD = 500
 # The failed-name list a partial job keeps for the browser, so it rolls back only those photos.
 JOB_FAILED_ITEMS_MAX = 5000
 BULK_MUTATION_CHUNK_SIZE = max(1, int(os.getenv('BULK_MUTATION_CHUNK_SIZE', '500')))
@@ -4120,6 +4122,22 @@ def _humanize_job(row: Dict) -> Dict:
             message = f"{_plural(count, 'photo')} moved to Recently Deleted."
         elif status == 'failed':
             title = 'Could not finish deleting photos'
+    elif job_type == 'album_add_photos':
+        kind = 'bulk_mutation'
+        count = int(result.get('added') or 0)
+        if status == 'done':
+            title = 'Photos added to album'
+            message = f"{_plural(count, 'photo')} added." if count else 'The album already had these photos.'
+        elif status == 'failed':
+            title = 'Could not add photos to the album'
+    elif job_type == 'smart_album_create':
+        kind = 'bulk_mutation'
+        if status == 'done':
+            count = int(result.get('photoCount') or 0)
+            title = 'Smart album created' if count else 'No new smart album'
+            message = f"{_plural(count, 'photo')} in the new album." if count else str(result.get('message') or '')
+        elif status == 'failed':
+            title = 'Could not create the smart album'
     elif job_type == 'photo_restore':
         kind = 'bulk_mutation'
         count = int(result.get('restored') or row.get('totalItems') or 0)
@@ -4190,8 +4208,11 @@ def _humanize_job(row: Dict) -> Dict:
 
     if status == 'partial':
         failed_count = job_contract.contract_fields(row)['failedItems']
-        done_count = int(result.get('deleted') or result.get('restored') or row.get('processedItems') or 0)
-        if job_type == 'photo_restore':
+        done_count = int(result.get('deleted') or result.get('restored') or result.get('added') or row.get('processedItems') or 0)
+        if job_type == 'album_add_photos':
+            title = 'Photos added to album with errors'
+            message = f"{_plural(done_count, 'photo')} added. {failed_count} failed."
+        elif job_type == 'photo_restore':
             title = 'Photos restored with errors'
             message = f"{_plural(done_count, 'photo')} restored. {failed_count} failed."
         elif job_type == 'photo_soft_delete':
@@ -4223,6 +4244,7 @@ def _humanize_job(row: Dict) -> Dict:
         'suppressNotification': suppress_notification,
         'snapshotId': str(result.get('snapshotId') or ''),
         **({'indexScope': scope} if job_type == INDEX_BUILD_JOB_TYPE else {}),
+        **({'albumId': str(result.get('albumId') or '')} if job_type == 'smart_album_create' else {}),
     }
 
 
@@ -4232,6 +4254,8 @@ _JOB_ACTIVE_WORDING = {
     'photo_soft_delete': ('Deleting', 'photo'),
     'photo_hard_delete': ('Permanently deleting', 'photo'),
     'photo_restore': ('Restoring', 'photo'),
+    'album_add_photos': ('Adding', 'photo'),
+    'smart_album_create': ('Creating a smart album', ''),
     'library_clean': ('Cleaning', 'photo'),
     'library_download': ('Preparing the export of', 'photo'),
 }
@@ -16414,7 +16438,7 @@ def _names_scope(filenames) -> str:
 
 
 def _enqueue_bulk_photo_job(job_type: str, id_prefix: str, user_id: str, filenames, noun: str,
-                            scope: str = '') -> Dict[str, object]:
+                            scope: str = '', extra: Optional[Dict[str, str]] = None) -> Dict[str, object]:
     """Persist a large filename list in Blob Storage and queue only its pointer.
 
     One contract for delete, purge and restore: payload blob, job row, one message, and one active
@@ -16429,6 +16453,7 @@ def _enqueue_bulk_photo_job(job_type: str, id_prefix: str, user_id: str, filenam
         _upsert_job_status(
             job_id, user_id, job_type, 'queued',
             totalItems=len(filenames), processedItems=0, payloadBlobName=blob_name, dedupeKey=dedupe_key,
+            **(extra or {}),
         )
         if jobs_table_client is not None:
             owner, deduped = job_contract.claim_job(
@@ -16449,6 +16474,7 @@ def _enqueue_bulk_photo_job(job_type: str, id_prefix: str, user_id: str, filenam
             'user_id': user_id,
             'jobId': job_id,
             'payloadBlobName': blob_name,
+            **(extra or {}),
         }, separators=(',', ':')))
         return {'status': 'queued', 'jobId': job_id, 'deduped': False}
     except Exception:
@@ -16467,6 +16493,10 @@ def _error_names(errors) -> List[str]:
         if name and name not in names:
             names.append(name)
     return names
+
+
+_BULK_PAST = {'delete': 'deleted', 'purge': 'purged', 'restore': 'restored', 'add': 'added'}
+_BULK_RESULT_KEY = {'photo_restore': 'restored', 'album_add_photos': 'added'}
 
 
 def _run_bulk_photo_job(
@@ -16512,8 +16542,8 @@ def _run_bulk_photo_job(
         status = ('done' if not errors else 'partial' if done_names else 'failed')
         if status == 'failed':
             extra['errorCode'] = 'internal'
-            extra['error'] = f'No photo could be {noun}d'
-        result_key = 'restored' if job_type == 'photo_restore' else 'deleted'
+            extra['error'] = f"No photo could be {_BULK_PAST.get(noun, noun)}"
+        result_key = _BULK_RESULT_KEY.get(job_type, 'deleted')
         _upsert_job_status(
             job_id, user_id, job_type, status,
             totalItems=total, processedItems=total, failedItems=len(errors),
@@ -16557,6 +16587,73 @@ def _run_photo_restore_job(user_id: str, job_id: str, payload_blob_name: str) ->
         result = _restore_photos_now(uid, names, reason='photo-restore-job', progress=progress)
         return list(result['restored']), list(result['errors'])
     _run_bulk_photo_job('photo_restore', user_id, job_id, payload_blob_name, 'restore', work)
+
+
+def _enqueue_album_add_job(user_id: str, album_id: str, filenames) -> Dict[str, object]:
+    """Queue a large add to one album. The same photo list for the same album joins the active job."""
+    return _enqueue_bulk_photo_job(
+        'album_add_photos', 'album-add', user_id, filenames, 'add',
+        scope=f'{album_id}:{_names_scope(filenames)}', extra={'albumId': album_id},
+    )
+
+
+def _run_album_add_job(user_id: str, job_id: str, payload_blob_name: str, album_id: str) -> None:
+    def work(uid, names, progress):
+        from routes import albums as album_routes
+        body, status = album_routes.add_photos_now(uid, album_id, names)
+        if status != 200:
+            return [], [f"album: {body.get('error') or 'Could not update the album'}"]
+        return list(body.get('added') or []), list(body.get('errors') or [])
+    _run_bulk_photo_job('album_add_photos', user_id, job_id, payload_blob_name, 'add', work)
+
+
+def _enqueue_smart_album_job(user_id: str, rule: str) -> Dict[str, object]:
+    """Queue one smart album. One rule runs once at a time for a library."""
+    job_id = f'smart-album:{user_id}:{uuid.uuid4().hex}'
+    dedupe_key = _bulk_dedupe_key('smart_album_create', user_id, rule)
+    try:
+        _upsert_job_status(job_id, user_id, 'smart_album_create', 'queued', dedupeKey=dedupe_key, rule=rule)
+        if jobs_table_client is not None:
+            owner, deduped = job_contract.claim_job(
+                jobs_table_client, user_id, dedupe_key, job_id, lambda other: _job_is_live(user_id, other))
+            if deduped:
+                try:
+                    jobs_table_client.delete_entity(partition_key=user_id, row_key=job_id)
+                except Exception:
+                    pass
+                return {'status': 'queued', 'jobId': owner, 'deduped': True}
+        if library_ops_queue_client is None:
+            raise RuntimeError('library operations queue is unavailable')
+        library_ops_queue_client.send_message(json.dumps({
+            'type': 'smart_album_create', 'userId': user_id, 'user_id': user_id, 'jobId': job_id, 'rule': rule,
+        }, separators=(',', ':')))
+        return {'status': 'queued', 'jobId': job_id, 'deduped': False}
+    except Exception:
+        app.logger.exception('Failed to queue smart album %s', job_id)
+        _upsert_job_status(job_id, user_id, 'smart_album_create', 'failed', error='Failed to queue smart album',
+                           errorCode='queue_unavailable')
+        return {'status': 'failed', 'jobId': job_id}
+
+
+def _run_smart_album_job(user_id: str, job_id: str, rule: str) -> None:
+    from routes import albums as album_routes
+    _upsert_job_status(job_id, user_id, 'smart_album_create', 'running', rule=rule)
+    try:
+        body, status = album_routes.create_smart_album_now(user_id, rule)
+    except Exception:
+        _upsert_job_status(job_id, user_id, 'smart_album_create', 'failed', error='Smart album failed', errorCode='internal')
+        raise
+    if status >= 400:
+        # A bad rule never works on a retry, and a read failure ends the job with its reason.
+        _upsert_job_status(job_id, user_id, 'smart_album_create', 'failed',
+                           error=str(body.get('error') or 'Smart album failed'), errorCode='internal')
+        return
+    album = body.get('album') or {}
+    _upsert_job_status(
+        job_id, user_id, 'smart_album_create', 'done',
+        result={'albumId': album.get('id') or album.get('albumId') or '', 'photoCount': body.get('photoCount') or 0,
+                'count': body.get('count') or 0, 'message': body.get('message') or ''},
+    )
 
 
 def _restore_photos_now(
@@ -18143,6 +18240,22 @@ def _handle_clustering_queue_payload(payload: Dict, job_id: str, user_id: str, j
             )
         except Exception:
             worker_logger.exception('Bulk photo delete failed for %s', user_id)
+            raise
+        return
+
+    if job_type == 'album_add_photos':
+        try:
+            _run_album_add_job(user_id, job_id, str(payload.get('payloadBlobName') or ''), str(payload.get('albumId') or ''))
+        except Exception:
+            worker_logger.exception('Album add failed for %s', user_id)
+            raise
+        return
+
+    if job_type == 'smart_album_create':
+        try:
+            _run_smart_album_job(user_id, job_id, str(payload.get('rule') or ''))
+        except Exception:
+            worker_logger.exception('Smart album failed for %s', user_id)
             raise
         return
 

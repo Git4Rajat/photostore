@@ -253,21 +253,11 @@ def get_album(album_id: str):
 _ALBUM_ADD_ATTEMPTS = 5
 
 
-@albums_bp.route('/albums/<album_id>/photos/add', methods=['POST'])
-@albums_bp.route('/api/albums/<album_id>/photos/add', methods=['POST'])
-def add_photos_to_album(album_id: str):
-    user_id, error = app._require_user_id()
-    if error:
-        return error
-    if not app._albums_table_available():
-        return app.jsonify({'error': 'Albums not configured'}), 503
-    entity = app._load_album_entity(user_id, album_id)
+def add_photos_now(user_id, album_id, filenames, entity=None):
+    """Add photos to an album. The route and the queued job both run this. Returns (body, status)."""
+    entity = entity or app._load_album_entity(user_id, album_id)
     if not entity:
-        return app.jsonify({'error': 'Album not found'}), 404
-    data = app.request.get_json(silent=True) or {}
-    filenames = data.get('filenames', [])
-    if not isinstance(filenames, list):
-        return app.jsonify({'error': 'filenames must be a list'}), 400
+        return {'error': 'Album not found'}, 404
 
     candidates = []
     errors = []
@@ -295,7 +285,7 @@ def add_photos_to_album(album_id: str):
         try:
             added = app.album_store.add(entity, candidates)
         except app.album_store.AlbumTooLarge as exc:
-            return app.jsonify({'error': str(exc), 'code': 'album_too_large'}), 413
+            return {'error': str(exc), 'code': 'album_too_large'}, 413
         entity['updatedAt'] = app.datetime.now(app.timezone.utc).isoformat()
         if app.album_store.is_table_backed(entity):
             app._save_album_entity(entity)
@@ -304,10 +294,42 @@ def add_photos_to_album(album_id: str):
             break
         entity = app._load_album_entity(user_id, album_id)
         if not entity:
-            return app.jsonify({'error': 'Album not found'}), 404
+            return {'error': 'Album not found'}, 404
     else:
-        return app.jsonify({'error': 'Album is being updated; please retry'}), 409
-    return app.jsonify({'success': True, 'added': added, 'errors': errors, 'album': app._album_entity_to_payload(entity)})
+        return {'error': 'Album is being updated; please retry'}, 409
+    return {'success': True, 'added': added, 'errors': errors, 'album': app._album_entity_to_payload(entity)}, 200
+
+
+@albums_bp.route('/albums/<album_id>/photos/add', methods=['POST'])
+@albums_bp.route('/api/albums/<album_id>/photos/add', methods=['POST'])
+def add_photos_to_album(album_id: str):
+    user_id, error = app._require_user_id()
+    if error:
+        return error
+    if not app._albums_table_available():
+        return app.jsonify({'error': 'Albums not configured'}), 503
+    entity = app._load_album_entity(user_id, album_id)
+    if not entity:
+        return app.jsonify({'error': 'Album not found'}), 404
+    data = app.request.get_json(silent=True) or {}
+    filenames = data.get('filenames', [])
+    if not isinstance(filenames, list):
+        return app.jsonify({'error': 'filenames must be a list'}), 400
+
+    if len(filenames) > app.BULK_MUTATION_MAX_ITEMS:
+        return app.jsonify({
+            'error': f'Too many photos; maximum is {app.BULK_MUTATION_MAX_ITEMS}',
+            'success': False,
+        }), 413
+    if len(filenames) >= app.ALBUM_ADD_ASYNC_THRESHOLD:
+        queued = app._enqueue_album_add_job(user_id, album_id, [str(f) for f in filenames])
+        if queued.get('status') != 'queued':
+            return app.jsonify({'error': 'Could not queue the album update', **queued, 'success': False}), 503
+        return app.jsonify({**queued, 'accepted': len(filenames), 'added': [], 'errors': [], 'success': True}), 202
+
+    body, status = add_photos_now(user_id, album_id, filenames, entity)
+    response = app.jsonify(body)
+    return response if status == 200 else (response, status)
 
 @albums_bp.route('/albums/<album_id>/photos/remove', methods=['POST'])
 @albums_bp.route('/api/albums/<album_id>/photos/remove', methods=['POST'])
@@ -440,23 +462,15 @@ def _resolve_existing_members(existing, filenames):
         app.app.logger.warning('Could not restore the members of smart album %s', existing.get('RowKey'), exc_info=True)
 
 
-@albums_bp.route('/albums/autocreate', methods=['POST'])
-@albums_bp.route('/api/albums/autocreate', methods=['POST'])
-def autocreate_albums():
-    user_id, error = app._require_user_id()
-    if error:
-        return error
-    if not app._albums_table_available():
-        return app.jsonify({'error': 'Albums not configured'}), 503
-
-    data = app.request.get_json(silent=True) or {}
-    requested_rule = str(data.get('rule') or 'recent-upload').strip().lower()
+def create_smart_album_now(user_id, rule_name):
+    """Create one smart album for the rule. The route and the queued job both run this. Returns (body, status)."""
+    requested_rule = str(rule_name or 'recent-upload').strip().lower()
     rule = app.SMART_ALBUM_RULES.get(requested_rule)
     if not rule:
-        return app.jsonify({
+        return {
             'error': 'Invalid smart album rule',
             'rules': sorted(set(app.SMART_ALBUM_RULES.values())),
-        }), 400
+        }, 400
 
     # Read the library from the local search database (disk) when this replica has a current
     # one: grouping 130k photos straight off the table took ~200 s and held a web thread the
@@ -477,7 +491,7 @@ def autocreate_albums():
             )
         except Exception as exc:
             app.app.logger.exception('Smart album metadata read failed')
-            return app.jsonify({'error': 'Unable to read photo metadata.'}), 503
+            return {'error': 'Unable to read photo metadata.'}, 503
 
     try:
         existing_rows = list(app.albums_table_client.query_entities(f"PartitionKey eq '{app._escape_odata(user_id)}'"))
@@ -492,7 +506,7 @@ def autocreate_albums():
     except Exception:
         # The scan is lazy, so a storage failure surfaces here, not at the query.
         app.app.logger.exception('Smart album metadata read failed')
-        return app.jsonify({'error': 'Unable to read photo metadata.'}), 503
+        return {'error': 'Unable to read photo metadata.'}, 503
 
     for candidate in candidates:
         name = candidate.get('name') or ''
@@ -533,14 +547,36 @@ def autocreate_albums():
         if truncated:
             response['message'] = (f'This group is larger than one album can hold; the first {len(filenames)} '
                                    'photos were added.')
-        return app.jsonify(response)
+        return response, 200
 
-    return app.jsonify({
+    return {
         'count': 0,
         'rule': rule,
         'album': None,
         'message': 'No new matching smart album could be created for this rule.',
-    })
+    }, 200
+
+
+@albums_bp.route('/albums/autocreate', methods=['POST'])
+@albums_bp.route('/api/albums/autocreate', methods=['POST'])
+def autocreate_albums():
+    user_id, error = app._require_user_id()
+    if error:
+        return error
+    if not app._albums_table_available():
+        return app.jsonify({'error': 'Albums not configured'}), 503
+
+    data = app.request.get_json(silent=True) or {}
+    rule_name = str(data.get('rule') or 'recent-upload').strip().lower()
+    rule = app.SMART_ALBUM_RULES.get(rule_name)
+    if not rule:
+        body, status = create_smart_album_now(user_id, rule_name)
+        return app.jsonify(body), status
+    # The rule scans the whole library, so the worker runs it. One rule runs once at a time.
+    queued = app._enqueue_smart_album_job(user_id, rule)
+    if queued.get('status') != 'queued':
+        return app.jsonify({'error': 'Could not queue the smart album', **queued, 'success': False}), 503
+    return app.jsonify({**queued, 'accepted': 1, 'count': 0, 'album': None}), 202
 
 @albums_bp.route('/albums/<album_id>/share', methods=['POST'])
 @albums_bp.route('/api/albums/<album_id>/share', methods=['POST'])
