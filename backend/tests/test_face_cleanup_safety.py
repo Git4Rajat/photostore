@@ -30,7 +30,7 @@ def cleanup_ctx(monkeypatch):
     monkeypatch.setattr(app, '_rebuild_metadata_faces_for_filename', lambda *a, **kw: {})
     monkeypatch.setattr(app, '_update_person_rep_embedding', lambda *a, **kw: None)
     monkeypatch.setattr(app, '_shared_names_in_batch', lambda *a: set())
-    monkeypatch.setattr(app, '_delete_photo_blobs_if_present', lambda *a: [])
+    monkeypatch.setattr(app, '_delete_photo_blobs_if_present', lambda *a, **k: [])
     for name in ('delete_hash_index_entry', 'delete_embeddings_entry',
                  '_batch_remove_job_rows', '_batch_remove_filenames_from_albums',
                  '_invalidate_metadata_scan_cache', 'touch_user_search_indexes_state'):

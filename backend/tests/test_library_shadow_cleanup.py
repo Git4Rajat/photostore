@@ -51,7 +51,7 @@ def isolated_cleanup(monkeypatch):
     ):
         monkeypatch.setattr(app, name, lambda *args, **kwargs: None)
     monkeypatch.setattr(app, '_shared_names_in_batch', lambda *args: set())
-    monkeypatch.setattr(app, '_delete_photo_blobs_if_present', lambda *args: [])
+    monkeypatch.setattr(app, '_delete_photo_blobs_if_present', lambda *args, **k: [])
 
 
 @pytest.mark.parametrize('cleanup', [app._purge_library_data, app._execute_library_clean])
@@ -134,7 +134,7 @@ def test_cleanup_streams_large_metadata_in_bounded_batches(monkeypatch):
         batches.append(len(names))
         return set()
     monkeypatch.setattr(app, '_shared_names_in_batch', shared)
-    monkeypatch.setattr(app, '_delete_photo_blobs_if_present', lambda name, extra: cleaned.append(name) or [])
+    monkeypatch.setattr(app, '_delete_photo_blobs_if_present', lambda name, extra, **k: cleaned.append(name) or [])
     original = faces.delete_entity
     def delete_face(**kwargs):
         assert faces.yielded <= len(faces.delete_calls) + 2 * app.DELETE_IO_CONCURRENCY

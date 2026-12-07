@@ -70,7 +70,7 @@ def test_finalized_upload_only_clears_tracking_fields(metadata_table, monkeypatc
 
     deleted=[]
     monkeypatch.setattr(app, '_delete_photo_blobs_if_present',
-                        lambda name, extra=None: deleted.append((name,extra)) or [])
+                        lambda name, extra=None, **k: deleted.append((name,extra)) or [])
     result = app._cleanup_failed_upload('lib-A', 'IMG_9434.jpeg')
 
     assert result['metadataAction'] == 'trackingCleared'
@@ -135,7 +135,7 @@ def test_completed_row_keeps_a_pending_blob_adopted_by_a_renamed_photo(metadata_
         pendingAnonymousBlob='adopted-blob', upload_started_at='2026-11-18T14:08:39+00:00',
     )
     deleted, unmapped = [], []
-    monkeypatch.setattr(app, '_delete_photo_blobs_if_present', lambda name, extra=None: deleted.append(name) or [])
+    monkeypatch.setattr(app, '_delete_photo_blobs_if_present', lambda name, extra=None, **k: deleted.append(name) or [])
     monkeypatch.setattr(app, 'delete_image_name_mapping', lambda library, blob: unmapped.append(blob))
     monkeypatch.setattr(app, 'original_filename_for_anonymous_id',
                         lambda library, blob: 'IMG_1456-06d9f4a3.HEIC' if blob == 'adopted-blob' else None)
@@ -155,7 +155,7 @@ def test_completed_row_still_deletes_a_truly_orphaned_pending_blob(metadata_tabl
         pendingAnonymousBlob='staged-duplicate', upload_started_at='2026-11-18T14:08:39+00:00',
     )
     deleted = []
-    monkeypatch.setattr(app, '_delete_photo_blobs_if_present', lambda name, extra=None: deleted.append(name) or [])
+    monkeypatch.setattr(app, '_delete_photo_blobs_if_present', lambda name, extra=None, **k: deleted.append(name) or [])
 
     app._cleanup_failed_upload('owner', 'IMG_2000.HEIC')
 
