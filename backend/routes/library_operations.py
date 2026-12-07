@@ -28,38 +28,6 @@ def library_delete():
         return app.jsonify({'error': 'Could not start deleting the library. Try again.', 'jobId': queued['jobId']}), 503
     return app.jsonify({'status': 'queued', 'jobId': queued['jobId'], 'accepted': True}), 202
 
-@library_operations_bp.route('/api/library/download/request', methods=['POST'])
-def library_download_request():
-    account_id, library_id, error = app._require_owner_context()
-    if error:
-        return error
-    existing_job_id = app._has_active_library_download_job(library_id)
-    if existing_job_id:
-        return app.jsonify(app._clustering_queue_response({'status': 'queued', 'jobId': existing_job_id}, activeLibraryId=library_id))
-    meta = app.library_store.get_library(library_id) or {}
-    library_name = str(meta.get('name') or '')
-    queued = app._enqueue_library_download_job(library_id, account_id, library_name)
-    return app.jsonify(app._clustering_queue_response(queued, activeLibraryId=library_id))
-
-@library_operations_bp.route('/api/library/download/status', methods=['GET'])
-def library_download_status():
-    _account_id, library_id, error = app._require_library_context(require_auth=True)
-    if error:
-        return error
-    job_id = str(app.request.args.get('jobId', '') or '')
-    if not job_id:
-        return app.jsonify({'status': 'unknown'})
-    row = app._get_job_row(library_id, job_id)
-    if row is None:
-        return app.jsonify({'status': 'unknown'})
-    result = row.get('result')
-    if isinstance(result, str):
-        try:
-            result = app.json.loads(result)
-        except Exception:
-            pass
-    return app.jsonify({'status': str(row.get('status') or 'unknown'), 'result': result, 'error': row.get('error')})
-
 @library_operations_bp.route('/api/library/export/manifest', methods=['GET'])
 def library_export_manifest_page():
     """One page of {filename, blobName} entries covering every non-deleted
