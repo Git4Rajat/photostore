@@ -13,6 +13,7 @@ ETags fence deletion of changed bytes, NOT replacement of a manifest pointer.
 Grace applies to BOTH bytes and the last pointer update (retirement time): an
 old blob freshly retired may still have readers. Readers must finish within
 the configured grace; an indefinitely paused reader needs its own reservation.
+Tag embeddings use min(configured grace, 1 h); see SHORT_GRACE_SECONDS.
 """
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -31,6 +32,12 @@ import index_publication
 KINDS = ('vector', 'people_embedding', 'tag_embedding', 'lexical_artifact', 'hash')
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_REFERENCES = 128
+# Tag merges publish a ~6 MB generation per maintenance job (minutes apart while
+# a library is being tagged). A tag reader loads the manifest and its NPZ in one
+# request, so the 24 h default would keep every generation of the last day and,
+# because the manifest is rewritten inside it, defer the whole kind. The
+# sidecar is only read by publishers under the catalog lock.
+SHORT_GRACE_SECONDS = {'tag_embedding': 60 * 60}
 
 
 class CleanupDeferred(RuntimeError):
@@ -56,6 +63,9 @@ class Policy:
             value = getattr(self, name)
             if type(value) is not int or not minimum <= value <= maximum:
                 raise ValueError('Invalid cleanup ' + name)
+
+    def grace_for(self, kind):
+        return min(self.grace_seconds, SHORT_GRACE_SECONDS.get(kind, self.grace_seconds))
 
     @classmethod
     def configured(cls):
@@ -295,7 +305,7 @@ def _young_sibling(service, scope, item, now, policy, check):
             props = client.get_blob_properties()
         except ResourceNotFoundError:
             continue
-        if now - _time(props.last_modified) < policy.grace_seconds:
+        if now - _time(props.last_modified) < policy.grace_for(scope.kind):
             return True
     return False
 
@@ -395,7 +405,8 @@ def cleanup_user_index_artifacts(user, *, storage=None, jobs=None, serialization
                     idle = _idle_snapshot(storage, jobs, user, now, scope.kind)
                     base = idle[0][2]
                     version, modified, refs = _reference_snapshot(storage, service, scope, user, base)
-                    if now - modified < policy.grace_seconds:
+                    grace = policy.grace_for(scope.kind)
+                    if now - modified < grace:
                         raise CleanupDeferred('Pointer retirement is inside reader grace')
                     newest = []
                     for item in _items(service, scope, policy, check):
@@ -419,7 +430,7 @@ def cleanup_user_index_artifacts(user, *, storage=None, jobs=None, serialization
                     retained = {generation for _, generation in newest}
                     for item in _items(service, scope, policy, check):
                         if (item.name in refs or scope.generation(item.name) in retained
-                                or now - _time(item.last_modified) < policy.grace_seconds):
+                                or now - _time(item.last_modified) < grace):
                             continue
                         if _young_sibling(service, scope, item, now, policy, check):
                             continue
@@ -430,7 +441,7 @@ def cleanup_user_index_artifacts(user, *, storage=None, jobs=None, serialization
                         client = service.get_blob_client(container=scope.container, blob=item.name)
                         props = client.get_blob_properties()
                         if (_version(props) != candidate_version
-                                or now - _time(props.last_modified) < policy.grace_seconds):
+                                or now - _time(props.last_modified) < grace):
                             raise CleanupDeferred('Candidate changed or became young')
                         check()
                         if _idle_snapshot(storage, jobs, user, now, scope.kind) != idle:
