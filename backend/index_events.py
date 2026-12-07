@@ -21,6 +21,11 @@ _budget = {'day': None, 'used': 0}
 PROGRESS_DAILY_BUDGET = int(os.getenv('INDEX_EVENTS_PROGRESS_DAILY_BUDGET', '3000'))
 PROGRESS_MIN_GAP_SECONDS = float(os.getenv('INDEX_EVENTS_PROGRESS_MIN_GAP_SECONDS', '30'))
 _progress = {'day': None, 'used': 0, 'last': {}}
+# A queued job pushes once when it ends (done, partial or failed): two messages at most per job
+# with its start, so the share is a count of finished jobs, not photos. Past it, clients keep
+# reading the job by id.
+JOB_DAILY_BUDGET = 1500
+_job_budget = {'day': None, 'used': 0}
 
 
 def enabled():
@@ -73,6 +78,26 @@ def publish_processing(library, wave_id, state='done'):
             _budget['used'] += 1
     _enqueue((library, 'processing', wave_id), {
         'type': 'processing', 'libraryId': library, 'waveId': wave_id, 'state': state})
+
+
+def publish_job(library, job_id, status):
+    """Advisory "a queued job ended" for the browser that follows it; GET /api/jobs stays authoritative.
+
+    One message per job, coalesced per (library, job). The message carries no result: the browser
+    reads the job by id. Past the daily share the push is skipped and the browser keeps polling."""
+    if not enabled():
+        return False
+    today = time.strftime('%Y-%m-%d', time.gmtime())
+    with _lock:
+        if _job_budget['day'] != today:
+            _job_budget.update(day=today, used=0)
+        if (library, 'job', job_id) not in _pending:
+            if _job_budget['used'] >= JOB_DAILY_BUDGET:
+                return False
+            _job_budget['used'] += 1
+    _enqueue((library, 'job', job_id), {
+        'type': 'job', 'libraryId': library, 'jobId': job_id, 'status': status})
+    return True
 
 
 def publish_progress(library, wave_id, stage, step=None, eta_seconds=None, *, force=False):

@@ -3844,6 +3844,24 @@ def _job_partition_key(user_id: str, job_type: str, fields: Dict) -> str:
     return user_id
 
 
+# Job types whose end already has its own signal, or that write one row per photo.
+_JOB_PUSH_EXCLUDED_TYPES = frozenset({'ipwork', 'index_build', 'upload_wave', 'media_preview'})
+
+
+def _push_job_end(entity: Dict) -> None:
+    """Tell the browsers of this library that a queued job ended. Never fails the job write."""
+    status = str(entity.get('status') or '')
+    job_type = str(entity.get('jobType') or '')
+    if status not in job_contract.TERMINAL_STATES or job_type in _JOB_PUSH_EXCLUDED_TYPES:
+        return
+    try:
+        import index_events
+        index_events.publish_job(str(entity.get('libraryId') or entity.get('userId') or ''),
+                                 str(entity.get('jobId') or ''), status)
+    except Exception:
+        app.logger.debug('Job end push unavailable', exc_info=True)
+
+
 def _upsert_job_status(job_id: str, user_id: str, job_type: str, status: str, **fields) -> None:
     if jobs_table_client is None:
         return
@@ -3864,6 +3882,7 @@ def _upsert_job_status(job_id: str, user_id: str, job_type: str, status: str, **
         jobs_table_client.upsert_entity(entity)
     except Exception:
         return
+    _push_job_end(entity)
     if partition_key != user_id:
         # jobs_status() (the notification-bell poller) only ever queries the
         # caller's own userId partition. library_clean/library_download jobs

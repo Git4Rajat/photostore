@@ -5,9 +5,11 @@ const sink = vi.hoisted(() => ({ publishNotification: vi.fn() }));
 vi.mock('./apiClient', () => ({ get: api.get }));
 vi.mock('./notificationSink', () => sink);
 vi.mock('./sessionScope', () => ({ sessionScope: () => 'scope-a' }));
+const demand = vi.hoisted(() => ({ noteIndexActivity: vi.fn() }));
+vi.mock('./indexDemand', () => demand);
 
 import {
-    dismissJob, getJobsSnapshot, jobsInScope, pollDelay, resetJobTrackerForTests, startJobTracker, trackJob,
+    dismissJob, getJobsSnapshot, jobsInScope, nudgeJobs, pollDelay, resetJobTrackerForTests, setJobPushLive, startJobTracker, trackJob,
 } from './jobTracker';
 
 const view = (extra: object) => ({ jobId: 'j1', status: 'running', kind: 'bulk_mutation', title: 'Photos moved to trash', message: '3000 photos moved to Recently Deleted.', activeText: 'Deleting 3000 photos… 40%', ...extra });
@@ -19,6 +21,7 @@ beforeEach(() => {
     resetJobTrackerForTests();
     api.get.mockReset();
     sink.publishNotification.mockReset();
+    demand.noteIndexActivity.mockReset();
     api.get.mockImplementation(async (url: string) => (url.startsWith('/api/jobs/active') ? { jobs: [] } : { jobs: [view({})] }));
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -142,5 +145,68 @@ describe('job tracker', () => {
         trackJob('j1', { label: 'x' });
         dismissJob('j1');
         expect(getJobsSnapshot()).toHaveLength(0);
+    });
+
+    it('reads rarely while the push socket is up, and at once when a push arrives', async () => {
+        const stop = startJobTracker();
+        setJobPushLive(true);
+        trackJob('j1', { label: 'x' });
+        await flush();
+        const idReads = () => api.get.mock.calls.filter(([url]) => String(url).startsWith('/api/jobs?ids=')).length;
+        const first = idReads();
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(idReads()).toBe(first); // the safety read is a minute away
+        nudgeJobs();
+        await flush();
+        expect(idReads()).toBe(first + 1);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(idReads()).toBe(first + 2);
+        stop();
+    });
+
+    it('goes back to close reads when the socket drops, and reads once when it returns', async () => {
+        const stop = startJobTracker();
+        trackJob('j1', { label: 'x' });
+        await flush();
+        const idReads = () => api.get.mock.calls.filter(([url]) => String(url).startsWith('/api/jobs?ids=')).length;
+        setJobPushLive(true);
+        await flush();
+        const afterUp = idReads();
+        setJobPushLive(false);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(idReads()).toBeGreaterThan(afterUp);
+        stop();
+    });
+
+    it('reads again after a push that arrives during a read', async () => {
+        const stop = startJobTracker();
+        setJobPushLive(true);
+        let release: () => void = () => undefined;
+        api.get.mockImplementation((url: string) => (url.startsWith('/api/jobs/active') ? Promise.resolve({ jobs: [] })
+            : new Promise((resolve) => { release = () => resolve({ jobs: [view({})] }); })));
+        trackJob('j1', { label: 'x' });
+        await flush();
+        nudgeJobs();
+        await flush();
+        const idReads = () => api.get.mock.calls.filter(([url]) => String(url).startsWith('/api/jobs?ids=')).length;
+        const during = idReads();
+        release();
+        await flush();
+        await flush();
+        expect(idReads()).toBe(during + 1);
+        stop();
+    });
+
+    it('keeps the push socket wanted while a job is followed', async () => {
+        const stop = startJobTracker();
+        trackJob('j1', { label: 'x' });
+        await flush();
+        expect(demand.noteIndexActivity).toHaveBeenCalled();
+        stop();
+    });
+
+    it('uses the long safety delay only with the socket up', () => {
+        expect(pollDelay(0, true)).toBe(60_000);
+        expect(pollDelay(0, false)).toBe(5_000);
     });
 });

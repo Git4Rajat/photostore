@@ -34,6 +34,20 @@ The older `GET /api/jobs/status` stays on the indexer until the browser stops us
 Each job view also has `percent`, `activeText` (for example `Deleting 3000 photos… 40%`), and the
 fields above. `activeText` is empty once the job ends.
 
+## Wake-up (Web PubSub, Free_F1)
+
+When a job ends (`done`, `partial` or `failed`), the process that writes the end state sends one
+`{type: 'job', libraryId, jobId, status}` message to the library group. It carries no result. The
+browser reads the job by id. Per-photo (`ipwork`), index build, upload wave and preview jobs send
+nothing: each has its own signal.
+
+- Budget: `JOB_DAILY_BUDGET` (1500 jobs a day per sending process), separate from the processing
+  and progress shares. Past it, the browser keeps polling. The total stays under the 20,000 a day of
+  Free_F1. Do not move to a paid tier for this.
+- Polling stays the fallback. With the socket up, the browser reads every 60 s as a safety read.
+  With the socket down, it reads every 5 s, then 15 s, then 30 s.
+- The socket stays open only while index work is in demand. A followed job counts as demand.
+
 ## Rules for a new job type
 
 1. Write `queued` before the queue send. Write `running` with `processedItems` after each chunk.

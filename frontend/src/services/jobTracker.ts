@@ -1,4 +1,5 @@
 import { get } from './apiClient';
+import { noteIndexActivity } from './indexDemand';
 import { publishNotification } from './notificationSink';
 import { sessionScope } from './sessionScope';
 
@@ -56,8 +57,10 @@ const REQUEST = { singleAttempt: true, timeout: 15000 };
 
 export const isSettled = (status: string): boolean => SETTLED.has(status);
 
-/** Read every 5 s at first, then slower. Stops by itself when nothing is active. */
-export const pollDelay = (ageMs: number): number => (ageMs < 2 * 60_000 ? 5_000 : ageMs < 10 * 60_000 ? 15_000 : 30_000);
+/** Read every 5 s at first, then slower. Stops by itself when nothing is active.
+ * With the push socket up, a message says when a job ended and only a safety read remains. */
+export const pollDelay = (ageMs: number, pushLive = false): number => (pushLive ? 60_000
+    : ageMs < 2 * 60_000 ? 5_000 : ageMs < 10 * 60_000 ? 15_000 : 30_000);
 
 let jobs: TrackedJob[] = [];
 let snapshot: readonly TrackedJob[] = [];
@@ -69,6 +72,8 @@ let running = false;
 let reading = false;
 let loaded = false;
 let adopted = false;
+let pushLive = false;
+let readAgain = false;
 
 const emit = () => { snapshot = [...jobs]; listeners.forEach((listener) => listener()); };
 
@@ -120,6 +125,8 @@ export const trackJob = (jobId: string, options: TrackOptions): void => {
     callbacks.set(jobId, options);
     persist();
     emit();
+    // The push socket stays open only while index work is in demand: a followed job counts.
+    noteIndexActivity();
     schedule(0);
 };
 
@@ -192,14 +199,17 @@ function schedule(delay: number) {
 }
 
 const tick = async (): Promise<void> => {
-    if (!running || reading) return;
+    if (!running) return;
+    if (reading) { readAgain = true; return; } // A push arrived during a read: read once more after it.
     const active = mine().filter((job) => !job.settledAt);
     if (!active.length) return;
     if (!visible()) return; // The return to the page wakes it again.
+    noteIndexActivity();
     reading = true;
     try { await readOnce(); } catch { /* Keep the jobs; the next read tries again. */ } finally { reading = false; }
     const left = mine().filter((job) => !job.settledAt);
-    if (left.length) schedule(pollDelay(Date.now() - Math.min(...left.map((job) => job.startedAt))));
+    if (readAgain) { readAgain = false; if (left.length) { schedule(0); return; } }
+    if (left.length) schedule(pollDelay(Date.now() - Math.min(...left.map((job) => job.startedAt)), pushLive));
 };
 
 /** Start following. Reads the saved ids once and adopts jobs started elsewhere. Returns the stopper. */
@@ -220,6 +230,18 @@ export const startJobTracker = (): (() => void) => {
     };
 };
 
+/** The push socket went up or down. Up: read rarely. Down: read closely again. */
+export const setJobPushLive = (live: boolean): void => {
+    if (pushLive === live) return;
+    pushLive = live;
+    if (live) { nudgeJobs(); return; } // A job may have ended while the socket was down.
+    // Down: a wait set for the long safety read must shrink to the close cadence.
+    const active = mine().filter((job) => !job.settledAt);
+    if (!running || !active.length) return;
+    if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+    schedule(pollDelay(Date.now() - Math.min(...active.map((job) => job.startedAt)), false));
+};
+
 /** Ask for a read now, for example when a push message says a job changed. */
 export const nudgeJobs = (): void => { if (running) { if (timer !== undefined) { clearTimeout(timer); timer = undefined; } schedule(0); } };
 
@@ -227,5 +249,5 @@ export const nudgeJobs = (): void => { if (running) { if (timer !== undefined) {
 export const resetJobTrackerForTests = (): void => {
     jobs = []; snapshot = []; callbacks.clear(); unknownSince.clear(); listeners.clear();
     if (timer !== undefined) clearTimeout(timer);
-    timer = undefined; running = false; reading = false; loaded = false; adopted = false;
+    timer = undefined; running = false; reading = false; loaded = false; adopted = false; pushLive = false; readAgain = false;
 };
