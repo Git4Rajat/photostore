@@ -532,6 +532,8 @@ def collect_library_artifacts(table,storage,metadata,library,*,limit=50,purge=Fa
         projection_pending=False
         if policy.get('cleanupBefore'):
             _,projection_pending=_cleanup_projection_history(store,storage,policy['cleanupBefore'],max(0,limit-deleted),check)
+        else:
+            _,projection_pending=_prune_projection_copies(store,storage,max(0,limit-deleted),check)
         # Capture can crash between writing a face snapshot and its manifest.
         # A durable cursor prevents protected first pages from starving orphans.
         partition='processing-artifacts-'+digest(library)
@@ -677,4 +679,36 @@ def _cleanup_projection_history(store,storage,cutoff,budget,check):
             for row in _all_pages(store,prefix):
                 if used>=budget:return used,True
                 check();store.table.delete_entity(store.partition,row['RowKey']);used+=1
+    return used,False
+
+
+# Each wave copies every published index artifact (O(library) bytes) under
+# wave-projections/ as its publication proof. Nothing reads a terminal wave's
+# copies again, so keep the newest few waves (retry anchors) and anything young.
+PROJECTION_KEEP_WAVES=2
+PROJECTION_MIN_AGE_SECONDS=24*60*60
+
+
+def _prune_projection_copies(store,storage,budget,check,*,keep=PROJECTION_KEEP_WAVES,min_age=PROJECTION_MIN_AGE_SECONDS):
+    """Delete old waves' immutable output blobs and their publication proofs only.
+    Journals, member evidence and obligation rows stay: settlement and deletion
+    proofs still read them. Blobs go before the proof row, so a crash leaves a
+    proof for missing blobs (harmless on a terminal wave) and never a leak.
+    Returns (used, pending)."""
+    terminal=sorted((wave for wave in _all_pages(store,'wave!') if wave['state'] in ('complete','cancelled')),
+        key=lambda wave:wave.get('createdAt',float('inf')))
+    cutoff=store.clock()-min_age
+    used=0
+    for wave in (terminal[:-keep] if keep>0 else terminal):
+        if wave.get('createdAt',float('inf'))>cutoff:continue
+        for proof in _all_pages(store,f'publication!{wave["waveId"]}!'):
+            for output in json.loads(proof['payload'])['outputs']:
+                if used>=budget:return used,True
+                check()
+                client=storage._get_blob_client(output['container'],output['blob'])
+                if client is None:raise RuntimeError('Projection cleanup storage unavailable')
+                try:client.delete_blob();used+=1
+                except ResourceNotFoundError:pass
+            check();store.table.delete_entity(store.partition,proof['RowKey']);used+=1
+            if used>=budget:return used,True
     return used,False
