@@ -4,6 +4,8 @@ import { LibrarySwitcher } from './LibrarySwitcher';
 import * as library from '../../../services/libraryClient';
 
 vi.mock('../../../services/libraryClient', () => ({ getMine: vi.fn(), switchLibrary: vi.fn(), leaveLibrary: vi.fn() }));
+const pending = vi.hoisted(() => ({ close: vi.fn(), toast: vi.fn() }));
+vi.mock('../store', () => ({ useStore: () => ({ pendingToast: (m: string) => { pending.toast(m); return pending.close; } }) }));
 vi.mock('../../../services/clientDataReset', () => ({ clearLibraryClientData: vi.fn() }));
 
 const mine = (libraries: Array<{ libraryId: string; name: string; isOwner?: boolean }>) => ({
@@ -66,5 +68,30 @@ describe('LibrarySwitcher', () => {
         fireEvent.click(screen.getByText('Cancel'));
         expect(screen.getByText('Leave Family')).toBeTruthy();
         expect(library.leaveLibrary).not.toHaveBeenCalled();
+    });
+
+    it('says "Switching library…" while the switch runs and closes it on failure', async () => {
+        vi.mocked(library.getMine).mockResolvedValue(mine([{ libraryId: 'a', name: 'Mine' }, { libraryId: 'b', name: 'Family' }]));
+        let fail: (e: Error) => void = () => {};
+        vi.mocked(library.switchLibrary).mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+        render(<LibrarySwitcher reload={vi.fn()} />);
+        fireEvent.click(await screen.findByText('Family'));
+        expect(pending.toast).toHaveBeenCalledWith('Switching library…');
+        expect(pending.close).not.toHaveBeenCalled();
+        expect((screen.getByText('Mine ✓') as HTMLButtonElement).disabled).toBe(true);
+        fail(new Error('nope'));
+        await screen.findByRole('alert');
+        expect(pending.close).toHaveBeenCalled();
+    });
+
+    it('says "Leaving library…" while the leave runs', async () => {
+        vi.mocked(library.getMine).mockResolvedValue(mine([{ libraryId: 'a', name: 'Mine' }, { libraryId: 'b', name: 'Family', isOwner: false }]));
+        vi.mocked(library.leaveLibrary).mockRejectedValue(new Error('nope'));
+        render(<LibrarySwitcher reload={vi.fn()} />);
+        fireEvent.click(await screen.findByText('Leave Family'));
+        fireEvent.click(screen.getByText('Leave library'));
+        expect(pending.toast).toHaveBeenCalledWith('Leaving library…');
+        await screen.findByRole('alert');
+        expect(pending.close).toHaveBeenCalled();
     });
 });

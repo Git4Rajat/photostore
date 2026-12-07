@@ -2,7 +2,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ invite: vi.fn(), removeMember: vi.fn(), confirm: vi.fn(), prompt: vi.fn(), transfer: vi.fn(), verify: vi.fn(), toast: vi.fn(), accept: vi.fn(), decline: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invite: vi.fn(), removeMember: vi.fn(), confirm: vi.fn(), prompt: vi.fn(), transfer: vi.fn(), verify: vi.fn(), toast: vi.fn(), accept: vi.fn(), decline: vi.fn(), pending: vi.fn(), close: vi.fn() }));
 vi.mock('../store', () => ({
     useStore: () => ({
         members: [
@@ -13,7 +13,7 @@ vi.mock('../store', () => ({
         receivedInvites: [{ inviteId: 'r1', libraryId: 'lib9', libraryName: 'Rao family', invitedBy: 'priya@example.test', expiresAt: Date.now() + 20 * 3_600_000 }],
         libraryName: 'Verma family', isOwner: true, maxMembers: 15, membersLoading: false, totalPhotos: 31, albums: [],
         fetchMembers: vi.fn(async () => {}), invite: mocks.invite, revokeInvite: vi.fn(), removeMember: mocks.removeMember,
-        renameLibrary: vi.fn(), toast: mocks.toast,
+        renameLibrary: vi.fn(), toast: mocks.toast, pendingToast: (m: string) => { mocks.pending(m); return mocks.close; },
     }),
 }));
 vi.mock('../../../services/backgroundRequestQueue', () => ({ enqueueBackgroundRequest: () => Promise.resolve() }));
@@ -23,7 +23,7 @@ vi.mock('../../../services/libraryClient', () => ({ getLibraryCost: () => new Pr
 import SharingPage, { inviteEnds } from './SharingPage';
 
 describe('Library and sharing', () => {
-    beforeEach(() => { mocks.invite.mockReset(); mocks.removeMember.mockReset(); mocks.confirm.mockReset(); mocks.prompt.mockReset(); mocks.transfer.mockReset(); mocks.verify.mockReset(); mocks.toast.mockReset(); mocks.accept.mockReset(); mocks.decline.mockReset(); });
+    beforeEach(() => { mocks.invite.mockReset(); mocks.removeMember.mockReset(); mocks.confirm.mockReset(); mocks.prompt.mockReset(); mocks.transfer.mockReset(); mocks.verify.mockReset(); mocks.toast.mockReset(); mocks.accept.mockReset(); mocks.decline.mockReset(); mocks.pending.mockReset(); mocks.close.mockReset(); });
     afterEach(cleanup);
 
     it('spells out both invite choices and sends the one picked', () => {
@@ -77,5 +77,38 @@ describe('Library and sharing', () => {
         await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Make owner' })); });
         expect(mocks.transfer).toHaveBeenCalledWith('u2', { confirmEmail: 'asha@example.test' });
         expect(mocks.toast).toHaveBeenCalledWith('nope', undefined, undefined, 'error');
+    });
+
+    it('shows a pending message while an invitation is declined, and keeps the buttons off', async () => {
+        let finish: () => void = () => {};
+        mocks.decline.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+        render(<SharingPage />);
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Decline' })); });
+        expect(mocks.pending).toHaveBeenCalledWith('Declining invitation…');
+        expect((screen.getByRole('button', { name: 'Join' }) as HTMLButtonElement).disabled).toBe(true);
+        expect(mocks.toast).not.toHaveBeenCalled();
+        await act(async () => { finish(); });
+        expect(mocks.close).toHaveBeenCalled();
+        expect(mocks.toast).toHaveBeenCalledWith('Invitation declined');
+        expect((screen.getByRole('button', { name: 'Join' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it('shows a pending message while an invitation is accepted, and closes it on failure', async () => {
+        mocks.accept.mockRejectedValue(new Error('gone'));
+        render(<SharingPage />);
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Join' })); });
+        expect(mocks.pending).toHaveBeenCalledWith('Accepting invitation…');
+        expect(mocks.close).toHaveBeenCalled();
+        expect(mocks.toast).toHaveBeenCalledWith('gone', undefined, undefined, 'error');
+    });
+
+    it('shows "Transferring ownership…" while the library is handed over', async () => {
+        mocks.confirm.mockResolvedValue(true);
+        mocks.prompt.mockResolvedValue('asha@example.test');
+        mocks.transfer.mockRejectedValue(new Error('nope'));
+        render(<SharingPage />);
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Make owner' })); });
+        expect(mocks.pending).toHaveBeenCalledWith('Transferring ownership…');
+        expect(mocks.close).toHaveBeenCalled();
     });
 });

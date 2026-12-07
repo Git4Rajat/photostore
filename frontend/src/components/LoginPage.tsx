@@ -28,6 +28,7 @@ const PasswordLogin: React.FC<{ initialEmail?: string; onAuthenticated?: () => P
     const [email, setEmail] = useState(() => initialEmail || passwordAuth.getEmailHint());
     const [password, setPassword] = useState('');
     const [pending, setPending] = useState(false);
+    const [sendingReset, setSendingReset] = useState(false);
     const [errorMessage, setErrorMessage] = useState('');
     // Which fields the message is about: a failed sign-in does not say which half was wrong, so both are marked.
     const [badFields, setBadFields] = useState<Array<'email' | 'password'>>([]);
@@ -74,11 +75,13 @@ const PasswordLogin: React.FC<{ initialEmail?: string; onAuthenticated?: () => P
             fail('Enter your email address first, then choose Forgot password.', ['email']);
             return;
         }
+        setSendingReset(true);
         try {
             await passwordAuth.requestPasswordReset(email.trim());
         } catch {
             // Swallowed on purpose: the outcome must not change what the page says.
         } finally {
+            setSendingReset(false);
             // Always show the same confirmation regardless of outcome so we
             // never reveal whether an address is actually on file.
             onResetSent(email.trim());
@@ -115,8 +118,8 @@ const PasswordLogin: React.FC<{ initialEmail?: string; onAuthenticated?: () => P
                 invalid={badFields.includes('password')}
                 describedBy={errorMessage ? 'auth-error' : undefined}
                 labelAction={(
-                    <button type="button" className="auth-link" onClick={handleForgot} disabled={pending}>
-                        Forgot password?
+                    <button type="button" className="auth-link" onClick={handleForgot} disabled={pending || sendingReset}>
+                        {sendingReset ? 'Sending link…' : 'Forgot password?'}
                     </button>
                 )}
             />
@@ -128,12 +131,15 @@ const PasswordLogin: React.FC<{ initialEmail?: string; onAuthenticated?: () => P
 };
 
 const ResetSent: React.FC<{ email: string; onBack: () => void }> = ({ email, onBack }) => {
-    const resend = async () => {
+    const [resend, setResend] = useState<'idle' | 'sending' | 'sent'>('idle');
+    const sendAgain = async () => {
+        setResend('sending');
         try {
             await passwordAuth.requestPasswordReset(email);
         } catch {
             // Same page whatever happens, so nothing about the address leaks.
         }
+        setResend('sent');
     };
     return (
         <div className="auth-center">
@@ -145,7 +151,9 @@ const ResetSent: React.FC<{ email: string; onBack: () => void }> = ({ email, onB
             <button type="button" className="auth-btn top" onClick={onBack}>Back to sign in</button>
             <p className="auth-note">
                 Nothing after a few minutes? Check spam, or{' '}
-                <button type="button" className="auth-link" onClick={resend}>send it again</button>.
+                <button type="button" className="auth-link" onClick={sendAgain} disabled={resend === 'sending'}>
+                    {resend === 'sending' ? 'sending it…' : resend === 'sent' ? 'send it once more' : 'send it again'}</button>.
+                {resend === 'sent' && <span role="status"> We sent it again.</span>}
             </p>
         </div>
     );
