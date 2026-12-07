@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import * as library from '../../../services/libraryClient';
 import { clearLibraryClientData } from '../../../services/clientDataReset';
+import { useStore } from '../store';
 
 type Summary = Awaited<ReturnType<typeof library.getMine>>['libraries'][number];
 
@@ -12,6 +13,7 @@ export const LibrarySwitcher: React.FC<{
     // Swappable for tests; a switch needs a full reload so every in-memory store rebootstraps.
     reload?: () => void;
 }> = ({ onSwitched, reload = () => window.location.assign('/') }) => {
+    const { pendingToast } = useStore();
     const [libraries, setLibraries] = useState<Summary[]>([]);
     const [activeId, setActiveId] = useState('');
     const [busyId, setBusyId] = useState('');
@@ -36,6 +38,7 @@ export const LibrarySwitcher: React.FC<{
         if (id === activeId || busyId) return;
         setBusyId(id);
         setError('');
+        const done = pendingToast('Switching library…');
         try {
             await library.switchLibrary(id);
             // Cached photos/people/albums belong to the old library.
@@ -43,6 +46,7 @@ export const LibrarySwitcher: React.FC<{
             onSwitched?.();
             reload();
         } catch (err) {
+            done();
             setBusyId('');
             setError(err instanceof Error ? err.message : 'Could not switch libraries.');
         }
@@ -52,6 +56,7 @@ export const LibrarySwitcher: React.FC<{
         if (busyId) return;
         setBusyId(id);
         setError('');
+        const done = pendingToast('Leaving library…');
         try {
             // The server drops the user back into their own library.
             await library.leaveLibrary(id);
@@ -59,6 +64,7 @@ export const LibrarySwitcher: React.FC<{
             onSwitched?.();
             reload();
         } catch (err) {
+            done();
             setBusyId('');
             setError(err instanceof Error ? err.message : 'Could not leave that library.');
         }

@@ -65,9 +65,11 @@ const InviteForm: React.FC<{
 const SharingPage: React.FC = () => {
     const {
         members, pendingInvites, receivedInvites, libraryName, isOwner, maxMembers, membersLoading,
-        fetchMembers, invite, revokeInvite, removeMember, renameLibrary, toast, totalPhotos, albums,
+        fetchMembers, invite, revokeInvite, removeMember, renameLibrary, toast, pendingToast, totalPhotos, albums,
     } = useStore();
     const [inviteOpen, setInviteOpen] = useState(false);
+    // True while an ownership or invitation request is in flight; the buttons wait for it.
+    const [busy, setBusy] = useState(false);
     const passwordMode = (getRuntimeConfig().authMode || '').toLowerCase() === 'password';
     // Removing someone takes the whole library away from them, so it asks first.
     const confirmRemove = async (userId: string, label: string) => {
@@ -88,33 +90,47 @@ const SharingPage: React.FC = () => {
             danger: true,
         });
         if (!ok) return;
+        let done: (() => void) | undefined;
         try {
             if (passwordMode) {
                 const password = await promptDialog({ title: 'Confirm your password', label: 'Password', type: 'password', confirmLabel: 'Continue' });
                 if (!password) return;
+                setBusy(true);
+                done = pendingToast('Transferring ownership…');
                 await library.transferOwnership(userId, { proof: await library.verifyLibraryPassword(password) });
             } else {
                 const typed = await promptDialog({ title: 'Confirm new owner', label: `Type ${label} to confirm`, confirmLabel: 'Make owner' });
                 if (!typed) return;
+                setBusy(true);
+                done = pendingToast('Transferring ownership…');
                 await library.transferOwnership(userId, { confirmEmail: typed });
             }
             window.location.assign('/');
         } catch (err) {
+            done?.();
+            setBusy(false);
             toast(err instanceof Error ? err.message : 'Couldn’t hand over the library', undefined, undefined, 'error');
         }
     };
     // Invitations other libraries sent to this account. Accepting changes the active library, so reload.
     const answerInvite = async (invite: library.ReceivedInvite, accept: boolean) => {
+        if (busy) return;
+        setBusy(true);
+        const done = pendingToast(accept ? 'Accepting invitation…' : 'Declining invitation…');
         try {
             if (accept) {
                 await library.acceptReceivedInvite(invite);
                 window.location.assign('/');
             } else {
                 await library.declineReceivedInvite(invite);
+                done();
+                setBusy(false);
                 toast('Invitation declined');
                 void fetchMembers();
             }
         } catch (err) {
+            done();
+            setBusy(false);
             toast(err instanceof Error ? err.message : 'Couldn’t answer that invitation', undefined, undefined, 'error');
             void fetchMembers();
         }
@@ -246,8 +262,8 @@ const SharingPage: React.FC = () => {
                                             <b>{r.libraryName || 'A shared library'}</b>
                                             <span>{r.invitedBy ? `From ${r.invitedBy} · ` : ''}{inviteEnds(r.expiresAt)}</span>
                                         </span>
-                                        <button type="button" className="btn-link" onClick={() => void answerInvite(r, true)}>Join</button>
-                                        <button type="button" className="btn-link muted" onClick={() => void answerInvite(r, false)}>Decline</button>
+                                        <button type="button" className="btn-link" disabled={busy} onClick={() => void answerInvite(r, true)}>Join</button>
+                                        <button type="button" className="btn-link muted" disabled={busy} onClick={() => void answerInvite(r, false)}>Decline</button>
                                     </div>
                                 ))}
                             </div>
@@ -264,7 +280,7 @@ const SharingPage: React.FC = () => {
                                 {m.isOwner && <span className="member-badge owner">Owner</span>}
                                 {isOwner && !m.isOwner && !m.isSelf && (
                                     <>
-                                        <button data-ro="" type="button" className="btn-link muted" onClick={() => void makeOwner(m.userId, m.email || m.userId)}>Make owner</button>
+                                        <button data-ro="" type="button" className="btn-link muted" disabled={busy} onClick={() => void makeOwner(m.userId, m.email || m.userId)}>Make owner</button>
                                         <button data-ro="" type="button" className="btn-link muted" onClick={() => void confirmRemove(m.userId, m.email || m.userId)}>Remove</button>
                                     </>
                                 )}

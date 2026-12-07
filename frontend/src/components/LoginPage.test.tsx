@@ -84,3 +84,27 @@ it('confirms a reset in the same words whatever the outcome, with a way back', a
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
     expect((screen.getByLabelText('Email address') as HTMLInputElement).value).toBe('rajat@example.com');
 });
+
+it('shows "Sending link…" on the forgot button while the reset request runs', async () => {
+    let finish: () => void = () => {};
+    mocks.forgot.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+    mount();
+    type('Email address', 'rajat@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }));
+    const busy = screen.getByRole('button', { name: 'Sending link…' }) as HTMLButtonElement;
+    expect(busy.disabled).toBe(true);
+    await act(async () => { finish(); });
+    expect(screen.getByRole('heading', { name: 'Check your email' })).toBeTruthy();
+});
+
+it('shows a busy label and a result when the reset link is sent again', async () => {
+    mount();
+    type('Email address', 'rajat@example.com');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' })); });
+    let finish: () => void = () => {};
+    mocks.forgot.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'send it again' }));
+    expect((screen.getByRole('button', { name: 'sending it…' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { finish(); });
+    expect(screen.getByRole('status').textContent).toContain('We sent it again.');
+});
