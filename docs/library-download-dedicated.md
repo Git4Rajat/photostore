@@ -20,9 +20,9 @@ upload machinery or the cluster worker.
 - **There is no Download library button.** The browser downloader (`libraryExportDownloader.ts`,
   `opfsDownloadStaging.ts`, `serviceWorkerDownload.ts`) was deleted with the legacy UI on 2026-11-05 (c500018).
   `frontend/public/download-sw.js` and the client's manifest call are orphans.
-- **Two backends survive.** `GET /api/library/export/manifest` (archive role: 500 `{filename, blobName}` per
-  page plus one container read SAS) and the server zip worker `_execute_library_download` (cluster role:
-  2 GB `ZIP_STORED` parts written to `library-exports`, 8 concurrent blob reads).
+- **One older backend survives.** `GET /api/library/export/manifest` (archive role: 500 `{filename, blobName}` per
+  page plus one container read SAS). The server zip worker (`_execute_library_download`, `/api/library/download/request`
+  and `/status`) was removed on 2026-12-07; the `library-exports` container is still created and swept by library clean.
 - **Measured** (laptop in Sweden to East US storage, 2026-11-15): one connection 8.1 Mbit/s, four or more
   9.9 Mbit/s on a ~10 Mbit/s line; ~92 ms round trip, ~0.4 s for a first HTTPS request.
 
@@ -85,8 +85,7 @@ No folder access there. Two options, in order of preference:
   is served by `download-sw.js` as one ordinary download (`Keepsake-<library>-part-N.zip`, 4 GB parts). One
   save prompt per part, no staging, full line rate. A part cannot resume mid-way, but a finished part is never
   repeated.
-- **Server zip parts** (`_execute_library_download`) stay as the last resort for browsers without service
-  worker streaming, unchanged.
+- **Server zip parts** were removed on 2026-12-07; nothing in the UI called them.
 
 ### Manifest: one dedicated endpoint, whole library, self-sufficient
 
@@ -104,8 +103,8 @@ No folder access there. Two options, in order of preference:
   delegation key's lifetime, 24–48 h); the client calls it at start and again 30 min before expiry or on a
   403. This is the only server call during the transfer.
 
-Both require the library owner, as the current manifest does. The old `/api/library/export/manifest` and
-`/api/library/download/*` job endpoints stay until the UI ships, then go.
+Both require the library owner, as the current manifest does. The old `/api/library/export/manifest`
+stays until the UI ships, then goes.
 
 ### Security notes
 

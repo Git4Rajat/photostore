@@ -39,17 +39,15 @@ it('routes all management actions to core and retains authentication headers', a
     expect(mocks.storeToken).toHaveBeenLastCalledWith('replacement');
 });
 
-it('routes deletion, cleanup and both download mechanisms to archive', async () => {
+it('routes deletion, cleanup and the download manifest to archive', async () => {
     await library.deleteLibrary();
     await library.requestLibraryClean('proof');
     await library.confirmLibraryClean('token');
     await library.getLibraryCleanStatus('job');
     await library.getLibraryCleanConfirmationStatus('token');
     await library.getLibraryCleanupInfo();
-    await library.requestLibraryDownload();
-    await library.getLibraryDownloadStatus('job');
     await library.getLibraryExportManifestPage('cursor');
-    expect(fetchMock).toHaveBeenCalledTimes(9);
+    expect(fetchMock).toHaveBeenCalledTimes(7);
     for (const [url] of fetchMock.mock.calls) expect(url).toMatch(/^https:\/\/archive\/api\/library/);
     expect(fetchMock.mock.calls[0][1].method).toBe('DELETE');
     expect(mocks.publish).toHaveBeenCalledWith('library-cleanup', expect.any(Array), expect.objectContaining({ jobId: 'job', notifyCurrentTab: true }));

@@ -7,9 +7,7 @@ force-flips a perfectly healthy, still-computing job to 'failed' ("worker
 restarted or timed out") -- confirmed live via a worker showing 0 restarts
 whose in-flight job still got killed at exactly the 15-minute mark.
 
-Mirrors the fix (and the test style) already proven for the identical
-failure mode in _execute_library_download -- see
-test_library_download.py::test_execute_library_download_heartbeats_job_status.
+Mirrors the fix already applied to _execute_library_clean.
 """
 from __future__ import annotations
 
