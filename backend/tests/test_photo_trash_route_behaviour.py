@@ -62,7 +62,7 @@ class TestRestore:
         assert side_effects['rebuild'] == []
 
     def test_restores_found_photos_and_refreshes_indexes(self, http, monkeypatch, side_effects):
-        monkeypatch.setattr(app, '_restore_deleted_file', lambda user, name: {} if name != 'gone.jpg' else None)
+        monkeypatch.setattr(app, '_restore_deleted_rows', lambda user, names: {n: ('restored' if n != 'gone.jpg' else 'not_found') for n in names})
         body = http.post(self.URL, json={'filenames': ['a.jpg', 'gone.jpg', 'b.jpg']}).json
         assert body == {'restored': ['a.jpg', 'b.jpg'], 'errors': ['gone.jpg: Not found'], 'success': True}
         assert side_effects['faces'] == [(['a.jpg', 'b.jpg'], False)]
@@ -70,7 +70,7 @@ class TestRestore:
         assert side_effects['rebuild'] == [('photo-restore', 'people'), ('photo-restore', 'sort'), ('photo-restore', 'albums')] and side_effects['cache'] == 1
 
     def test_nothing_restored_means_no_index_work(self, http, monkeypatch, side_effects):
-        monkeypatch.setattr(app, '_restore_deleted_file', lambda user, name: None)
+        monkeypatch.setattr(app, '_restore_deleted_rows', lambda user, names: {n: 'not_found' for n in names})
         body = http.post(self.URL, json={'filenames': ['gone.jpg']}).json
         assert body['success'] is False
         assert side_effects['faces'] == [] and side_effects['rebuild'] == [] and side_effects['cache'] == 0
@@ -79,7 +79,7 @@ class TestRestore:
         def boom(*a, **k):
             raise RuntimeError('index down')
 
-        monkeypatch.setattr(app, '_restore_deleted_file', lambda user, name: {})
+        monkeypatch.setattr(app, '_restore_deleted_rows', lambda user, names: {n: 'restored' for n in names})
         for hook in ('_set_faces_source_deleted_for_filenames', 'touch_user_search_indexes_state',
                      'touch_user_people_index_state', '_trigger_indexer_rebuild'):
             monkeypatch.setattr(app, hook, boom)

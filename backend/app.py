@@ -16616,6 +16616,86 @@ def _restore_deleted_file(user_id: str, filename: str) -> Optional[Dict[str, Any
     raise RuntimeError('Concurrent photo restoration requires retry')
 
 
+def _restore_one_isolated(user_id: str, filename: str) -> str:
+    """Per-row restore that reports its own failure instead of failing the whole batch."""
+    try:
+        return 'restored' if _restore_deleted_file(user_id, filename) is not None else 'not_found'
+    except Exception:
+        app.logger.warning('Restore failed for %s/%s', user_id, filename, exc_info=True)
+        return 'error'
+
+
+def _restore_deleted_rows(user_id: str, names: List[str]) -> Dict[str, str]:
+    """Restore trashed rows, returning name -> 'restored' | 'not_found' | 'error'.
+
+    The mirror of _soft_delete_rows: rows are read in parallel and written back in one Table transaction per
+    SOFT_DELETE_TRANSACTION_SIZE (one source write for the group instead of one per photo), the trash-index
+    entries are removed once for the group, and a group that loses a race or is refused falls back to row-by-row
+    restores at limited concurrency, so one bad row never fails the others.
+    """
+    outcomes: Dict[str, str] = {}
+
+    def _load(name: str):
+        try:
+            return name, metadata_table_client.get_entity(partition_key=user_id, row_key=name), None
+        except ResourceNotFoundError:
+            return name, None, None
+        except Exception as exc:
+            return name, None, exc
+
+    for start in range(0, len(names), SOFT_DELETE_TRANSACTION_SIZE):
+        group = names[start:start + SOFT_DELETE_TRANSACTION_SIZE]
+        with ThreadPoolExecutor(max_workers=min(DELETE_IO_CONCURRENCY, len(group))) as executor:
+            loaded = list(executor.map(_load, group))
+        operations, written, fallback = [], [], []
+        for name, entity, failure in loaded:
+            if failure is not None:
+                app.logger.warning('Could not read %s/%s for restore', user_id, name, exc_info=failure)
+                outcomes[name] = 'error'
+            elif entity is None:
+                outcomes[name] = 'not_found'
+            elif str(entity.get('processing_state') or '').strip().lower() != 'deleted':
+                outcomes[name] = 'restored'  # already live; only its trash-index entry can be left over
+                written.append(name)
+            else:
+                version = getattr(entity, 'metadata', {}).get('etag')
+                if not version or version == '*':
+                    fallback.append(name)
+                    continue
+                try:
+                    pre_delete = json.loads(entity.get('preDeleteStatuses') or '{}')
+                except (TypeError, ValueError):
+                    pre_delete = {}
+                entity['processing_state'] = 'active'
+                entity['deletedAt'] = ''
+                entity['preDeleteStatuses'] = ''
+                for status_field, _ in BROWSER_PROCESSING_STATUS_FIELDS:
+                    entity[status_field] = pre_delete.get(status_field, 'pending')
+                entity['last_processing_update'] = datetime.now(timezone.utc).isoformat()
+                operations.append(('update', entity, {
+                    'mode': UpdateMode.MERGE, 'etag': version, 'match_condition': MatchConditions.IfNotModified}))
+                written.append(name)
+        if operations:
+            try:
+                metadata_table_client.submit_transaction(operations)
+                for name in written:
+                    outcomes[name] = 'restored'
+            except Exception:
+                app.logger.info('Restore transaction for %s was refused; %s rows go one by one', user_id, len(written),
+                                exc_info=True)
+                fallback.extend(name for name in written if outcomes.get(name) != 'restored')
+                written = [name for name in written if outcomes.get(name) == 'restored']
+        elif written:
+            for name in written:
+                outcomes[name] = 'restored'
+        if written:
+            _trash_index_remove(user_id, written)
+        if fallback:
+            with ThreadPoolExecutor(max_workers=min(DELETE_SOURCE_WRITE_CONCURRENCY, len(fallback))) as executor:
+                outcomes.update(zip(fallback, executor.map(lambda name: _restore_one_isolated(user_id, name), fallback)))
+    return outcomes
+
+
 def _strip_deleted_people_from_photos(user_id: str, person_ids: set, skip_names: set) -> None:
     """Remove ``person_ids`` from the peopleIds of every surviving photo (streamed scan)."""
     try:
@@ -16779,18 +16859,30 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
     deletion success with hidden faces. Returns (deleted, errors, deleted_person_ids).
     """
     import processing_cleanup
+    _stages: Dict[str, float] = {}
+    _mark = _started = time.perf_counter()
+
+    def _stage(label: str) -> None:
+        nonlocal _mark
+        now = time.perf_counter()
+        _stages[label] = round(now - _mark, 3)
+        _mark = now
+
     processing_cleanup.fence_photo_deletion(jobs_table_client,metadata_table_client,user_id,filenames)
     deleted: List[str] = []
     errors: List[str] = []
     if not filenames:
         return deleted, errors, set()
     names_set = set(filenames)
+    _stage('fence')
 
     with ThreadPoolExecutor(max_workers=DELETE_IO_CONCURRENCY) as executor:
         metadata_results = list(executor.map(lambda n: (n, _get_metadata_entity(user_id, n)), filenames))
     own_rows_by_name = {name: metadata for name, metadata in metadata_results if metadata is not None}
 
+    _stage('read_rows')
     shared_names = _shared_names_in_batch(names_set, user_id)
+    _stage('shared_names')
 
     # Batch the image+thumbnail blob deletes across the whole chunk (Blob
     # Batch API, up to 256 blobs/request) instead of one delete_blob() call
@@ -16816,6 +16908,7 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
         for safe_name in metadata_blob_to_names.get(failed_blob, ()):
             blob_errors_by_name.setdefault(safe_name, []).append('blob metadata: delete failed')
 
+    _stage('blobs')
     for safe_name, metadata in own_rows_by_name.items():
         if safe_name in shared_names:
             continue
@@ -16838,6 +16931,7 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
             continue
         deleted.append(safe_name)
 
+    _stage('name_mappings')
     ready_names_set = set(deleted)
     deleted = []
     deleted_person_ids = set()
@@ -16848,6 +16942,7 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
         errors.extend(f'{name}: face cleanup failed' for name in sorted(ready_names_set))
         ready_names_set = set()
 
+    _stage('faces')
     # Batch the metadata-row deletes via a table transaction (up to 100/request)
     # instead of one delete_entity() call per file; a failing transaction falls
     # back to per-row deletes for just that batch (see _batch_delete_table_entities).
@@ -16855,6 +16950,7 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
     for name in sorted(metadata_delete_failed):
         errors.append(f'{name}: metadata: delete failed')
     metadata_deleted_set = ready_names_set - metadata_delete_failed
+    _stage('metadata_rows')
 
     def _finish_hard_delete(safe_name: str) -> None:
         metadata = own_rows_by_name[safe_name]
@@ -16869,18 +16965,24 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
 
     with ThreadPoolExecutor(max_workers=DELETE_IO_CONCURRENCY) as executor:
         list(executor.map(_finish_hard_delete, sorted(metadata_deleted_set)))
+    _stage('finish_rows')
     deleted = sorted(metadata_deleted_set)
     deleted_names_set = set(deleted)
     try:
         _batch_remove_job_rows(user_id, deleted_names_set)
     except Exception as exc:
         app.logger.warning('Batch job cleanup failed for %s: %s', user_id, exc)
+    _stage('job_rows')
     try:
         _batch_remove_filenames_from_albums(user_id, deleted_names_set)
     except Exception as exc:
         app.logger.warning('Batch album cleanup failed for %s: %s', user_id, exc)
 
+    _stage('albums')
     processing_cleanup.opportunistic_artifact_cleanup(jobs_table_client,storage_utils_module,metadata_table_client,user_id)
+    _stage('artifact_cleanup')
+    app.logger.info('purge timing photos=%d deleted=%d elapsed=%.3fs stages=%s', len(filenames), len(deleted),
+                    time.perf_counter() - _started, json.dumps(_stages))
     return deleted, errors, deleted_person_ids
 
 

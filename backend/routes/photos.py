@@ -1363,12 +1363,13 @@ def restore_trashed_photos():
     if not valid_names:
         return app.jsonify({'restored': restored, 'errors': errors, 'success': False})
 
+    outcomes = app._restore_deleted_rows(user_id, valid_names)
     for safe_name in valid_names:
-        entity = app._restore_deleted_file(user_id, safe_name)
-        if entity is None:
-            errors.append(f'{safe_name}: Not found')
-        else:
+        outcome = outcomes.get(safe_name, 'error')
+        if outcome == 'restored':
             restored.append(safe_name)
+        else:
+            errors.append(f"{safe_name}: {'Not found' if outcome == 'not_found' else 'Could not restore'}")
 
     if restored:
         app._invalidate_metadata_scan_cache(user_id)
@@ -1405,12 +1406,13 @@ def restore_all_trashed_photos():
 
     restored = []
     errors: app.List[str] = []
+    outcomes = app._restore_deleted_rows(user_id, trashed_names)
     for safe_name in trashed_names:
-        entity = app._restore_deleted_file(user_id, safe_name)
-        if entity is None:
-            errors.append(f'{safe_name}: Not found')
-        else:
+        outcome = outcomes.get(safe_name, 'error')
+        if outcome == 'restored':
             restored.append(safe_name)
+        else:
+            errors.append(f"{safe_name}: {'Not found' if outcome == 'not_found' else 'Could not restore'}")
 
     if restored:
         app._invalidate_metadata_scan_cache(user_id)
