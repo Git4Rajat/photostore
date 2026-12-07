@@ -901,7 +901,7 @@ def test_shared_guard_loss_stops_later_families_and_reports_actual_deletion(env)
 def test_reader_grace_protects_both_tag_sidecars_even_outside_retention_heap(env, young_suffix):
     scope, _, _ = setup_scope(env, 'tag_embedding')
     old_suffix = '.sqlite' if young_suffix == '.npz' else '.npz'
-    young = add(env, scope, 1, suffix=young_suffix, modified=NOW - timedelta(hours=1))
+    young = add(env, scope, 1, suffix=young_suffix, modified=NOW - timedelta(minutes=10))
     old = add(env, scope, 1, suffix=old_suffix)
     # A still-newer unrelated generation occupies the bounded retention slot.
     add(env, scope, 2, modified=NOW)
