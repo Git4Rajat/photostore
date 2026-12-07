@@ -136,6 +136,48 @@ describe('index-backed gallery', () => {
         expect(store.toasts.map((t) => t.message)).toContain('Restored everything from Recently Deleted');
     });
 
+    it('a queued smart album ends its call when the job ends, with the new album id', async () => {
+        mocks.post.mockImplementation(async (path: string) => (path === '/albums/autocreate' ? { status: 'queued', jobId: 'job-4' } : { photos: [] }));
+        render(<StoreProvider><Probe /></StoreProvider>);
+        await waitFor(() => expect(store.photosLoading).toBe(false));
+        let result: { albumId: string; count: number } | undefined;
+        await act(async () => { void store.autoCreateAlbum('location').then((r) => { result = r; }); });
+        await waitFor(() => expect(mocks.track).toHaveBeenCalledWith('job-4', expect.objectContaining({ label: 'Creating a smart album…' })));
+        expect(result).toBeUndefined();
+        await act(async () => { mocks.track.mock.calls[0][1].onSettled({ jobId: 'job-4', status: 'done', albumId: 'al9', totalItems: 0 }); });
+        await waitFor(() => expect(result).toEqual({ albumId: 'al9', count: 1 }));
+    });
+
+    it('a queued smart album that fails returns no album and reports it', async () => {
+        mocks.post.mockImplementation(async (path: string) => (path === '/albums/autocreate' ? { status: 'queued', jobId: 'job-5' } : { photos: [] }));
+        render(<StoreProvider><Probe /></StoreProvider>);
+        await waitFor(() => expect(store.photosLoading).toBe(false));
+        let result: { albumId: string } | undefined;
+        await act(async () => { void store.autoCreateAlbum('location').then((r) => { result = r; }); });
+        await waitFor(() => expect(mocks.track).toHaveBeenCalledTimes(1));
+        await act(async () => { mocks.track.mock.calls[0][1].onSettled({ jobId: 'job-5', status: 'failed' }); });
+        await waitFor(() => expect(result?.albumId).toBe(''));
+        expect(store.toasts.map((t) => t.message)).toContain('Couldn’t create smart album');
+    });
+
+    it.each([
+        ['done', { status: 'done', failedItems: 0 }, 'Added 2 to “Trip”'],
+        ['failed', { status: 'failed', failedItems: 0 }, 'Couldn’t add photos to album'],
+        ['partial', { status: 'partial', failedItems: 1 }, 'Added 1 of 2 to “Trip”; 1 couldn’t be added'],
+    ])('a queued add to an album is followed by the job tracker (%s)', async (_case, view, message) => {
+        mocks.albumsIndex.mockResolvedValue([{albumId: 'a1', name: 'Trip', photoCount: 3, coverFilename: ''}]);
+        mocks.post.mockImplementation(async (path: string) => (path === '/albums/a1/photos/add' ? { status: 'queued', jobId: 'job-6' } : { photos: [] }));
+        render(<StoreProvider><Probe /></StoreProvider>);
+        await act(async () => { await store.fetchAlbums(true); });
+        let ended = false;
+        await act(async () => { void store.addPhotosToAlbum('a1', ['p1.jpg', 'p2.jpg']).then(() => { ended = true; }); });
+        await waitFor(() => expect(mocks.track).toHaveBeenCalledWith('job-6', expect.objectContaining({ label: 'Adding 2 to “Trip”…' })));
+        expect(ended).toBe(false);
+        await act(async () => { mocks.track.mock.calls[0][1].onSettled({ jobId: 'job-6', ...view }); });
+        await waitFor(() => expect(ended).toBe(true));
+        expect(store.toasts.map((t) => t.message)).toContain(message);
+    });
+
     it('deleting a selection ends select mode and the toast offers no Undo', async () => {
         mocks.post.mockImplementation(async (path: string, data: {filenames?: string[]}) => (
             path === '/photos/delete' ? { deleted: data.filenames || [] } : { photos: [] }

@@ -67,3 +67,14 @@ One shared path in `app.py` (`_enqueue_bulk_photo_job`, `_run_bulk_photo_job`) r
 - When some photos fail, the worker keeps their names in a blob. `GET /api/jobs/<jobId>/failed-items`
   returns `{filenames}` (up to 5000). The job view has `hasFailedList`. The browser rolls back only
   those photos.
+
+## Album jobs
+
+- `album_add_photos`: an add of `ALBUM_ADD_ASYNC_THRESHOLD` (500) photos or more to one album queues.
+  Below it, the request runs the add and answers `200`. A repeat of the same photos for the same
+  album joins the active job. Missing photos make the job `partial`. The browser reads the album
+  again, because the job keeps no failed list for an add.
+- `smart_album_create`: always queues, because every rule scans the whole library. One rule runs once
+  at a time for a library. The job view has `albumId` when it made an album. The browser call ends
+  when the job ends.
+- Remove, rename, delete and purge of albums stay in the request: each is one row or one batch.

@@ -118,7 +118,7 @@ def test_smart_albums_stream_a_narrow_projection(monkeypatch):
     saved = []
     monkeypatch.setattr(app, 'albums_table_client', types.SimpleNamespace(query_entities=lambda q: []))
     monkeypatch.setattr(app, '_save_album_entity', lambda entity: saved.append(entity))
-    payload = _call(albums.autocreate_albums, '/api/albums/autocreate', method='POST', json={'rule': 'location'})
+    payload = albums.create_smart_album_now('owner', 'location')[0]
     assert payload['count'] == 1 and saved and 'Paris' in saved[0]['name']
     _, kwargs = table.calls[0]
     assert set(app.SMART_ALBUM_SELECT) <= set(kwargs['select']) and 'ocrText' not in kwargs['select']

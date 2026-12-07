@@ -26,6 +26,8 @@ export interface JobView {
     failedItems?: number;
     /** True when the server kept the names of the items that failed. */
     hasFailedList?: boolean;
+    /** The album a finished smart-album job made. */
+    albumId?: string;
     updatedAt?: string;
 }
 

@@ -73,7 +73,7 @@ def test_smart_album_larger_than_capacity_is_trimmed_with_a_message(monkeypatch)
     monkeypatch.setattr(search_db, 'open_database', lambda uid, **k: None)
     monkeypatch.setattr(app, '_iter_metadata_rows_for_user', lambda *a, **k: iter([]))
     with app.app.test_request_context('/api/albums/autocreate', method='POST', json={'rule': 'recent-upload'}):
-        payload = albums.autocreate_albums().get_json()
+        payload = albums.create_smart_album_now('u1', 'recent-upload')[0]
     assert payload['count'] == 1 and 'larger than one album can hold' in payload['message']
     assert 0 < payload['album']['photoCount'] < 40000
     assert len(album_store.read_filenames(saved[0])) == payload['album']['photoCount']
@@ -90,7 +90,7 @@ def test_smart_album_reports_its_photo_count_separately_from_the_albums_made(mon
     monkeypatch.setattr(search_db, 'open_database', lambda uid, **k: None)
     monkeypatch.setattr(app, '_iter_metadata_rows_for_user', lambda *a, **k: iter([]))
     with app.app.test_request_context('/api/albums/autocreate', method='POST', json={'rule': 'recent-upload'}):
-        payload = albums.autocreate_albums().get_json()
+        payload = albums.create_smart_album_now('u1', 'recent-upload')[0]
     assert payload['count'] == 1            # albums created
     assert payload['photoCount'] == 75      # what the toast should say
 
@@ -266,6 +266,6 @@ def test_autocreate_restores_members_of_an_existing_album_that_opens_empty(monke
     monkeypatch.setattr(search_db, 'open_database', lambda uid, **k: None)
     monkeypatch.setattr(app, '_iter_metadata_rows_for_user', lambda *a, **k: iter([]))
     with app.app.test_request_context('/api/albums/autocreate', method='POST', json={'rule': 'recent-upload'}):
-        albums.autocreate_albums()
+        albums.create_smart_album_now('u1', 'recent-upload')
     assert saved and album_store.members_intact(broken, names)
     assert album_store.page(broken, 0, 5)[0] == names[:5]

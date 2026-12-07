@@ -64,7 +64,7 @@ def test_autocreate_person_album_stamps_rule_fields(monkeypatch):
     monkeypatch.setattr(search_db, 'open_database', lambda uid, **k: None)
     monkeypatch.setattr(app, '_iter_metadata_rows_for_user', lambda *a, **k: iter(rows))
     with app.app.test_request_context('/api/albums/autocreate', method='POST', json={'rule': 'person'}):
-        payload = albums.autocreate_albums().get_json()
+        payload = albums.create_smart_album_now('u1', 'person')[0]
     assert payload['count'] == 1
     saved = albums_table.rows[('u1', payload['album']['id'])]
     assert saved['ruleType'] == 'person'
