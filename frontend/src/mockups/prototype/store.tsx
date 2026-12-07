@@ -541,6 +541,8 @@ interface Store {
     mergePeopleBatch: (targetId: string, sourceIds: string[]) => void;
     deletePerson: (id: string) => void;
     deletePeopleBatch: (ids: string[]) => void;
+    mergeSuggestionsBatch: (pairs: Array<{ targetPersonId: string; mergeIds: string[] }>) => void;
+    removeFacesBatch: (faceIds: string[]) => void;
     applyExternalPeopleRemoval: (ids: string[]) => void;
 
     // members / sharing (server-backed shared libraries)
@@ -3336,6 +3338,117 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             });
     }, [people, extraPeople, toast, pendingToast]);
 
+    // Approves merge suggestions in one request. Ten pairs or more run as a server job.
+    const mergeSuggestionsBatch = useCallback((pairs: Array<{ targetPersonId: string; mergeIds: string[] }>) => {
+        const wanted = pairs
+            .map((pair) => ({ targetPersonId: pair.targetPersonId, mergeIds: pair.mergeIds.filter((id) => id !== pair.targetPersonId) }))
+            .filter((pair) => pair.mergeIds.length);
+        if (!wanted.length) return;
+        const sourceIdsOf = (list: typeof wanted) => list.flatMap((pair) => pair.mergeIds);
+        const allSourceIds = sourceIdsOf(wanted);
+        const removedSet = new Set(allSourceIds);
+        const removed = people.filter((p) => removedSet.has(p.id));
+        const removedUnnamed = removed.filter((p) => !p.name).length;
+        allSourceIds.forEach((id) => deletedPeopleRef.current.add(id));
+        setPeople((prev) => prev.filter((p) => !removedSet.has(p.id)));
+        setPeopleTotal((prev) => Math.max(0, prev - removed.length));
+        if (removedUnnamed) setPeopleUnnamedTotal((prev) => Math.max(0, prev - removedUnnamed));
+        invalidateLocalPeopleIndex();
+        const label = `Merging ${plural(wanted.length, 'pair')}…`;
+        const done = pendingToast(label);
+        // Put back the people of the pairs the server did not merge.
+        const rollBack = (failedTargetIds: string[]) => {
+            const failedSet = new Set(failedTargetIds);
+            const failedSources = new Set(sourceIdsOf(wanted.filter((pair) => failedSet.has(pair.targetPersonId))));
+            const back = removed.filter((person) => failedSources.has(person.id));
+            failedSources.forEach((id) => deletedPeopleRef.current.delete(id));
+            if (back.length) setPeople((prev) => [...prev, ...back.filter((person) => !prev.some((p) => p.id === person.id))]);
+            setPeopleTotal((prev) => prev + back.length);
+            const backUnnamed = back.filter((person) => !person.name).length;
+            if (backUnnamed) setPeopleUnnamedTotal((prev) => prev + backUnnamed);
+            invalidateLocalPeopleIndex();
+        };
+        const failedMessage = (failedCount: number) => `Merged ${Math.max(0, wanted.length - failedCount)} of ${wanted.length}; ${failedCount} couldn’t be merged`;
+        void faceService.mergePersonsBatch(wanted)
+            .then((result) => {
+                done();
+                if (result.jobId) {
+                    // The server merges these in the background. The Activity card shows the job until it ends.
+                    trackJob(result.jobId, {
+                        label,
+                        onSettled: (view) => {
+                            const failedCount = view.failedItems ?? 0;
+                            if (view.status === 'failed') {
+                                rollBack(wanted.map((pair) => pair.targetPersonId));
+                                toast('Couldn’t merge people', undefined, undefined, 'error');
+                                return;
+                            }
+                            if (failedCount) {
+                                void (view.hasFailedList ? fetchFailedItems(view.jobId) : Promise.resolve([])).then((failedIds) => {
+                                    if (failedIds.length) rollBack(failedIds);
+                                    void fetchPeople();
+                                });
+                                toast(failedMessage(failedCount), undefined, undefined, 'error');
+                            } else {
+                                toast(`Merged ${plural(wanted.length, 'pair')}`);
+                            }
+                            publishLibraryChange('people-merged', ['people'], { itemCount: allSourceIds.length - failedCount, entityIds: allSourceIds });
+                            void fetchPeople();
+                        },
+                    });
+                    return;
+                }
+                const failedTargets = (result.results ?? []).filter((r) => !r.success).map((r) => r.targetPersonId);
+                if (failedTargets.length) {
+                    rollBack(failedTargets);
+                    toast(failedMessage(failedTargets.length), undefined, undefined, 'error');
+                } else {
+                    toast(`Merged ${plural(wanted.length, 'pair')}`);
+                }
+                publishLibraryChange('people-merged', ['people'], { itemCount: allSourceIds.length, entityIds: allSourceIds });
+                void fetchPeople();
+            })
+            .catch(() => {
+                done();
+                rollBack(wanted.map((pair) => pair.targetPersonId));
+                toast('Couldn’t merge people', undefined, undefined, 'error');
+            });
+    }, [people, fetchPeople, toast, pendingToast]);
+
+    // Removes faces from the library in one request. 500 faces or more run as a server job.
+    // The store keeps no face list, so nothing changes on screen before the answer.
+    const removeFacesBatch = useCallback((faceIds: string[]) => {
+        if (!faceIds.length) return;
+        const label = `Removing ${plural(faceIds.length, 'face')}…`;
+        const done = pendingToast(label);
+        void faceService.deleteFaces(faceIds)
+            .then((result) => {
+                done();
+                if (result.jobId) {
+                    trackJob(result.jobId, {
+                        label,
+                        onSettled: (view) => {
+                            const failedCount = view.failedItems ?? 0;
+                            if (view.status === 'failed') toast('Couldn’t remove faces', undefined, undefined, 'error');
+                            else if (failedCount) toast(`Removed ${Math.max(0, faceIds.length - failedCount)} of ${faceIds.length}; ${failedCount} couldn’t be removed`, undefined, undefined, 'error');
+                            else toast(`Removed ${plural(faceIds.length, 'face')}`);
+                            publishLibraryChange('people-deleted', ['people'], { itemCount: faceIds.length - failedCount, entityIds: faceIds });
+                            void fetchPeople();
+                        },
+                    });
+                    return;
+                }
+                if (result.errors.length) toast(`Removed ${result.deleted.length} of ${faceIds.length}; ${result.errors.length} couldn’t be removed`, undefined, undefined, 'error');
+                else toast(`Removed ${plural(result.deleted.length, 'face')}`);
+                publishLibraryChange('people-deleted', ['people'], { itemCount: result.deleted.length, entityIds: result.deleted });
+                void fetchPeople();
+            })
+            .catch(() => {
+                done();
+                toast('Couldn’t remove faces', undefined, undefined, 'error');
+            });
+    }, [fetchPeople, toast, pendingToast]);
+
     const applyExternalPeopleRemoval = useCallback((ids: string[]) => {
         if (!ids.length) return;
         const removed = new Set(ids);
@@ -3569,6 +3682,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             mergePeopleBatch,
             deletePerson,
             deletePeopleBatch,
+            mergeSuggestionsBatch,
+            removeFacesBatch,
             applyExternalPeopleRemoval,
             reloadMembers,
             fetchMembers,
@@ -3593,7 +3708,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             albumsLoading, reloadAlbums, fetchAlbums, openAlbum, isAlbumMissing, isAlbumOpenFailed, isAlbumOpenTerminal, albumPhotosById, isAlbumPhotosLoading, loadMoreAlbumPhotos, albumPhotosTotal, albumPhotosHasMore,
             createAlbum, autoCreateAlbum, renameAlbum, addPhotosToAlbum, removePhotosFromAlbum, deleteAlbum, deleteAlbums, shareAlbum, revokeAlbum,
             peopleLoading, peopleTotal, peopleUnnamedTotal, peopleHasMore, peopleUnavailable, loadMorePeople, searchPeople, reloadPeople, fetchPeople, openPerson, personPhotosById, personPhotosTotal, personPhotosHasMore, loadMorePersonPhotos, personPhotosLoading,
-            renamePerson, findMoreFaces, mergePeople, mergePeopleBatch, deletePerson, deletePeopleBatch, applyExternalPeopleRemoval, reloadMembers, fetchMembers, invite, revokeInvite,
+            renamePerson, findMoreFaces, mergePeople, mergePeopleBatch, deletePerson, deletePeopleBatch, mergeSuggestionsBatch, removeFacesBatch, applyExternalPeopleRemoval, reloadMembers, fetchMembers, invite, revokeInvite,
             removeMember, renameLibrary, toast, pendingToast, dismissToast,
         ],
     );
