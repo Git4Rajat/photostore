@@ -105,3 +105,18 @@ def client_perf_report():
         logger.info('PERF event=client_%s user=%s sess=%s %s', kind, _clean_perf_value(user_id), session, rendered)
         accepted += 1
     return app.jsonify({'ok': True, 'accepted': accepted})
+
+
+@system_bp.route('/api/write-behind/status', methods=['GET'])
+def write_behind_status():
+    """Edits acknowledged but not yet applied for this library, and recent ones that failed after the
+    acknowledgement (see write_behind.py)."""
+    user_id, error = app._require_user_id()
+    if error:
+        return error
+    import write_behind
+    return app.jsonify({
+        'enabled': write_behind.ENABLED,
+        'pending': write_behind.queue.pending_count(user_id),
+        'failures': write_behind.queue.failures(user_id),
+    })

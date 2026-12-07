@@ -110,3 +110,12 @@ def _reset_anonymous_rate_limit_counters():
     app._anon_counters.clear()
     yield
     app._anon_counters.clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_read_enqueue_throttle():
+    """The read-triggered enqueue throttle is per process; each test starts with it open."""
+    import app
+    app._read_enqueue_recent.clear()
+    yield
+    app._read_enqueue_recent.clear()

@@ -27,7 +27,7 @@ from collections import deque
 from contextlib import ExitStack
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 from urllib.parse import quote as _urlquote, urlparse
 
 from azure.core import MatchConditions
@@ -182,6 +182,7 @@ from storage_utils import (
     invalidate_image_names_cache,
     delete_image_name_mapping,
     delete_hash_index_entry,
+    delete_hash_index_entries,
     delete_filename_owner_entry,
     list_known_file_hashes,
     LOCAL_VISION_FALLBACK_MODEL,
@@ -662,6 +663,15 @@ LIBRARY_DOWNLOAD_SAS_TTL_SECONDS = int(os.getenv('LIBRARY_DOWNLOAD_SAS_TTL_SECON
 # -- pure network I/O wait each time, same shape as the library-export
 # downloads above, so overlapping them is the same low-risk win.
 DELETE_IO_CONCURRENCY = int(os.getenv('DELETE_IO_CONCURRENCY', '16'))
+# A purge chunk runs the whole face cascade at DELETE_IO_CONCURRENCY; measured on keepsake, chunks of 60 or fewer
+# finished and chunks of 100 or more failed with 'Automatic artifact scheduling unavailable'.
+# A purge of this many photos or more runs as the queued job, so the request answers before the ingress timeout.
+PURGE_ASYNC_THRESHOLD = max(1, int(os.getenv('PURGE_ASYNC_THRESHOLD', '100')))
+HARD_DELETE_CHUNK_SIZE = max(1, int(os.getenv('HARD_DELETE_CHUNK_SIZE', '40')))
+# Restore takes about 0.1 s per photo (2,348 photos took over the 240 s ingress limit and answered 504 after the
+# server had finished). A restore of this many photos or more runs as the queued job.
+RESTORE_ASYNC_THRESHOLD = max(1, int(os.getenv('RESTORE_ASYNC_THRESHOLD', '500')))
+RESTORE_CHUNK_SIZE = max(1, int(os.getenv('RESTORE_CHUNK_SIZE', '200')))
 # Clean library runs its own bulk wipe (library_clean.py, docs/library-clean-dedicated.md); 'legacy' keeps
 # the old per-photo path for one release as a rollback.
 LIBRARY_CLEAN_ENGINE = os.getenv('LIBRARY_CLEAN_ENGINE', 'dedicated').strip().lower()
@@ -3025,7 +3035,7 @@ def _require_library_context(require_auth: bool = False):
     account = None
     if library_store is not None:
         try:
-            account = _auth_lookup_with_retry(lambda: library_store.get_user_checked(user_id))
+            account = _auth_lookup_with_retry(lambda: library_store.get_user_cached(user_id))
         except Exception:
             app.logger.warning('Account lookup failed transiently for %s', user_id, exc_info=True)
             return None, None, (jsonify({'error': 'Account verification is temporarily unavailable. Please retry.'}), 503)
@@ -3051,7 +3061,7 @@ def _require_library_context(require_auth: bool = False):
     if library_id != user_id and library_store is not None:
         try:
             is_member = _auth_lookup_with_retry(
-                lambda: library_store.get_membership_checked(user_id, library_id)
+                lambda: library_store.get_membership_cached(user_id, library_id)
             ) is not None
         except Exception:
             app.logger.warning('Membership lookup failed transiently for %s/%s', user_id, library_id, exc_info=True)
@@ -4108,6 +4118,14 @@ def _humanize_job(row: Dict) -> Dict:
             message = f"{_plural(count, 'photo')} moved to Recently Deleted."
         elif status == 'failed':
             title = 'Could not finish deleting photos'
+    elif job_type == 'photo_restore':
+        kind = 'bulk_mutation'
+        count = int(result.get('restored') or row.get('totalItems') or 0)
+        if status == 'done':
+            title = 'Photos restored'
+            message = f"{_plural(count, 'photo')} restored from Recently Deleted."
+        elif status == 'failed':
+            title = 'Could not finish restoring photos'
     elif job_type == 'photo_hard_delete':
         kind = 'bulk_mutation'
         count = int(result.get('deleted') or row.get('totalItems') or 0)
@@ -10994,6 +11012,90 @@ MAX_JSON_BODY_BYTES = int(os.getenv('MAX_JSON_BODY_BYTES', str(16 * 1024 * 1024)
 MAX_AUTH_BODY_BYTES = int(os.getenv('MAX_AUTH_BODY_BYTES', str(64 * 1024)))
 
 
+import sys
+import ordering_utils
+import write_behind
+
+
+@app.before_request
+def _write_behind_gate():
+    """Acknowledge bulk edits from memory and apply them behind the response (see write_behind.py);
+    hold any other request from a library until its queued edits are applied."""
+    if not write_behind.ENABLED or request.environ.get(write_behind.REPLAY_ENVIRON_KEY):
+        return None
+    path = request.path
+    if not path.startswith('/api/'):
+        return None
+    if request.method != 'POST':
+        write_behind.barrier(sys.modules[__name__])
+        return None
+    me = sys.modules[__name__]
+    route = path.rstrip('/')
+    data = request.get_json(silent=True) or {}
+    if route in ('/api/photos/delete', '/api/photos/rate-multiple', '/api/photos/set-capture-date'):
+        names, errors = [], []
+        raw = data.get('filenames', [])
+        if isinstance(raw, list) and raw:
+            seen = set()
+            for filename in raw:
+                safe = _validate_media_filename(filename)
+                if not safe:
+                    errors.append(f'{filename}: Invalid filename')
+                elif safe not in seen:
+                    seen.add(safe)
+                    names.append(safe)
+        if not names or len(names) > BULK_MUTATION_MAX_ITEMS or len(names) >= BULK_MUTATION_ASYNC_THRESHOLD:
+            return write_behind.barrier(me)
+        if route == '/api/photos/delete':
+            return write_behind.accept(me, 'delete', {'deleted': names, 'errors': errors, 'success': True}) \
+                or write_behind.barrier(me)
+        if route == '/api/photos/rate-multiple':
+            rating = data.get('rating', 0)
+            if not isinstance(rating, int) or isinstance(rating, bool) or rating < 0 or rating > 5:
+                return write_behind.barrier(me)
+            return write_behind.accept(me, 'rate', {'rated': names, 'rating': rating, 'errors': errors, 'success': True}) \
+                or write_behind.barrier(me)
+        raw_date = data.get('date')
+        stored = '' if raw_date in (None, '') else str(raw_date).strip()
+        if stored:
+            parsed = ordering_utils.parse_user_capture_date(raw_date)
+            if parsed is None or parsed.date() > datetime.now(timezone.utc).date() + timedelta(days=1):
+                return write_behind.barrier(me)
+        return write_behind.accept(me, 'set-date', {'updated': names, 'date': stored or None, 'errors': errors, 'success': True}) \
+            or write_behind.barrier(me)
+    parts = route.split('/')
+    if len(parts) == 5 and parts[:3] == ['', 'api', 'persons'] and parts[4] == 'merge':
+        merge_ids = data.get('mergeIds', [])
+        if not isinstance(merge_ids, list) or not _people_features_available():
+            return write_behind.barrier(me)
+        merge_id = write_behind.new_merge_id()
+        return write_behind.accept(
+            me, 'merge', {'success': True, 'personId': parts[3], 'mergeId': merge_id, 'autoAssignedFaces': 0,
+                          'propagateJobId': None},
+            environ={'photostore.merge_id': merge_id}) or write_behind.barrier(me)
+    if len(parts) == 5 and parts[:3] == ['', 'api', 'persons'] and parts[4] == 'label':
+        if not isinstance(data.get('name', ''), str) or not _people_features_available():
+            return write_behind.barrier(me)
+        return write_behind.accept(
+            me, 'label', {'success': True, 'personId': parts[3], 'name': data.get('name', ''), 'autoAssignedFaces': 0,
+                          'propagateJobId': None, 'indexRefreshPending': True}) or write_behind.barrier(me)
+    if len(parts) == 5 and parts[:3] == ['', 'api', 'photos'] and parts[4] == 'like':
+        # Only an explicit target is acknowledged; a bare toggle needs the stored value to answer.
+        safe = _validate_media_filename(parts[3])
+        if not safe or not isinstance(data.get('liked'), bool):
+            return write_behind.barrier(me)
+        return write_behind.accept(me, 'like', {'success': True, 'filename': parts[3], 'liked': data['liked']}) \
+            or write_behind.barrier(me)
+    if len(parts) == 6 and parts[:4] == ['', 'api', 'persons', 'merge'] and parts[5] == 'undo':
+        if not _people_features_available():
+            return write_behind.barrier(me)
+        return write_behind.accept(me, 'undo', {'success': True, 'mergeId': parts[4]}) or write_behind.barrier(me)
+    return write_behind.barrier(me)
+
+
+write_behind.register_shutdown_drain()
+
+
 @app.before_request
 def _limit_json_body_size():
     length = request.content_length
@@ -12490,7 +12592,37 @@ def light_index_build_needed(user_id: str) -> bool:
     return bool(_load_sort_index_manifest(key).get('dirty')) or access_index_is_dirty(key)
 
 
+# Read-triggered requests (advance=False) only ask "make sure an intent exists";
+# polling pages repeat them every few seconds, each costing 3-5 table reads. One
+# successful request per (library, scope, reason) per process per window is enough.
+_READ_ENQUEUE_THROTTLE_SECONDS = 5.0
+_read_enqueue_recent: Dict[Tuple[str, str, str], float] = {}
+_read_enqueue_lock = threading.Lock()
+
+
 def enqueue_index_build(user_id: str, reason: str = '', scope: str = 'full', *, coalesce: bool = True,
+                         capture: Optional[list] = None, delay_override: Optional[int] = None) -> str:
+    import index_updates
+    if reason not in index_updates.READ_REASONS or capture is not None:
+        return _enqueue_index_build(user_id, reason, scope, coalesce=coalesce, capture=capture,
+                                    delay_override=delay_override)
+    throttle_key = (str(user_id or ''), str(scope), str(reason))
+    now = time.monotonic()
+    with _read_enqueue_lock:
+        last = _read_enqueue_recent.get(throttle_key)
+    if last is not None and now - last < _READ_ENQUEUE_THROTTLE_SECONDS:
+        return 'already_active'
+    result = _enqueue_index_build(user_id, reason, scope, coalesce=coalesce, capture=capture,
+                                  delay_override=delay_override)
+    if result in ('queued', 'already_active'):
+        with _read_enqueue_lock:
+            if len(_read_enqueue_recent) > 5000:
+                _read_enqueue_recent.clear()
+            _read_enqueue_recent[throttle_key] = now
+    return result
+
+
+def _enqueue_index_build(user_id: str, reason: str = '', scope: str = 'full', *, coalesce: bool = True,
                          capture: Optional[list] = None, delay_override: Optional[int] = None) -> str:
     """Persist scoped work for index-worker; missing configuration fails closed.
 
@@ -13194,6 +13326,49 @@ def publish_person_label_intents(user_id, persons: Dict[str, Dict]) -> bool:
         return False
 
 
+# Most face ids a person row carries as its "rewrite only these photos" hint. Beyond it the hint is dropped and the
+# worker rewrites the person's whole photo set, which is always safe (just more work).
+PERSON_REWRITE_HINT_MAX_IDS = 800
+
+
+def _defer_person_rewrite(user_id: str, person_id: str, *, face_ids=None, membership: bool = True, rep: bool = True) -> bool:
+    """Leave a person's photo-metadata rewrite and/or representative embedding to the index worker.
+
+    A merge or undo only needs its face, member and person rows written before it answers; recomputing the
+    embedding and rewriting each photo's face list is what made it take seconds. The work is recorded on the
+    person row (the same durable label intent a rename uses, so recovery and acknowledgement already exist):
+    ``labelMembershipPending`` plus an optional ``labelRewriteFaceIds`` hint naming the faces whose photos
+    changed (no hint = every photo of the person), and ``labelRepPending`` for the embedding. A second request
+    before the worker runs adds to the first's hint, and a full rewrite already owed stays full.
+
+    Returns False when the intent could not be recorded and published; the caller then does the work itself."""
+    token = str(uuid.uuid4())
+
+    def _mutate(person: Dict) -> Optional[Dict]:
+        person['labelPending'] = token
+        if rep:
+            person['labelRepPending'] = True
+        if membership:
+            owed = _coerce_bool(person.get('labelMembershipPending'))
+            existing = str(person.get('labelRewriteFaceIds') or '')
+            hint = ''
+            if face_ids is not None and not (owed and not existing):
+                try:
+                    combined = list(dict.fromkeys([*(json.loads(existing) if existing else []), *(str(f) for f in face_ids)]))
+                except Exception:
+                    combined = None
+                if combined is not None and len(combined) <= PERSON_REWRITE_HINT_MAX_IDS:
+                    hint = json.dumps(combined)
+            person['labelMembershipPending'] = True
+            person['labelRewriteFaceIds'] = hint
+        return person
+
+    row = _update_person_entity_with_retry(user_id, person_id, _mutate)
+    if row is None:
+        return False
+    return publish_person_label_intent(user_id, person_id, row)
+
+
 def _pending_person_labels(user_id):
     from index_work import DirtySnapshot
     if people_dirty_set_table_client is None:
@@ -13219,9 +13394,12 @@ def _update_label_memberships(user_id, labels):
                     person = person_table_client.get_entity(user_id, person_id)
                 except ResourceNotFoundError:
                     continue
+                if person.get('labelRepPending'):
+                    _update_person_rep_embedding(user_id, person_id)
                 if not person.get('labelMembershipPending'):
                     continue
-                ids = json.loads(person.get('faceIds') or '[]')
+                # A merge names just the faces it moved; without that hint the whole person is rewritten.
+                ids = json.loads(person.get('labelRewriteFaceIds') or person.get('faceIds') or '[]')
                 faces = _load_face_rows_by_ids(user_id, ids)
                 for face_id in ids:
                     if str(face_id) not in faces:
@@ -13256,6 +13434,7 @@ def _ack_person_labels(user_id, labels):
                 table.update_entity({
                     'PartitionKey': user_id, 'RowKey': person_id,
                     'labelPending': '', 'labelMembershipPending': False,
+                    'labelRewriteFaceIds': '', 'labelRepPending': False,
                 }, mode=UpdateMode.MERGE, etag=person.metadata['etag'],
                     match_condition=MatchConditions.IfNotModified)
         except (ResourceNotFoundError, ResourceModifiedError):
@@ -14190,7 +14369,8 @@ def _merge_persons_core(
     # Writing base + merged snapshots up front guarantees undo_merge can always
     # bring the original people (and their names) back; the record is finalised
     # with the real faceMap once reassignment completes.
-    merge_id = str(uuid.uuid4())
+    # A write-behind acknowledgement has already told the caller this id (see write_behind.py).
+    merge_id = (request.environ.get('photostore.merge_id') if has_request_context() else None) or str(uuid.uuid4())
     merged_snapshots = []
     for mid in merge_ids:
         try:
@@ -14249,13 +14429,26 @@ def _merge_persons_core(
 
     owner_face_ids_by_person: Dict[str, set] = {}
     face_snapshot: Dict[str, Dict] = {}
+    _face_snapshot_is_full = True
     if face_table_client is not None:
         # The shared cached face summary (one scan per cache window, however many merges run --
         # a 50-pair batch used to do 50 full-table scans) supplies who owns which face. Only
         # RowKey/personId are read here; each face is re-read fresh below before it is changed.
         # A caller merging several pairs passes one snapshot: each merge's own face writes
         # invalidate the shared cache, so without it every pair would rescan the table.
-        face_snapshot = face_summary if face_summary is not None else _load_user_face_summary_by_id(user_id)
+        if face_summary is not None:
+            face_snapshot = face_summary
+        elif 0 < len(merge_id_set) <= 20:
+            # Only who owns the sources' faces is needed here: ask the table for just those rows rather than
+            # building the whole library's face summary (the filter runs in the service, so a few rows come back).
+            owner_filter = ' or '.join(f"personId eq '{_escape_odata(mid)}'" for mid in sorted(merge_id_set))
+            face_snapshot = {
+                str(row['RowKey']): dict(row) for row in face_table_client.query_entities(
+                    f"PartitionKey eq '{_escape_odata(user_id)}' and ({owner_filter})", select=['RowKey', 'personId'])
+                if row.get('RowKey')}
+            _face_snapshot_is_full = False
+        else:
+            face_snapshot = _load_user_face_summary_by_id(user_id)
         for fid, face_row in face_snapshot.items():
             owner = str(face_row.get('personId') or '')
             if fid and owner in merge_id_set:
@@ -14367,22 +14560,24 @@ def _merge_persons_core(
     _update_person_entity(user_id, person_id, {
         'faceIds': json.dumps(list(base_face_ids)),
     })
-    # The merge's own writes invalidated the shared face-summary cache; reuse the snapshot it already holds
-    # (with the moved faces patched in) instead of rescanning the whole face partition.
-    _update_person_rep_embedding(user_id, person_id, face_summary={**face_snapshot, **face_updates})
-    _merge_stage('person_row_and_rep_embedding')
+    _merge_stage('person_row')
     # Only photos whose faces changed owner get their people ids rewritten. The survivor's other
     # photos keep the same person id, so rewriting them was cost proportional to the survivor's
     # size for no change. A newly adopted name does change what every one of its photos matches
     # in search, so that case still rewrites the whole person.
     _rewrite_face_ids = list(base_face_ids) if adopted_name else list(face_updates)
-    _merged_faces = {**face_snapshot, **face_updates}
-    _rebuild_metadata_faces_for_filenames(
-        user_id,
-        _filenames_for_face_ids(user_id, _rewrite_face_ids, summary=_merged_faces),
-        face_summary=_merged_faces,
-    )
-    _merge_stage('metadata_rewrite')
+    if _defer_person_rewrite(user_id, person_id, face_ids=None if adopted_name else _rewrite_face_ids):
+        _merge_stage('defer_rewrite')
+    else:
+        # No worker to hand it to (or the intent could not be recorded): do it here.
+        _merged_faces = {**face_snapshot, **face_updates} if _face_snapshot_is_full else None
+        _update_person_rep_embedding(user_id, person_id, face_summary=_merged_faces)
+        _rebuild_metadata_faces_for_filenames(
+            user_id,
+            _filenames_for_face_ids(user_id, _rewrite_face_ids, summary=_merged_faces),
+            face_summary=_merged_faces,
+        )
+        _merge_stage('rewrite_in_request')
 
     # Finalise the restore record written before the destructive phase: same
     # RowKey (merge_id), now carrying the real faceMap so undo can revert face
@@ -16323,6 +16518,79 @@ def _run_photo_hard_delete_job(user_id: str, job_id: str, payload_blob_name: str
         raise
 
 
+def _enqueue_photo_restore_job(user_id: str, filenames) -> Dict[str, str]:
+    """Same payload-blob/queue/job-status contract as _enqueue_photo_hard_delete_job, for a large restore."""
+    job_id = f"photo-restore:{user_id}:{uuid.uuid4().hex}"
+    blob_name = f'bulk-mutations/{user_id}/{job_id}.json'
+    payload = json.dumps({'filenames': list(filenames)}, separators=(',', ':')).encode('utf-8')
+    try:
+        upload_file_to_blob(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name, payload, 'application/json')
+        _upsert_job_status(
+            job_id, user_id, 'photo_restore', 'queued',
+            totalItems=len(filenames), processedItems=0, payloadBlobName=blob_name,
+        )
+        if library_ops_queue_client is None:
+            raise RuntimeError('library operations queue is unavailable')
+        library_ops_queue_client.send_message(json.dumps({
+            'type': 'photo_restore',
+            'userId': user_id,
+            'user_id': user_id,
+            'jobId': job_id,
+            'payloadBlobName': blob_name,
+        }, separators=(',', ':')))
+        return {'status': 'queued', 'jobId': job_id}
+    except Exception:
+        app.logger.exception('Failed to queue bulk photo restore %s', job_id)
+        _upsert_job_status(job_id, user_id, 'photo_restore', 'failed', error='Failed to queue photo restore')
+        _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, blob_name)
+        return {'status': 'failed', 'jobId': job_id}
+
+
+def _run_photo_restore_job(user_id: str, job_id: str, payload_blob_name: str) -> None:
+    if not payload_blob_name:
+        raise ValueError('bulk photo restore payload is missing')
+    raw = download_file_from_blob(BLOB_MERGE_PAYLOADS_CONTAINER, payload_blob_name)
+    payload = json.loads(raw.decode('utf-8'))
+    filenames = payload.get('filenames') if isinstance(payload, dict) else None
+    if not isinstance(filenames, list) or not filenames:
+        raise ValueError('bulk photo restore payload has no filenames')
+
+    def _status(state: str, processed: int, **extra) -> None:
+        _upsert_job_status(
+            job_id, user_id, 'photo_restore', state,
+            totalItems=len(filenames), processedItems=processed, payloadBlobName=payload_blob_name, **extra,
+        )
+
+    _status('running', 0)
+    from routes import photos as photo_routes
+    restored, errors = [], 0
+    try:
+        for start in range(0, len(filenames), RESTORE_CHUNK_SIZE):
+            chunk = filenames[start:start + RESTORE_CHUNK_SIZE]
+            outcomes = _restore_deleted_rows(user_id, chunk)
+            for name in chunk:
+                if outcomes.get(name) == 'restored':
+                    restored.append(name)
+                else:
+                    errors += 1
+            _status('running', min(start + len(chunk), len(filenames)))
+        # Faces, search/people index state and rebuild triggers once for the whole set, not per chunk.
+        if restored:
+            photo_routes._finish_restore(user_id, restored, 'photo-restore-job')
+        _upsert_job_status(
+            job_id, user_id, 'photo_restore', 'done',
+            totalItems=len(filenames), processedItems=len(filenames),
+            result={'restored': len(restored), 'errors': errors},
+        )
+        _delete_blob_if_present(BLOB_MERGE_PAYLOADS_CONTAINER, payload_blob_name)
+    except Exception:
+        _upsert_job_status(
+            job_id, user_id, 'photo_restore', 'failed',
+            totalItems=len(filenames), error='Bulk photo restore failed',
+        )
+        raise
+
+
 def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bool) -> Dict[str, int]:
     """Hide/show a soft-deleted photo's faces from derived People views without
     destroying the face/person assignment, so restore can make them visible
@@ -16529,6 +16797,86 @@ def _restore_deleted_file(user_id: str, filename: str) -> Optional[Dict[str, Any
     raise RuntimeError('Concurrent photo restoration requires retry')
 
 
+def _restore_one_isolated(user_id: str, filename: str) -> str:
+    """Per-row restore that reports its own failure instead of failing the whole batch."""
+    try:
+        return 'restored' if _restore_deleted_file(user_id, filename) is not None else 'not_found'
+    except Exception:
+        app.logger.warning('Restore failed for %s/%s', user_id, filename, exc_info=True)
+        return 'error'
+
+
+def _restore_deleted_rows(user_id: str, names: List[str]) -> Dict[str, str]:
+    """Restore trashed rows, returning name -> 'restored' | 'not_found' | 'error'.
+
+    The mirror of _soft_delete_rows: rows are read in parallel and written back in one Table transaction per
+    SOFT_DELETE_TRANSACTION_SIZE (one source write for the group instead of one per photo), the trash-index
+    entries are removed once for the group, and a group that loses a race or is refused falls back to row-by-row
+    restores at limited concurrency, so one bad row never fails the others.
+    """
+    outcomes: Dict[str, str] = {}
+
+    def _load(name: str):
+        try:
+            return name, metadata_table_client.get_entity(partition_key=user_id, row_key=name), None
+        except ResourceNotFoundError:
+            return name, None, None
+        except Exception as exc:
+            return name, None, exc
+
+    for start in range(0, len(names), SOFT_DELETE_TRANSACTION_SIZE):
+        group = names[start:start + SOFT_DELETE_TRANSACTION_SIZE]
+        with ThreadPoolExecutor(max_workers=min(DELETE_IO_CONCURRENCY, len(group))) as executor:
+            loaded = list(executor.map(_load, group))
+        operations, written, fallback = [], [], []
+        for name, entity, failure in loaded:
+            if failure is not None:
+                app.logger.warning('Could not read %s/%s for restore', user_id, name, exc_info=failure)
+                outcomes[name] = 'error'
+            elif entity is None:
+                outcomes[name] = 'not_found'
+            elif str(entity.get('processing_state') or '').strip().lower() != 'deleted':
+                outcomes[name] = 'restored'  # already live; only its trash-index entry can be left over
+                written.append(name)
+            else:
+                version = getattr(entity, 'metadata', {}).get('etag')
+                if not version or version == '*':
+                    fallback.append(name)
+                    continue
+                try:
+                    pre_delete = json.loads(entity.get('preDeleteStatuses') or '{}')
+                except (TypeError, ValueError):
+                    pre_delete = {}
+                entity['processing_state'] = 'active'
+                entity['deletedAt'] = ''
+                entity['preDeleteStatuses'] = ''
+                for status_field, _ in BROWSER_PROCESSING_STATUS_FIELDS:
+                    entity[status_field] = pre_delete.get(status_field, 'pending')
+                entity['last_processing_update'] = datetime.now(timezone.utc).isoformat()
+                operations.append(('update', entity, {
+                    'mode': UpdateMode.MERGE, 'etag': version, 'match_condition': MatchConditions.IfNotModified}))
+                written.append(name)
+        if operations:
+            try:
+                metadata_table_client.submit_transaction(operations)
+                for name in written:
+                    outcomes[name] = 'restored'
+            except Exception:
+                app.logger.info('Restore transaction for %s was refused; %s rows go one by one', user_id, len(written),
+                                exc_info=True)
+                fallback.extend(name for name in written if outcomes.get(name) != 'restored')
+                written = [name for name in written if outcomes.get(name) == 'restored']
+        elif written:
+            for name in written:
+                outcomes[name] = 'restored'
+        if written:
+            _trash_index_remove(user_id, written)
+        if fallback:
+            with ThreadPoolExecutor(max_workers=min(DELETE_SOURCE_WRITE_CONCURRENCY, len(fallback))) as executor:
+                outcomes.update(zip(fallback, executor.map(lambda name: _restore_one_isolated(user_id, name), fallback)))
+    return outcomes
+
+
 def _strip_deleted_people_from_photos(user_id: str, person_ids: set, skip_names: set) -> None:
     """Remove ``person_ids`` from the peopleIds of every surviving photo (streamed scan)."""
     try:
@@ -16654,8 +17002,8 @@ def _hard_delete_photos_now(
     valid_names += _attached_live_clips(user_id, valid_names)
     total = len(valid_names)
 
-    for start in range(0, total, BULK_MUTATION_CHUNK_SIZE):
-        chunk = valid_names[start:start + BULK_MUTATION_CHUNK_SIZE]
+    for start in range(0, total, HARD_DELETE_CHUNK_SIZE):
+        chunk = valid_names[start:start + HARD_DELETE_CHUNK_SIZE]
         chunk_deleted, chunk_errors, chunk_person_ids = _hard_delete_photos_chunk(user_id, chunk)
         deleted.extend(chunk_deleted)
         errors.extend(chunk_errors)
@@ -16682,6 +17030,31 @@ def _hard_delete_photos_now(
     return deleted, errors
 
 
+_artifact_cleanup_running = threading.Lock()
+
+
+def _run_artifact_cleanup_in_background(user_id: str) -> None:
+    """Opportunistic artifact cleanup after a purge chunk. It scans, so it runs beside the purge instead of
+    inside it; a cleanup already in flight covers this chunk too."""
+    import processing_cleanup
+    if not _artifact_cleanup_running.acquire(blocking=False):
+        return
+
+    def _run() -> None:
+        try:
+            processing_cleanup.opportunistic_artifact_cleanup(
+                jobs_table_client, storage_utils_module, metadata_table_client, user_id)
+        except Exception:
+            app.logger.warning('Artifact cleanup after purge failed for %s', user_id, exc_info=True)
+        finally:
+            _artifact_cleanup_running.release()
+
+    threading.Thread(target=_run, name='purge-artifact-cleanup', daemon=True).start()
+
+
+PURGE_STAGE_LOG: Deque[Dict] = deque(maxlen=20)  # recent purge chunks' stage seconds, for diagnosis
+
+
 def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[str], List[str], set]:
     """One bounded chunk of _hard_delete_photos_now's cascade: blob + metadata
     row + dedup/collision index rows + faces/people + job-row + album
@@ -16692,18 +17065,30 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
     deletion success with hidden faces. Returns (deleted, errors, deleted_person_ids).
     """
     import processing_cleanup
+    _stages: Dict[str, float] = {}
+    _mark = _started = time.perf_counter()
+
+    def _stage(label: str) -> None:
+        nonlocal _mark
+        now = time.perf_counter()
+        _stages[label] = round(now - _mark, 3)
+        _mark = now
+
     processing_cleanup.fence_photo_deletion(jobs_table_client,metadata_table_client,user_id,filenames)
     deleted: List[str] = []
     errors: List[str] = []
     if not filenames:
         return deleted, errors, set()
     names_set = set(filenames)
+    _stage('fence')
 
     with ThreadPoolExecutor(max_workers=DELETE_IO_CONCURRENCY) as executor:
         metadata_results = list(executor.map(lambda n: (n, _get_metadata_entity(user_id, n)), filenames))
     own_rows_by_name = {name: metadata for name, metadata in metadata_results if metadata is not None}
 
+    _stage('read_rows')
     shared_names = _shared_names_in_batch(names_set, user_id)
+    _stage('shared_names')
 
     # Batch the image+thumbnail blob deletes across the whole chunk (Blob
     # Batch API, up to 256 blobs/request) instead of one delete_blob() call
@@ -16729,6 +17114,7 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
         for safe_name in metadata_blob_to_names.get(failed_blob, ()):
             blob_errors_by_name.setdefault(safe_name, []).append('blob metadata: delete failed')
 
+    _stage('blobs')
     for safe_name, metadata in own_rows_by_name.items():
         if safe_name in shared_names:
             continue
@@ -16751,16 +17137,19 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
             continue
         deleted.append(safe_name)
 
+    _stage('name_mappings')
     ready_names_set = set(deleted)
     deleted = []
     deleted_person_ids = set()
     try:
         deleted_person_ids = _batch_remove_faces_for_filenames(user_id, ready_names_set)
     except Exception as exc:
-        app.logger.warning('Batch face removal failed for %s: %s', user_id, exc)
-        errors.extend(f'{name}: face cleanup failed' for name in sorted(ready_names_set))
+        app.logger.warning('Batch face removal failed for %s: %s', user_id, exc, exc_info=True)
+        reason = f'{type(exc).__name__}: {exc}'[:160]
+        errors.extend(f'{name}: face cleanup failed ({reason})' for name in sorted(ready_names_set))
         ready_names_set = set()
 
+    _stage('faces')
     # Batch the metadata-row deletes via a table transaction (up to 100/request)
     # instead of one delete_entity() call per file; a failing transaction falls
     # back to per-row deletes for just that batch (see _batch_delete_table_entities).
@@ -16768,32 +17157,42 @@ def _hard_delete_photos_chunk(user_id: str, filenames: List[str]) -> Tuple[List[
     for name in sorted(metadata_delete_failed):
         errors.append(f'{name}: metadata: delete failed')
     metadata_deleted_set = ready_names_set - metadata_delete_failed
+    _stage('metadata_rows')
+
+    # Hash-index and embeddings rows are index-tracked tables: one transaction per group is one tracked
+    # write, where a delete per photo was one coverage reservation each. Ownership rows are one partition
+    # per filename (never batchable), so those stay per row.
+    finished = sorted(metadata_deleted_set)
+    delete_hash_index_entries(user_id, [str(own_rows_by_name[name].get('fileHash') or '') for name in finished])
+    if embeddings_table_client is not None:
+        _batch_delete_table_entities(embeddings_table_client, user_id, finished)
 
     def _finish_hard_delete(safe_name: str) -> None:
-        metadata = own_rows_by_name[safe_name]
-        file_hash = str(metadata.get('fileHash') or '')
-        if file_hash:
-            delete_hash_index_entry(user_id, file_hash)
-        delete_embeddings_entry(user_id, safe_name)
         # A complete-empty generation now exists. Retaining ownership on
         # cascade/metadata failure helps retry; it is NOT an asset fence
         # against same-content retries, trash reclaim, or late old results.
         delete_filename_owner_entry(user_id, safe_name)
 
     with ThreadPoolExecutor(max_workers=DELETE_IO_CONCURRENCY) as executor:
-        list(executor.map(_finish_hard_delete, sorted(metadata_deleted_set)))
+        list(executor.map(_finish_hard_delete, finished))
     deleted = sorted(metadata_deleted_set)
     deleted_names_set = set(deleted)
     try:
         _batch_remove_job_rows(user_id, deleted_names_set)
     except Exception as exc:
         app.logger.warning('Batch job cleanup failed for %s: %s', user_id, exc)
+    _stage('job_rows')
     try:
         _batch_remove_filenames_from_albums(user_id, deleted_names_set)
     except Exception as exc:
         app.logger.warning('Batch album cleanup failed for %s: %s', user_id, exc)
 
-    processing_cleanup.opportunistic_artifact_cleanup(jobs_table_client,storage_utils_module,metadata_table_client,user_id)
+    _stage('albums')
+    _run_artifact_cleanup_in_background(user_id)
+    _stage('artifact_cleanup')
+    app.logger.info('purge timing photos=%d deleted=%d elapsed=%.3fs stages=%s', len(filenames), len(deleted),
+                    time.perf_counter() - _started, json.dumps(_stages))
+    PURGE_STAGE_LOG.append({'photos': len(filenames), 'deleted': len(deleted), **_stages})
     return deleted, errors, deleted_person_ids
 
 
@@ -17274,9 +17673,13 @@ def _batch_remove_faces_for_filenames(user_id: str, names_set: set) -> set:
 
         with ThreadPoolExecutor(max_workers=DELETE_IO_CONCURRENCY) as executor:
             list(executor.map(_delete_filename_faces, generations))
+        # One face scan for every affected person. Without the shared snapshot each call reloads
+        # the summary (the writes above invalidated its cache), so a 40-photo purge chunk rescanned
+        # the whole face table once per person: 82 of its 99 s on a 5.5k-face library.
+        face_summary = _load_user_face_summary_by_id(user_id) if updated_people else None
         for person_id in updated_people:
             _renew_face_filename_mutations(user_id, generations)
-            _update_person_rep_embedding(user_id, person_id)
+            _update_person_rep_embedding(user_id, person_id, face_summary)
         for filename, generation in generations.items():
             _renew_face_filename_write(user_id, filename, generation)
             _finish_face_filename_write(user_id, filename, generation, [])
@@ -17737,6 +18140,18 @@ def _handle_clustering_queue_payload(payload: Dict, job_id: str, user_id: str, j
             )
         except Exception:
             worker_logger.exception('Bulk photo delete failed for %s', user_id)
+            raise
+        return
+
+    if job_type == 'photo_restore':
+        try:
+            _run_photo_restore_job(
+                user_id,
+                job_id,
+                str(payload.get('payloadBlobName') or ''),
+            )
+        except Exception:
+            worker_logger.exception('Bulk photo restore failed for %s', user_id)
             raise
         return
 

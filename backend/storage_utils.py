@@ -13092,6 +13092,19 @@ def delete_hash_index_entry(user_id: str, file_hash: str) -> None:
         pass
 
 
+def delete_hash_index_entries(user_id: str, file_hashes) -> None:
+    """delete_hash_index_entry for a batch of photos (see upload_hash_snapshot.delete_hashes)."""
+    hash_index_table_client = _CTX.get('hash_index_table_client')
+    hashes = [h for h in file_hashes if h]
+    if hash_index_table_client is None or not hashes:
+        return
+    try:
+        from upload_hash_snapshot import delete_hashes
+        delete_hashes(hash_index_table_client, user_id, hashes)
+    except Exception:
+        pass
+
+
 def _store_filename_owner(user_id: str, filename: str, file_hash: str) -> None:
     """Record filename -> (owner library, fileHash) so a later
     _resolve_filename_for_upload() collision check is scoped to just this one

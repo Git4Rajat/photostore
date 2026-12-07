@@ -51,3 +51,13 @@ def test_intents_publish_once_for_the_whole_group(monkeypatch):
     assert app.publish_person_label_intents(USER, rows) is True
     assert [len(c) for c in dirty.submit_transaction_calls] == [100, 50]
     assert [c[0] for c in calls] == ['dirty', 'dispatch']
+
+
+def test_a_name_that_flips_named_state_drops_a_merges_narrow_hint(monkeypatch):
+    persons = _world(monkeypatch, count=3)
+    for n in range(3):
+        persons.rows[(USER, f'p{n}')].update(name='', labelMembershipPending=True, labelRewriteFaceIds='["f1"]')
+    people._save_person_labels(USER, ['p0', 'p1'], 'Mum')
+    assert persons.rows[(USER, 'p0')]['labelRewriteFaceIds'] == ''
+    people._save_person_label(USER, 'p2', 'Dad')
+    assert persons.rows[(USER, 'p2')]['labelRewriteFaceIds'] == ''

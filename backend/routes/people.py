@@ -311,6 +311,8 @@ def _save_person_label(user_id, person_id, name):
         pending = str(app.uuid.uuid4())
         changed = dict(person, name=name, labelPending=pending,
                        labelMembershipPending=bool(person.get('labelMembershipPending') or old_named != new_named))
+        if old_named != new_named:
+            changed['labelRewriteFaceIds'] = ''      # the whole person's photos change, not just a merge's moved ones
         revision_required = (old_named != new_named and app.PEOPLE_ASSIGNMENT_ENGINE == 'faiss'
                              and app.blob_service_client is not None)
         if revision_required:
@@ -382,6 +384,8 @@ def _save_person_labels(user_id, person_ids, name):
             # ETag guards the rest.
             changed = {'PartitionKey': user_id, 'RowKey': pid, 'name': name, 'labelPending': str(app.uuid.uuid4()),
                        'labelMembershipPending': bool(person.get('labelMembershipPending') or old_named != new_named)}
+            if old_named != new_named:
+                changed['labelRewriteFaceIds'] = ''
             operations.append(('update', changed, {
                 'mode': app.UpdateMode.MERGE, 'etag': person.metadata['etag'],
                 'match_condition': app.MatchConditions.IfNotModified}))
@@ -1092,16 +1096,22 @@ def undo_merge(merge_id: str):
     for m in merged:
         if m.get('RowKey'):
             affected_person_ids.add(str(m['RowKey']))
-    # One face scan for all of them (the restores above invalidated the cache), not one per person.
-    restored_summary = app._load_user_face_summary_by_id(user_id) if affected_person_ids else None
-    _ustage('scan')
-    app._io_pool_map(lambda person_id: app._update_person_rep_embedding(user_id, person_id, face_summary=restored_summary),
-                     sorted(affected_person_ids), workers=4)
-    _ustage('rep_embeddings')
-    app._rebuild_metadata_faces_for_filenames(
-        user_id, app._filenames_for_face_ids(user_id, list(affected_face_ids), summary=restored_summary),
-        face_summary=restored_summary)
-    _ustage('metadata_rewrite')
+    # The embeddings and every restored person's photo metadata are left to the index worker (the durable
+    # label intent a rename uses). A restored name can change every one of a person's photos, so each gets a
+    # full rewrite rather than a narrow hint.
+    deferred = bool(affected_person_ids) and all(
+        app._defer_person_rewrite(user_id, person_id) for person_id in sorted(affected_person_ids))
+    _ustage('defer_rewrite')
+    if affected_person_ids and not deferred:
+        restored_summary = app._load_user_face_summary_by_id(user_id)
+        _ustage('scan')
+        app._io_pool_map(lambda person_id: app._update_person_rep_embedding(user_id, person_id, face_summary=restored_summary),
+                         sorted(affected_person_ids), workers=4)
+        _ustage('rep_embeddings')
+        app._rebuild_metadata_faces_for_filenames(
+            user_id, app._filenames_for_face_ids(user_id, list(affected_face_ids), summary=restored_summary),
+            face_summary=restored_summary)
+        _ustage('metadata_rewrite')
 
     # The merge drained (rather than redirected) any live album that was
     # following a merged-away person, so each restored person -- base and

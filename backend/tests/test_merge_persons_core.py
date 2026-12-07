@@ -55,11 +55,24 @@ def test_merging_a_named_person_into_an_empty_named_cluster_keeps_the_name(monke
 
 def test_a_batch_of_merges_scans_the_face_table_once(monkeypatch):
     persons, faces = _world(monkeypatch)
-    app._merge_persons_core('u1', 'A', ['B'])
-    app._merge_persons_core('u1', 'A', ['C'])
-    app._merge_persons_core('u1', 'A', ['D'])
+    snapshot = app._load_user_face_summary_by_id('u1')       # the batch route loads one snapshot for all its pairs
+    app._merge_persons_core('u1', 'A', ['B'], face_summary=snapshot)
+    app._merge_persons_core('u1', 'A', ['C'], face_summary=snapshot)
+    app._merge_persons_core('u1', 'A', ['D'], face_summary=snapshot)
     assert faces.scans == 1          # was one full scan per pair
     assert set(json.loads(persons.get_entity('u1', 'A')['faceIds'])) == {'f1', 'f2', 'f3', 'f4', 'f5', 'f6'}
+
+
+def test_a_single_merge_asks_the_table_only_for_the_sources_faces(monkeypatch):
+    persons, faces = _world(monkeypatch)
+    monkeypatch.setattr(app, 'publish_person_label_intent', lambda *a: True)
+    filters = []
+    real = faces.query_entities
+    monkeypatch.setattr(faces, 'query_entities', lambda f, select=None, **k: filters.append((f, select)) or real(f, select=select, **k))
+    app._merge_persons_core('u1', 'A', ['B', 'C'])
+    assert len(filters) == 1
+    assert "personId eq 'B'" in filters[0][0] and "personId eq 'C'" in filters[0][0] and filters[0][1] == ['RowKey', 'personId']
+    assert {faces.get_entity('u1', f)['personId'] for f in ('f1', 'f2', 'f3', 'f4')} == {'A'}
 
 
 def test_unknown_base_person_returns_none(monkeypatch):
@@ -181,10 +194,53 @@ def test_merge_that_adopts_a_name_rewrites_every_photo_of_the_survivor(monkeypat
     assert rewritten == [['f1.jpg', 'f2.jpg', 'f3.jpg']]
 
 
-def test_rep_embedding_reuses_the_merge_snapshot_instead_of_rescanning(monkeypatch):
-    persons, faces = _world(monkeypatch)
+def test_in_request_rep_embedding_reuses_the_batch_snapshot(monkeypatch):
+    persons, faces = _world(monkeypatch)             # no worker intent can be published here, so the work is done inline
     seen = []
     monkeypatch.setattr(app, '_update_person_rep_embedding', lambda uid, pid, face_summary=None: seen.append(face_summary) or [])
-    app._merge_persons_core('u1', 'A', ['B'])
+    snapshot = app._load_user_face_summary_by_id('u1')
+    app._merge_persons_core('u1', 'A', ['B'], face_summary=snapshot)
     assert len(seen) == 1 and seen[0] is not None
     assert seen[0]['f2']['personId'] == 'A'          # the moved faces are already patched in
+
+
+def test_the_rewrite_is_left_to_the_worker_when_the_intent_is_recorded(monkeypatch):
+    persons, faces = _world(monkeypatch)
+    published = []
+    monkeypatch.setattr(app, 'publish_person_label_intent', lambda uid, pid, row: published.append((pid, dict(row))) or True)
+    monkeypatch.setattr(app, '_update_person_rep_embedding', lambda *a, **k: (_ for _ in ()).throw(AssertionError('in request')))
+    monkeypatch.setattr(app, '_rebuild_metadata_faces_for_filenames', lambda *a, **k: (_ for _ in ()).throw(AssertionError('in request')))
+
+    result = app._merge_persons_core('u1', 'A', ['B'])
+
+    assert result['mergeId']
+    row = persons.get_entity('u1', 'A')
+    assert row['labelPending'] and row['labelMembershipPending'] is True and row['labelRepPending'] is True
+    assert set(json.loads(row['labelRewriteFaceIds'])) == {'f2', 'f3'}       # only the moved faces' photos
+    assert [pid for pid, _ in published] == ['A']
+
+
+def test_a_second_merge_before_the_worker_runs_adds_to_the_hint_and_a_full_rewrite_stays_full(monkeypatch):
+    persons, faces = _world(monkeypatch)
+    monkeypatch.setattr(app, 'publish_person_label_intent', lambda *a: True)
+    app._merge_persons_core('u1', 'A', ['B'])
+    app._merge_persons_core('u1', 'A', ['C'])
+    assert set(json.loads(persons.get_entity('u1', 'A')['labelRewriteFaceIds'])) == {'f2', 'f3', 'f4'}
+    app._defer_person_rewrite('u1', 'A')                                       # a full rewrite is owed now
+    app._merge_persons_core('u1', 'A', ['D'])
+    assert persons.get_entity('u1', 'A')['labelRewriteFaceIds'] == ''          # narrower hints must not shrink it
+
+
+def test_adopting_a_name_owes_a_full_rewrite(monkeypatch):
+    persons, faces = _world(monkeypatch)
+    monkeypatch.setattr(app, 'publish_person_label_intent', lambda *a: True)
+    app._merge_persons_core('u1', 'B', ['A'])               # B is unnamed and adopts "Asha"
+    row = persons.get_entity('u1', 'B')
+    assert row['name'] == 'Asha' and row['labelMembershipPending'] is True and row['labelRewriteFaceIds'] == ''
+
+
+def test_a_huge_hint_is_dropped_so_the_whole_person_is_rewritten(monkeypatch):
+    persons, faces = _world(monkeypatch)
+    monkeypatch.setattr(app, 'publish_person_label_intent', lambda *a: True)
+    app._defer_person_rewrite('u1', 'A', face_ids=[f'f{n}' for n in range(app.PERSON_REWRITE_HINT_MAX_IDS + 1)])
+    assert persons.get_entity('u1', 'A')['labelRewriteFaceIds'] == ''
