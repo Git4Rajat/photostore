@@ -23,7 +23,7 @@ def edit_table(monkeypatch):
     monkeypatch.setattr(app.time, 'sleep', lambda _: None)
     monkeypatch.setattr(storage_utils, 'DURABLE_INDEX_UPDATES', True)
     monkeypatch.setattr(storage_utils, 'prepare_metadata_index_intent',
-        lambda entity, changes: entity.update(metadataIndexIntents='recoverable'))
+        lambda entity, changes, **_: entity.update(metadataIndexIntents='recoverable'))
     monkeypatch.setattr(storage_utils, 'publish_metadata_index_intent', lambda *_: None)
     return table
 

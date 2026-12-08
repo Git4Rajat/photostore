@@ -2303,6 +2303,51 @@ def _get_metadata_entities(user_id: str, filenames: List[str], workers: int = 8,
     return out
 
 
+def _load_rows(table, user_id: str, keys: List[str], *, fast_table: str = '') -> List[Tuple[str, Optional[Dict], Optional[Exception]]]:
+    """(key, row or None, read error) for every row key of one library partition, for bulk work. Rows keep
+    their ETag.
+
+    Up to _ENTITY_BATCH_KEYS keys go in one query. A big library (see ``_prefer_point_reads``) would walk its
+    partition for that query, so it is read one row at a time. A group that fails is read row by row, so one
+    bad key does not fail the others. ``fast_table`` names a table the lean reader may serve."""
+    keys = list(keys)
+    if not keys:
+        return []
+
+    def _one(key: str):
+        try:
+            if fast_table and table_fast_reader is not None and automatic_index_updates._COALESCED.get() is None:
+                try:
+                    return key, table_fast_reader.get_entity(fast_table, user_id, key), None
+                except Exception:
+                    pass  # the SDK read below answers it, or raises the real error
+            return key, table.get_entity(partition_key=user_id, row_key=key), None
+        except ResourceNotFoundError:
+            return key, None, None
+        except Exception as exc:
+            return key, None, exc
+
+    if len(keys) == 1 or _prefer_point_reads(user_id):
+        return list(_io_pool_map(_one, keys, workers=DELETE_IO_CONCURRENCY))
+    pk = _escape_odata(user_id)
+
+    def _group(batch: List[str]):
+        clause = ' or '.join(f"RowKey eq '{_escape_odata(key)}'" for key in batch)
+        try:
+            rows = {str(row.get('RowKey') or ''): row
+                    for row in table.query_entities(f"PartitionKey eq '{pk}' and ({clause})")}
+        except Exception:
+            return [_one(key) for key in batch]
+        return [(key, rows.get(key), None) for key in batch]
+
+    batches = [keys[i:i + _ENTITY_BATCH_KEYS] for i in range(0, len(keys), _ENTITY_BATCH_KEYS)]
+    return [item for part in _io_pool_map(_group, batches, workers=DELETE_IO_CONCURRENCY) for item in part]
+
+
+def _load_metadata_rows(user_id: str, names: List[str]) -> List[Tuple[str, Optional[Dict], Optional[Exception]]]:
+    return _load_rows(metadata_table_client, user_id, names, fast_table=METADATA_TABLE)
+
+
 def _open_library_db(user_id: str):
     """The library's SQLite read model on this replica's ephemeral disk, or None
     when no current one exists yet (then tools is asked to build it)."""
@@ -4497,14 +4542,6 @@ def _update_metadata_entities_batch(user_id: str, filenames: List[str], updates:
         return per_name_updates.get(name, updates) if per_name_updates else updates
     names = list(dict.fromkeys(str(n) for n in filenames if str(n)))
 
-    def _load(name: str):
-        try:
-            return name, metadata_table_client.get_entity(partition_key=user_id, row_key=name), None
-        except ResourceNotFoundError:
-            return name, None, None
-        except Exception as exc:
-            return name, None, exc
-
     def _row_by_row(group: List[str]) -> None:
         for name, saved in zip(group, _io_pool_map(
                 lambda n: _update_metadata_entity_fields(user_id, n, _fields(n)), group, workers=DELETE_SOURCE_WRITE_CONCURRENCY)):
@@ -4535,8 +4572,9 @@ def _update_metadata_entities_batch(user_id: str, filenames: List[str], updates:
         remaining = names[start:start + SOFT_DELETE_TRANSACTION_SIZE]
         fallback: List[str] = []
         for _attempt in range(SOFT_DELETE_TRANSACTION_ATTEMPTS):
-            loaded = list(_io_pool_map(_load, remaining, workers=DELETE_IO_CONCURRENCY))
-            operations, pending, per_row = [], [], []
+            loaded = _load_metadata_rows(user_id, remaining)
+            operations, pending, per_row, held = [], [], [], []
+            wave = storage_utils_module.wave_owns_source_changes(user_id)
             for name, entity, failure in loaded:
                 if failure is not None:
                     app.logger.warning('Could not read %s/%s for a bulk metadata update', user_id, name, exc_info=failure)
@@ -4552,12 +4590,13 @@ def _update_metadata_entities_batch(user_id: str, filenames: List[str], updates:
                     if not version or version == '*' or already:
                         per_row.append(name)
                         continue
+                    held.append((user_id, name, automatic_index_updates._CachedRow(entity, version)))
                     changed = {k: v for k, v in row_updates.items() if entity.get(k) != v}
                     entity.update(row_updates)
                     complete = _photo_processing_complete(entity)
                     if entity.get('processing_complete') != complete:
                         changed['processing_complete'] = complete
-                    storage_utils_module.prepare_metadata_index_intent(entity, changed)
+                    storage_utils_module.prepare_metadata_index_intent(entity, changed, wave_owned=wave)
                     entity['last_processing_update'] = datetime.now(timezone.utc).isoformat()
                     entity['processing_complete'] = complete
                     operations.append(('update', entity, {
@@ -4567,7 +4606,8 @@ def _update_metadata_entities_batch(user_id: str, filenames: List[str], updates:
             remaining = []
             if operations:
                 try:
-                    metadata_table_client.submit_transaction(operations)
+                    with automatic_index_updates.held_metadata_rows(held):
+                        metadata_table_client.submit_transaction(operations)
                 except Exception:
                     # Atomic: nothing was written, so the whole group is re-read and tried again.
                     app.logger.info('Bulk metadata transaction for %s lost a race (attempt %s); %s rows',
@@ -10836,6 +10876,7 @@ def _request_scoped_index_build(user_id: str, kind: Optional[str] = None):
 
 
 storage_utils_module.INDEX_BUILD_REQUEST_HOOK = _request_scoped_index_build
+storage_utils_module.BULK_ROW_LOADER = lambda user_id, names: _load_metadata_rows(user_id, names)
 storage_utils_module.METADATA_INDEX_REQUEST_HOOK = lambda user_id, scope: dispatch_scoped_rebuild(
     user_id, 'metadata-change', scope)
 storage_utils_module.PEOPLE_EMBEDDING_MODEL_VERSION_HOOK = lambda: FACE_CLUSTER_EMBEDDING_VERSION
@@ -16302,14 +16343,6 @@ def _soft_delete_rows(user_id: str, names: List[str]) -> Dict[str, str]:
     """
     outcomes: Dict[str, str] = {}
 
-    def _load(name: str):
-        try:
-            return name, metadata_table_client.get_entity(partition_key=user_id, row_key=name), None
-        except ResourceNotFoundError:
-            return name, None, None
-        except Exception as exc:
-            return name, None, exc
-
     def _fallback(group: List[str]) -> None:
         with ThreadPoolExecutor(max_workers=min(DELETE_SOURCE_WRITE_CONCURRENCY, len(group))) as executor:
             outcomes.update(zip(group, executor.map(lambda name: _soft_delete_one_isolated(user_id, name), group)))
@@ -16323,6 +16356,16 @@ def _soft_delete_rows(user_id: str, names: List[str]) -> Dict[str, str]:
             except Exception:
                 # The row is already trashed; a replay of the delete repairs the index entry.
                 return 'trash_index_failed'
+        if trash_index_table_client is not None and len(items) > 1:
+            try:  # one partition per library, so the whole group is one transaction
+                trash_index_table_client.submit_transaction([
+                    ('upsert', {'PartitionKey': user_id, 'RowKey': name, 'deletedAt': deleted_at})
+                    for name, deleted_at in items])
+                outcomes.update((name, 'deleted') for name, _ in items)
+                return
+            except Exception:
+                app.logger.info('Trash index transaction failed for %s; %d rows one by one', user_id, len(items),
+                                exc_info=True)
         with ThreadPoolExecutor(max_workers=min(DELETE_IO_CONCURRENCY, len(items))) as executor:
             outcomes.update(zip((name for name, _ in items), executor.map(_add, items)))
 
@@ -16330,9 +16373,8 @@ def _soft_delete_rows(user_id: str, names: List[str]) -> Dict[str, str]:
         remaining = names[start:start + SOFT_DELETE_TRANSACTION_SIZE]
         retry: List[str] = []
         for attempt in range(SOFT_DELETE_TRANSACTION_ATTEMPTS):
-            with ThreadPoolExecutor(max_workers=min(DELETE_IO_CONCURRENCY, len(remaining))) as executor:
-                loaded = list(executor.map(_load, remaining))
-            operations, pending, already = [], [], []
+            loaded = _load_metadata_rows(user_id, remaining)
+            operations, pending, already, held = [], [], [], []
             for name, entity, failure in loaded:
                 if failure is not None:
                     app.logger.warning('Could not read %s/%s for soft delete', user_id, name, exc_info=failure)
@@ -16346,6 +16388,7 @@ def _soft_delete_rows(user_id: str, names: List[str]) -> Dict[str, str]:
                     if not version or version == '*':
                         retry.append(name)  # the per-row path reports a missing ETag as that row's error
                         continue
+                    held.append((user_id, name, automatic_index_updates._CachedRow(entity, version)))
                     deleted_at = _apply_soft_delete_fields(entity)
                     operations.append(('update', entity, {
                         'mode': UpdateMode.MERGE, 'etag': version, 'match_condition': MatchConditions.IfNotModified}))
@@ -16353,7 +16396,8 @@ def _soft_delete_rows(user_id: str, names: List[str]) -> Dict[str, str]:
             remaining = []
             if operations:
                 try:
-                    metadata_table_client.submit_transaction(operations)
+                    with automatic_index_updates.held_metadata_rows(held):
+                        metadata_table_client.submit_transaction(operations)
                 except Exception:
                     # Atomic: nothing was written, so the whole group can be re-read and tried again.
                     app.logger.info('Soft delete transaction for %s lost a race (attempt %s); %s rows',
@@ -16400,11 +16444,7 @@ def _soft_delete_photos_now(
     for start in range(0, total, BULK_MUTATION_CHUNK_SIZE):
         chunk = valid_names[start:start + BULK_MUTATION_CHUNK_SIZE]
         names_set = set(chunk)
-        with ThreadPoolExecutor(max_workers=DELETE_IO_CONCURRENCY) as executor:
-            metadata_results = list(executor.map(
-                lambda name: (name, _get_metadata_entity(user_id, name)), chunk,
-            ))
-        own_rows = {name for name, metadata in metadata_results if metadata is not None}
+        own_rows = {name for name, metadata, _ in _load_metadata_rows(user_id, chunk) if metadata is not None}
         _stage('read_rows')
         temp_removed = _batch_delete_upload_temp_files(names_set)
         _stage('temp_files')
@@ -16863,12 +16903,6 @@ def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bo
 
     def _face_ids(filename: str) -> List[str]:
         try:
-            ids = get_face_ids_for_filename(user_id, filename)
-        except Exception:
-            ids = None
-        if ids is not None:
-            return ids
-        try:
             return [
                 str(row.get('RowKey') or '') for row in face_table_client.query_entities(
                     f"PartitionKey eq '{_escape_odata(user_id)}' and filename eq '{_escape_odata(filename)}'",
@@ -16925,16 +16959,6 @@ def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bo
             _invalidate_person(person_id)
         return 1, member_updated, person_id
 
-    def _load_face(item) -> Optional[Tuple[str, str, str]]:
-        filename, face_id = item
-        try:
-            face = face_table_client.get_entity(partition_key=user_id, row_key=face_id)
-        except Exception:
-            return None
-        if str(face.get('filename') or '') != filename:
-            return None
-        return filename, face_id, str(face.get('personId') or '')
-
     face_state = ({'sourceDeleted': True, 'sourceDeletedAt': now_iso} if deleted
                   else {'sourceDeleted': False, 'sourceDeletedAt': ''})
 
@@ -16944,9 +16968,10 @@ def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bo
         per row is what made a delete cost ~0.3 s per face. Any failed transaction falls back to the
         per-row path for those rows."""
         try:
-            face_table_client.submit_transaction([
-                ('update', {'PartitionKey': user_id, 'RowKey': face_id, **face_state}, {'mode': UpdateMode.MERGE})
-                for _, face_id, _ in chunk])
+            with automatic_index_updates.held_rows('face', [(user_id, fid, rows_by_id[fid]) for _, fid, _ in chunk]):
+                face_table_client.submit_transaction([
+                    ('update', {'PartitionKey': user_id, 'RowKey': face_id, **face_state}, {'mode': UpdateMode.MERGE})
+                    for _, face_id, _ in chunk])
         except Exception:
             app.logger.info('Face source-visibility transaction failed for %s; %d rows, writing one by one',
                             user_id, len(chunk), exc_info=True)
@@ -16956,24 +16981,39 @@ def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bo
         for name, face_id, person_id in chunk:
             if person_id:
                 people_in_chunk.setdefault(person_id, []).append((face_id, name))
+
+        def _write_members(item) -> int:
+            person_id, rows = item
+            try:
+                person_members_table_client.submit_transaction([
+                    ('update', {'PartitionKey': person_id, 'RowKey': face_id, 'filename': name,
+                                'sourceDeleted': '1' if deleted else ''}, {'mode': UpdateMode.MERGE})
+                    for face_id, name in rows])
+                written = len(rows)
+            except Exception:
+                written = sum(_member_update(person_id, face_id, name) for face_id, name in rows)
+            _invalidate_person(person_id)
+            return written
+
         members = 0
         if person_members_table_client is not None:
-            for person_id, rows in people_in_chunk.items():
-                try:
-                    person_members_table_client.submit_transaction([
-                        ('update', {'PartitionKey': person_id, 'RowKey': face_id, 'filename': name,
-                                    'sourceDeleted': '1' if deleted else ''}, {'mode': UpdateMode.MERGE})
-                        for face_id, name in rows])
-                    members += len(rows)
-                except Exception:
-                    members += sum(_member_update(person_id, face_id, name) for face_id, name in rows)
-                _invalidate_person(person_id)
+            # Each person is its own partition, so their transactions can run side by side.
+            members = sum(_io_pool_map(_write_members, people_in_chunk.items(), workers=12))
         return len(chunk), members, set(people_in_chunk)
 
     _t0 = time.perf_counter()
-    work = [(name, fid) for name in names for fid in _face_ids(name)]
+    try:
+        known = storage_utils_module.get_face_ids_for_filenames(user_id, names, _load_rows)
+    except Exception:
+        known = {}
+    unknown = [name for name in names if known.get(name) is None]
+    known.update(zip(unknown, _io_pool_map(_face_ids, unknown, workers=DELETE_IO_CONCURRENCY)))
+    work = [(name, fid) for name in names for fid in known[name]]
     _t1 = time.perf_counter()
-    loaded = [row for row in _io_pool_map(_load_face, work, workers=12) if row]
+    rows_by_id = {fid: row for fid, row, _ in _load_rows(face_table_client, user_id, [fid for _, fid in work])
+                  if row is not None}
+    loaded = [(name, fid, str(rows_by_id[fid].get('personId') or '')) for name, fid in work
+              if fid in rows_by_id and str(rows_by_id[fid].get('filename') or '') == name]
     for start in range(0, len(loaded), SOFT_DELETE_TRANSACTION_SIZE):
         face_delta, member_delta, people = _write_chunk(loaded[start:start + SOFT_DELETE_TRANSACTION_SIZE])
         faces_updated += face_delta
@@ -17065,26 +17105,17 @@ def _restore_one_isolated(user_id: str, filename: str) -> str:
 def _restore_deleted_rows(user_id: str, names: List[str]) -> Dict[str, str]:
     """Restore trashed rows, returning name -> 'restored' | 'not_found' | 'error'.
 
-    The mirror of _soft_delete_rows: rows are read in parallel and written back in one Table transaction per
+    The mirror of _soft_delete_rows: rows are read in groups and written back in one Table transaction per
     SOFT_DELETE_TRANSACTION_SIZE (one source write for the group instead of one per photo), the trash-index
     entries are removed once for the group, and a group that loses a race or is refused falls back to row-by-row
     restores at limited concurrency, so one bad row never fails the others.
     """
     outcomes: Dict[str, str] = {}
 
-    def _load(name: str):
-        try:
-            return name, metadata_table_client.get_entity(partition_key=user_id, row_key=name), None
-        except ResourceNotFoundError:
-            return name, None, None
-        except Exception as exc:
-            return name, None, exc
-
     for start in range(0, len(names), SOFT_DELETE_TRANSACTION_SIZE):
         group = names[start:start + SOFT_DELETE_TRANSACTION_SIZE]
-        with ThreadPoolExecutor(max_workers=min(DELETE_IO_CONCURRENCY, len(group))) as executor:
-            loaded = list(executor.map(_load, group))
-        operations, written, fallback = [], [], []
+        loaded = _load_metadata_rows(user_id, group)
+        operations, written, fallback, held = [], [], [], []
         for name, entity, failure in loaded:
             if failure is not None:
                 app.logger.warning('Could not read %s/%s for restore', user_id, name, exc_info=failure)
@@ -17099,6 +17130,7 @@ def _restore_deleted_rows(user_id: str, names: List[str]) -> Dict[str, str]:
                 if not version or version == '*':
                     fallback.append(name)
                     continue
+                held.append((user_id, name, automatic_index_updates._CachedRow(entity, version)))
                 try:
                     pre_delete = json.loads(entity.get('preDeleteStatuses') or '{}')
                 except (TypeError, ValueError):
@@ -17114,7 +17146,8 @@ def _restore_deleted_rows(user_id: str, names: List[str]) -> Dict[str, str]:
                 written.append(name)
         if operations:
             try:
-                metadata_table_client.submit_transaction(operations)
+                with automatic_index_updates.held_metadata_rows(held):
+                    metadata_table_client.submit_transaction(operations)
                 for name in written:
                     outcomes[name] = 'restored'
             except Exception:
@@ -17889,6 +17922,53 @@ def _face_rows_under_mutation(user_id: str, generations: Dict[str, str], *, sele
     return rows
 
 
+def _delete_rows_strictly(table, partition_key: str, row_keys: List[str], delete_one=None) -> None:
+    """Delete rows of one partition, 100 to a transaction. A refused group (a row already gone) is deleted
+    row by row, and any real failure propagates. Without a table, ``delete_one`` does each row."""
+    if table is None and delete_one is None:
+        return
+    for start in range(0, len(row_keys), SOFT_DELETE_TRANSACTION_SIZE):
+        group = row_keys[start:start + SOFT_DELETE_TRANSACTION_SIZE]
+        if table is not None and len(group) > 1 and hasattr(table, 'submit_transaction'):
+            try:
+                table.submit_transaction([('delete', {'PartitionKey': partition_key, 'RowKey': key}) for key in group])
+                continue
+            except Exception:
+                app.logger.info('Delete transaction refused for %s; %d rows one by one', partition_key, len(group),
+                                exc_info=True)
+        for key in group:
+            if delete_one is not None:
+                delete_one(key)
+                continue
+            try:
+                table.delete_entity(partition_key=partition_key, row_key=key)
+            except ResourceNotFoundError:
+                pass
+
+
+def _write_people_after_face_removal(user_id: str, changed: List[Dict], emptied: List[str]) -> None:
+    """Save the people who lost faces and drop the empty ones, 100 to a transaction."""
+    operations = ([('upsert', person) for person in changed]
+                  + [('delete', {'PartitionKey': user_id, 'RowKey': person_id}) for person_id in emptied])
+    for start in range(0, len(operations), SOFT_DELETE_TRANSACTION_SIZE):
+        group = operations[start:start + SOFT_DELETE_TRANSACTION_SIZE]
+        if len(group) > 1 and hasattr(person_table_client, 'submit_transaction'):
+            try:
+                person_table_client.submit_transaction(group)
+                continue
+            except Exception:
+                app.logger.info('People transaction refused for %s; %d rows one by one', user_id, len(group),
+                                exc_info=True)
+        for operation, person in group:
+            if operation == 'upsert':
+                person_table_client.upsert_entity(person)
+                continue
+            try:
+                person_table_client.delete_entity(partition_key=user_id, row_key=person['RowKey'])
+            except ResourceNotFoundError:
+                pass
+
+
 def _batch_remove_faces_for_filenames(user_id: str, names_set: set) -> set:
     """Delete all face rows for ``names_set`` and reconcile affected people in a
     single pass. Returns the set of person_ids that were deleted (emptied),
@@ -17918,53 +17998,66 @@ def _batch_remove_faces_for_filenames(user_id: str, names_set: set) -> set:
             except TypeError:
                 people = list(person_table_client.query_entities(f"PartitionKey eq '{_escape_odata(user_id)}'"))
             _renew_face_filename_mutations(user_id, generations)
-            for person in people:
-                person_id = str(person.get('RowKey') or '')
-                if not person_id:
-                    continue
-                face_ids = json.loads(person.get('faceIds', '[]') or '[]')
-                next_face_ids = [fid for fid in face_ids if str(fid) not in removed_face_ids]
-                if next_face_ids == face_ids:
-                    continue
-                _renew_face_filename_mutations(user_id, generations)
-                for removed_fid in set(face_ids) & removed_face_ids:
-                    _remove_face_person_member(person_id, str(removed_fid))
-                _renew_face_filename_mutations(user_id, generations)
-                if next_face_ids:
-                    person['faceIds'] = json.dumps(next_face_ids)
-                    person_table_client.upsert_entity(person)
-                    updated_people.add(person_id)
-                else:
-                    try:
-                        person_table_client.delete_entity(partition_key=user_id, row_key=person_id)
-                    except ResourceNotFoundError:
-                        pass
-                    deleted_person_ids.add(person_id)
-
-        rows_by_filename = {name: [] for name in generations}
+        else:
+            people = []
+        # Which people change, worked out before anything is written.
+        changed_people, emptied_people = [], []
+        members_by_person: Dict[str, set] = {}
+        for person in people:
+            person_id = str(person.get('RowKey') or '')
+            if not person_id:
+                continue
+            face_ids = json.loads(person.get('faceIds', '[]') or '[]')
+            next_face_ids = [fid for fid in face_ids if str(fid) not in removed_face_ids]
+            if next_face_ids == face_ids:
+                continue
+            members_by_person.setdefault(person_id, set()).update(str(f) for f in set(face_ids) & removed_face_ids)
+            if next_face_ids:
+                person['faceIds'] = json.dumps(next_face_ids)
+                changed_people.append(person)
+            else:
+                emptied_people.append(person_id)
         for row in face_rows:
-            rows_by_filename[str(row.get('filename') or '')].append(row)
+            if not str(row.get('RowKey') or ''):
+                raise ValueError('Face row has no ID')
+            if row.get('personId'):
+                members_by_person.setdefault(str(row['personId']), set()).add(str(row['RowKey']))
 
-        def _delete_filename_faces(filename: str) -> None:
-            generation = generations[filename]
-            # Parallelize filenames, never CAS-renew the SAME generation from
-            # competing threads. A partial delete failure propagates to scope.
-            for row in rows_by_filename[filename]:
-                face_id = str(row.get('RowKey') or '')
-                if not face_id:
-                    raise ValueError('Face row has no ID')
-                _renew_face_filename_write(user_id, filename, generation)
-                _remove_face_person_member(str(row.get('personId') or ''), face_id)
-                _renew_face_filename_write(user_id, filename, generation)
-                delete_face_embeddings_entry(user_id, face_id, strict=True)
-                _renew_face_filename_write(user_id, filename, generation)
-                try:
-                    face_table_client.delete_entity(partition_key=user_id, row_key=face_id)
-                except ResourceNotFoundError:
-                    pass
+        def _hold_leases() -> None:
+            # Parallel over filenames, never two renewals of the SAME generation. One renewal per photo
+            # for each stage below, where it was three per face.
+            _io_pool_map(lambda item: _renew_face_filename_write(user_id, *item), list(generations.items()),
+                         workers=DELETE_IO_CONCURRENCY)
 
-        with ThreadPoolExecutor(max_workers=DELETE_IO_CONCURRENCY) as executor:
-            list(executor.map(_delete_filename_faces, generations))
+        face_ids = sorted(removed_face_ids)
+        if face_rows:
+            _hold_leases()
+
+            def _remove_members(item) -> None:
+                person_id, ids = item
+                _delete_rows_strictly(storage_utils_module._CTX.get('person_members_table_client'), person_id,
+                                      sorted(ids), lambda face_id: _remove_face_person_member(person_id, face_id))
+
+            _io_pool_map(_remove_members, list(members_by_person.items()), workers=12)
+        elif members_by_person:
+            for person_id, ids in members_by_person.items():
+                for face_id in sorted(ids):
+                    _remove_face_person_member(person_id, face_id)
+        if changed_people or emptied_people:
+            _renew_face_filename_mutations(user_id, generations)
+            _write_people_after_face_removal(user_id, changed_people, emptied_people)
+            updated_people.update(str(person.get('RowKey')) for person in changed_people)
+            deleted_person_ids.update(emptied_people)
+
+        if face_rows:
+            held = [(user_id, str(row['RowKey']), row) for row in face_rows]
+            _hold_leases()
+            with automatic_index_updates.held_rows('face', held):
+                _delete_rows_strictly(storage_utils_module._CTX.get('face_embeddings_table_client'), user_id, face_ids,
+                                      lambda face_id: delete_face_embeddings_entry(user_id, face_id, strict=True))
+            _hold_leases()
+            with automatic_index_updates.held_rows('face', held):
+                _delete_rows_strictly(face_table_client, user_id, face_ids)
         # One face scan for every affected person. Without the shared snapshot each call reloads
         # the summary (the writes above invalidated its cache), so a 40-photo purge chunk rescanned
         # the whole face table once per person: 82 of its 99 s on a 5.5k-face library.

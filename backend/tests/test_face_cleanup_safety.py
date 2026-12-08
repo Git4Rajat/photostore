@@ -334,3 +334,21 @@ def test_batch_cleanup_scans_faces_once_for_all_affected_people(cleanup_ctx, mon
     assert len(loads) == 1
     assert sorted(pid for pid, _ in snapshots) == ['p1', 'p2', 'p3']
     assert all(snap is summary for _, snap in snapshots)
+
+
+def test_cleanup_deletes_many_faces_in_one_transaction(cleanup_ctx, monkeypatch):
+    faces, _, _, _, _ = cleanup_ctx
+    for index in range(5):
+        _seed_face(faces, face_id=f'f{index}')
+    groups, singles = [], []
+
+    def transaction(operations):
+        groups.append(len(operations))
+        for _, entity in operations:
+            faces.rows.pop((entity['PartitionKey'], entity['RowKey']))
+
+    monkeypatch.setattr(faces, 'submit_transaction', transaction, raising=False)
+    monkeypatch.setattr(faces, 'delete_entity', lambda *a, **k: singles.append(1))
+    app._batch_remove_faces_for_filenames('u1', {'photo.jpg'})
+    assert groups == [5] and singles == [] and faces.rows == {}
+    assert storage_utils.get_face_ids_for_filename('u1', 'photo.jpg') == []
