@@ -505,6 +505,18 @@ def consume(payload,*,deadline=None,progress=None):
             attempt=claim.attempt, delay_seconds=delay)
         return 'done'
     except Exception as error:
+        from processing_cleanup import LibraryCleanupFence
+        if isinstance(error, LibraryCleanupFence) and error.transient:
+            # Deleting photos during a wave is normal use, so waiting for it
+            # must not spend the failure budget. The claim's lease bounds the wait.
+            current=store._required(store.wave_key(wave_id))
+            progressed=made_progress(current)
+            work.release(claim,deferred=True,reset_attempts=progressed,
+                         retry_delay=30,retry_reason='cleanup_wait')
+            relay_current(work,store,current,send_stage)
+            processing_diagnostics.emit('wave_cleanup_wait', wave_id=wave_id, stage=stage,
+                                        dispatch_attempt=claim.attempt)
+            return 'done'
         from processing_failures import exception_details
         record_failure(exception_details(error))
         try:

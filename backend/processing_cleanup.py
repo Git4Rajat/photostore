@@ -21,7 +21,13 @@ class LibraryCleanupFence(RuntimeError):
     """Processing is paused while a library cleanup runs; the stage resumes once the fence lifts.
 
     Failure records keep only the exception class, so a distinct class is what tells an operator the cause.
+    ``transient`` marks the leased claim a photo purge or artifact cleanup holds, which always expires;
+    a whole-library clean is not transient.
     """
+
+    def __init__(self, message, *, transient=False):
+        super().__init__(message)
+        self.transient = transient
 
 
 _SOURCE_POLICY = ContextVar('wave_source_policy_checks', default=None)
@@ -253,7 +259,8 @@ def _check_source_policy(table, library):
     policy = store._get('policy')
     if policy and policy.get('protocol') == PROTOCOL and (
             policy.get('cleanupState') or policy.get('gcUntil', 0) > store.clock()):
-        raise LibraryCleanupFence('Processing is fenced by library cleanup')
+        raise LibraryCleanupFence('Processing is fenced by library cleanup',
+                                  transient=not policy.get('cleanupState'))
 
 
 def _all_pages(store,prefix):
