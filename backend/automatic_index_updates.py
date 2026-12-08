@@ -38,6 +38,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from functools import wraps
 import hashlib
@@ -843,23 +844,83 @@ def _remember_write(scope, name, entity, options, old, response):
         scope.rows[key] = _CachedRow({**old, **entity}, version)
 
 
+_HELD_ROWS = ContextVar('automatic_held_rows', default=None)
+
+
+@contextmanager
+def held_rows(source, rows):
+    """Rows the caller has just read from ``source``, so the write is not preceded by a second read of each.
+
+    ``rows`` are (user, key, row as read, before any change). A metadata row is used only for a write
+    conditional on that row's own ETag, the same rule as the coalesced scope's cache. A face row is used for
+    any update: an unconditional face write is already recorded as uncertain coverage."""
+    held = {}
+    for user, key, row in rows:
+        held[source, user, key] = _CachedRow(row, etag(row))
+    token = _HELD_ROWS.set(held)
+    try:
+        yield
+    finally:
+        _HELD_ROWS.reset(token)
+
+
+def held_metadata_rows(rows):
+    return held_rows('metadata', rows)
+
+
 def _cached_old(source, user, key, operation, entity, options):
     """The row a conditional update is written against, when this scope already holds that very version.
 
     The write only succeeds if the stored row still carries that ETag, so a row that changed since is
     rejected by the write itself; the field diff below is never applied to a different version."""
-    scope = _COALESCED.get()
-    if scope is None or source != 'metadata' or operation != 'update':
+    scope, held = _COALESCED.get(), _HELD_ROWS.get()
+    if source == 'face' and operation in ('update', 'delete'):
+        return (held or {}).get((source, user, key))
+    if (scope is None and held is None) or source != 'metadata' or operation != 'update':
         return None
     if options.get('match_condition') != MatchConditions.IfNotModified:
         return None
-    cached = scope.rows.get((user, key))
+    cached = (held or {}).get((source, user, key))
+    if cached is None and scope is not None:
+        cached = scope.rows.get((user, key))
     if cached is None or (options.get('etag') or etag(entity)) != etag(cached):
         return None
     return cached
 
 
-def mutation_targets(source, table, operation, entity, options):
+_OLD_ROW_READ_WORKERS = 16
+
+
+def _prefetch_old_rows(source, table, operations):
+    """The previous rows of a transaction's operations, read together: {(user, key): row, None or the error}.
+
+    One read at a time made a 100-row transaction wait for 100 round trips before it was sent."""
+    if source in _KEY_ONLY_SOURCES:
+        return {}
+    keys = []
+    for operation in operations:
+        op, entity = operation[:2]
+        user, key = str(entity.get('PartitionKey') or ''), str(entity.get('RowKey') or '')
+        if (user and key and not _is_internal_source_row(source, user, key)
+                and _cached_old(source, user, key, op, entity, operation[2] if len(operation) > 2 else {}) is None):
+            keys.append((user, key))
+    keys = list(dict.fromkeys(keys))
+    if len(keys) < 2:
+        return {}
+
+    def read(pair):
+        try:
+            return table.get_entity(*pair)
+        except ResourceNotFoundError:
+            return None
+        except Exception as error:
+            return error
+
+    with ThreadPoolExecutor(max_workers=min(_OLD_ROW_READ_WORKERS, len(keys))) as executor:
+        return dict(zip(keys, executor.map(read, keys)))
+
+
+def mutation_targets(source, table, operation, entity, options, prefetched=None):
     """Exclude exact internal rows, then derive old AND new owners before writes."""
     import storage_utils as su
     user, key = str(entity.get('PartitionKey') or ''), str(entity.get('RowKey') or '')
@@ -873,7 +934,12 @@ def mutation_targets(source, table, operation, entity, options):
         # face_embeddings classifies by the photofaces row, so the row's own
         # previous value is never consulted: skip a read per tracked write.
         if old is None and source not in _KEY_ONLY_SOURCES:
-            old = table.get_entity(user, key)
+            if prefetched is not None and (user, key) in prefetched:
+                old = prefetched[user, key]
+                if isinstance(old, Exception):
+                    old, uncertain = None, True
+            else:
+                old = table.get_entity(user, key)
     except ResourceNotFoundError:
         pass
     except Exception:
@@ -911,7 +977,9 @@ def mutation_targets(source, table, operation, entity, options):
         face = old
         if source == 'face_embeddings':
             try:
-                face = su._CTX['face_table_client'].get_entity(user, key)
+                face = (_HELD_ROWS.get() or {}).get(('face', user, key))
+                if face is None:
+                    face = su._CTX['face_table_client'].get_entity(user, key)
             except ResourceNotFoundError:
                 face = None
             except Exception:
@@ -1343,6 +1411,7 @@ class SourceTable:
                                               and su._CTX['wave_owned'](user))
                 return wave_by_user[user]
 
+            prefetched = _prefetch_old_rows(self.source, self.table, operations)
             for operation in operations:
                 op, entity = operation[:2]
                 options = operation[2] if len(operation) > 2 else {}
@@ -1357,7 +1426,7 @@ class SourceTable:
                     if not scope_checked(user, 'admission'):
                         check_source_admission(user)
                     admitted.add(user)
-                user, kinds, unsafe, gone = mutation_targets(self.source, self.table, op, entity, options)
+                user, kinds, unsafe, gone = mutation_targets(self.source, self.table, op, entity, options, prefetched)
                 wave = wave_owned(user)
                 for kind, ids in kinds.items():
                     pair = (user, kind)

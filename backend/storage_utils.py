@@ -957,6 +957,8 @@ def metadata_updates_affect_sort_index(updates: Dict) -> bool:
 
 DURABLE_INDEX_UPDATES = bool(os.getenv('INDEX_MAINTENANCE_QUEUE_NAME', '').strip())
 METADATA_INDEX_REQUEST_HOOK = None
+# (user_id, names) -> [(name, row or None, error)]; set by the app. Without it outboxes clear one row at a time.
+BULK_ROW_LOADER = None
 PEOPLE_EMBEDDING_MODEL_VERSION_HOOK = None
 # app.attach_live_photo_after_upload: pairs a Live Photo's still once its EXIF is read (see live_photos.py).
 LIVE_PHOTO_EXIF_HOOK = None
@@ -1000,12 +1002,18 @@ def metadata_index_kinds(updates):
     return kinds
 
 
-def prepare_metadata_index_intent(entity, updates):
+def wave_owns_source_changes(user_id) -> bool:
+    """True while an upload wave publishes this library's changes itself. A durable read: a bulk writer asks
+    once for each group, not once for each photo."""
+    from wave_policy import source_change_active
+    return bool(source_change_active() and _CTX.get('wave_owned') and _CTX['wave_owned'](user_id))
+
+
+def prepare_metadata_index_intent(entity, updates, *, wave_owned=None):
     """Stored atomically with the source row, before any queue/dirty-table write."""
     if not DURABLE_INDEX_UPDATES:
         return
-    from wave_policy import source_change_active
-    if source_change_active() and _CTX.get('wave_owned') and _CTX['wave_owned'](entity['PartitionKey']):
+    if wave_owns_source_changes(entity['PartitionKey']) if wave_owned is None else wave_owned:
         return
     kinds = metadata_index_kinds(updates)
     previous = _safe_json_load(entity.get('indexPending'))
@@ -1086,6 +1094,36 @@ def _clear_index_outbox(user_id, filename, pending):
                             match_condition=MatchConditions.IfNotModified)
 
 
+def _clear_index_outboxes(user_id, items):
+    """``_clear_index_outbox`` for many rows: grouped reads and one transaction per 100 rows. Returns the
+    items it could not settle, for the one-row path."""
+    table = _CTX.get('metadata_table_client')
+    if BULK_ROW_LOADER is None or table is None or len(items) < 2:
+        return items
+    import automatic_index_updates
+    left = []
+    for start in range(0, len(items), 100):
+        group = dict(items[start:start + 100])
+        operations, held = [], []
+        try:
+            for name, current, failure in BULK_ROW_LOADER(user_id, list(group)):
+                version = getattr(current, 'metadata', {}).get('etag') if current is not None else None
+                if failure is not None or not version:
+                    left.append((name, group[name]))
+                elif current.get('indexPending') == group[name]:
+                    held.append((user_id, name, current))
+                    operations.append(('update', {'PartitionKey': user_id, 'RowKey': name, 'indexPending': ''},
+                                       {'mode': UpdateMode.MERGE, 'etag': version,
+                                        'match_condition': MatchConditions.IfNotModified}))
+            if operations:
+                with automatic_index_updates.held_metadata_rows(held):
+                    table.submit_transaction(operations)
+        except Exception:
+            _LOGGER.info('Index intent group for %s goes one by one', user_id, exc_info=True)
+            left.extend(group.items())
+    return left
+
+
 def _publish_deferred_intents(user_id, held):
     if not held:
         return
@@ -1106,8 +1144,10 @@ def _publish_deferred_intents(user_id, held):
         except Exception:
             _LOGGER.warning('Metadata index intent retained for recovery user=%s', user_id, exc_info=True)
 
-    with ThreadPoolExecutor(max_workers=min(8, len(held))) as pool:
-        list(pool.map(clear, held.items()))
+    left = _clear_index_outboxes(user_id, list(held.items()))
+    if left:
+        with ThreadPoolExecutor(max_workers=min(8, len(left))) as pool:
+            list(pool.map(clear, left))
 
 
 def publish_metadata_index_intent(user_id, filename, entity):
@@ -1437,6 +1477,16 @@ def get_face_ids_for_filename(user_id: str, filename: str) -> Optional[List[str]
         _LOGGER.info('face filename lookup fallback user=%s filename=%s reason=%s',
                                 user_id, filename, reason)
     return ids
+
+
+def get_face_ids_for_filenames(user_id: str, filenames, load) -> Dict[str, Optional[List[str]]]:
+    """``get_face_ids_for_filename`` for many photos. ``load(table, user_id, keys)`` reads the lookup rows
+    in groups. A name without an authoritative row maps to None, for the caller's own fallback."""
+    table = _CTX.get('face_by_filename_table_client')
+    if table is None:
+        return {name: None for name in filenames}
+    return {name: _validated_face_filename_ids(row) if row is not None and failure is None else None
+            for name, row, failure in load(table, user_id, list(filenames))}
 
 
 def _begin_face_filename_write(user_id: str, filename: str, *, first_read=None):

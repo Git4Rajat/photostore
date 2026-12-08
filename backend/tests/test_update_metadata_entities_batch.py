@@ -87,7 +87,7 @@ def test_published_index_intents_follow_a_durable_commit(monkeypatch):
     published = []
     monkeypatch.setattr(app.storage_utils_module, 'DURABLE_INDEX_UPDATES', True)
     monkeypatch.setattr(app.storage_utils_module, 'prepare_metadata_index_intent',
-                        lambda entity, changed: entity.__setitem__('indexPending', '{"kinds": ["sort"]}'))
+                        lambda entity, changed, **_: entity.__setitem__('indexPending', '{"kinds": ["sort"]}'))
     monkeypatch.setattr(app.storage_utils_module, 'publish_metadata_index_intent',
                         lambda uid, name, entity: published.append((name, entity.get('indexPending'))))
     app._update_metadata_entities_batch(USER, ['a.jpg', 'b.jpg'], {'rating': 2})
