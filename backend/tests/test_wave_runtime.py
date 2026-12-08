@@ -289,6 +289,33 @@ def test_artifact_cleanup_stall_is_bounded_without_scheduling_wakeups(monkeypatc
     assert work._get(token)['failed']
 
 
+def test_photo_deletion_fence_never_exhausts_the_attempt_budget(monkeypatch, vision_dispatch):
+    from processing_cleanup import LibraryCleanupFence
+    _, work, _, token, payload, sent = vision_dispatch
+    now = [1000.0]
+    work.clock = lambda: now[0]
+    def fenced(*args, **kwargs):
+        raise LibraryCleanupFence('purge in progress', transient=True)
+    monkeypatch.setattr(runtime, 'run_vision_release', fenced)
+    for _ in range(8):
+        assert runtime.consume(payload) == 'done'
+        row = work._get(token)
+        assert row['attempts'] == 0 and not row.get('failed') and row['retryReason'] == 'cleanup_wait'
+        now[0] += 31
+    assert sent
+
+
+def test_library_clean_fence_still_spends_the_attempt_budget(monkeypatch, vision_dispatch):
+    from processing_cleanup import LibraryCleanupFence
+    _, work, _, token, payload, _ = vision_dispatch
+    def fenced(*args, **kwargs):
+        raise LibraryCleanupFence('library clean')
+    monkeypatch.setattr(runtime, 'run_vision_release', fenced)
+    with pytest.raises(LibraryCleanupFence):
+        runtime.consume(payload)
+    assert work._get(token)['attempts'] == 1
+
+
 def test_exhausted_dispatch_posts_one_stalled_wave_notification(monkeypatch, vision_dispatch):
     import app
     from upload_waves import ArtifactCleanupBusy

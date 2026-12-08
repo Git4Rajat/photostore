@@ -181,7 +181,7 @@ def _retry_timing(row):
             return (0, 0, '', '')
         reason = row.get('retryReason')
         return (scheduled, delay, identity, reason if reason in {
-            'progress', 'barrier_wait', 'wave_wait', 'coordination_conflict', 'continuation'} else 'other')
+            'progress', 'barrier_wait', 'wave_wait', 'coordination_conflict', 'cleanup_wait', 'continuation'} else 'other')
     except (ValueError, TypeError):
         return (0, 0, '', '')
 
