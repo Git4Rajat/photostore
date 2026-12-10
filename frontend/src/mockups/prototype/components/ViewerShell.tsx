@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { RotateCcw as ArrowUturnLeftIcon, RotateCw as ArrowUturnRightIcon, ZoomOut as MagnifyingGlassMinusIcon, ZoomIn as MagnifyingGlassPlusIcon } from 'lucide-react';
 import { BackGlyph as ChevronLeftIcon, ChevGlyph as ChevronRightIcon, DownloadGlyph as DownloadIcon } from './RedesignIcons';
 import { Spinner } from './bits';
 import { TurnedVideoControls } from './TurnedVideoControls';
 import { isOpenSwipe, startsInBottomZone } from './bottomSwipeUp';
+import { SLIDE_MS, commitsSwipe, dragOffset, lockAxis } from './swipeNavigate';
 
 export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 4;
@@ -175,7 +176,7 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     const [livePlaying, setLivePlaying] = useState(false);
     useEffect(() => { setLivePlaying(false); }, [photoKey]);
     const videoFailed = onVideoError ? Boolean(videoFailedProp) : videoErrored;
-    const swipeRef = useRef<{ x: number; y: number } | null>(null);
+    const swipeRef = useRef<{ x: number; y: number; t: number; axis: 'x' | 'y' | null } | null>(null);
     // A swipe up that began at the bottom edge (see bottomSwipeUp). Tracked on the root so it also covers the action bar.
     const bottomSwipeRef = useRef<{ x: number; y: number; t: number } | null>(null);
     // Zoom and pan are for photos; a video's stage never scales, so pinch and wheel leave it alone.
@@ -502,6 +503,58 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     }, [photoKey, resetZoom, toggleTools]);
     const zoomed = zoom > 1;
 
+    // Swipe sideways to step: the photo follows the finger (styled directly, like dragDown, so a
+    // touchmove does not redraw the viewer). A committed swipe slides the photo off, steps, and the
+    // next photo slides in from the other side; a short one springs back. Not while zoomed, and with
+    // prefers-reduced-motion the photo does not move at all: a committed swipe just steps.
+    const slideBusyRef = useRef(false);
+    const slideEnterRef = useRef<number | null>(null);
+    const slideTimersRef = useRef<number[]>([]);
+    const onStepRef = useRef(onStep);
+    onStepRef.current = onStep;
+    const indexRef = useRef({ index, count });
+    indexRef.current = { index, count };
+    const canStep = (dir: number) => {
+        const next = indexRef.current.index + dir;
+        return next >= 0 && next < indexRef.current.count;
+    };
+    const prefersReducedMotion = () => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const slideTo = (x: number, animate: boolean) => {
+        const photo = photoRef.current;
+        if (!photo) return;
+        photo.style.transition = animate ? `transform ${SLIDE_MS}ms ease-out` : 'none';
+        photo.style.transform = x ? `translateX(${x}px)` : '';
+    };
+    const commitStep = (dir: number) => {
+        if (prefersReducedMotion()) { onStepRef.current(dir); return; }
+        const width = photoRef.current?.clientWidth || window.innerWidth;
+        slideBusyRef.current = true;
+        slideTo(-dir * width, true);
+        slideTimersRef.current.push(window.setTimeout(() => {
+            slideEnterRef.current = dir;
+            onStepRef.current(dir);
+            // The caller did not move to another photo: put this one back rather than leave it off screen.
+            slideTimersRef.current.push(window.setTimeout(() => {
+                if (slideEnterRef.current === null) return;
+                slideEnterRef.current = null;
+                slideBusyRef.current = false;
+                slideTo(0, true);
+            }, 150));
+        }, SLIDE_MS));
+    };
+    useLayoutEffect(() => {
+        const dir = slideEnterRef.current;
+        slideEnterRef.current = null;
+        if (dir === null) { slideTo(0, false); slideBusyRef.current = false; return; }
+        const photo = photoRef.current;
+        if (!photo) return;
+        slideTo(dir * (photo.clientWidth || window.innerWidth), false);
+        void photo.offsetWidth; // commit the start position before animating to rest
+        slideTo(0, true);
+        slideTimersRef.current.push(window.setTimeout(() => { slideBusyRef.current = false; }, SLIDE_MS));
+    }, [photoKey]);
+    useEffect(() => () => { slideTimersRef.current.forEach((id) => window.clearTimeout(id)); }, []);
+
     // Swipe down on the photo to close, like Back. The stage follows the finger
     // and the backdrop thins out so the page behind shows through; letting go
     // short of SWIPE_CLOSE_PX springs it back. Styled directly: a re-render per
@@ -564,18 +617,30 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                     ref={stageRef}
                     className="pt-viewer-stage"
                     onTouchStart={(e) => {
-                        // A second finger makes it a pinch, never a swipe.
-                        swipeRef.current = e.touches.length === 1 && !zoomed && !isControl(e.target)
-                            ? { x: e.touches[0].clientX, y: e.touches[0].clientY }
+                        // A second finger makes it a pinch, never a swipe; a slide still settling is left alone.
+                        swipeRef.current = e.touches.length === 1 && !zoomed && !isControl(e.target) && !slideBusyRef.current
+                            ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: e.timeStamp, axis: null }
                             : null;
                         if (!swipeRef.current) dragDown(0);
                     }}
                     onTouchMove={(e) => {
                         const start = swipeRef.current;
-                        if (!start || e.touches.length !== 1) return;
+                        if (!start) return;
+                        if (e.touches.length !== 1) {
+                            // A second finger turns it into a pinch: drop the drag and settle the photo.
+                            if (start.axis === 'x') slideTo(0, true);
+                            swipeRef.current = null;
+                            dragDown(0);
+                            return;
+                        }
                         const dx = e.touches[0].clientX - start.x;
                         const dy = e.touches[0].clientY - start.y;
-                        dragDown(dy > 0 && dy > Math.abs(dx) ? dy : 0);
+                        start.axis = start.axis ?? lockAxis(dx, dy);
+                        if (start.axis === 'x') {
+                            if (!prefersReducedMotion()) slideTo(dragOffset(dx, canStep(dx < 0 ? 1 : -1)), false);
+                        } else if (start.axis === 'y') {
+                            dragDown(dy > 0 ? dy : 0);
+                        }
                     }}
                     onTouchEnd={(e) => {
                         const start = swipeRef.current;
@@ -584,10 +649,19 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                         if (!start || zoomed || e.changedTouches.length === 0) return;
                         const dx = e.changedTouches[0].clientX - start.x;
                         const dy = e.changedTouches[0].clientY - start.y;
-                        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) onStep(dx < 0 ? 1 : -1);
-                        else if (dy > SWIPE_CLOSE_PX && dy > Math.abs(dx) * 1.5) onClose();
+                        const axis = start.axis ?? (Math.abs(dx) > Math.abs(dy) * 1.5 ? 'x' : lockAxis(dx, dy));
+                        if (axis === 'x') {
+                            const dir = dx < 0 ? 1 : -1;
+                            const width = photoRef.current?.clientWidth || window.innerWidth;
+                            if (commitsSwipe(dx, e.timeStamp - start.t, width, canStep(dir))) commitStep(dir);
+                            else slideTo(0, true);
+                        } else if (dy > SWIPE_CLOSE_PX && dy > Math.abs(dx) * 1.5) onClose();
                     }}
-                    onTouchCancel={() => { swipeRef.current = null; dragDown(0); }}
+                    onTouchCancel={() => {
+                        if (swipeRef.current?.axis === 'x') slideTo(0, true);
+                        swipeRef.current = null;
+                        dragDown(0);
+                    }}
                 >
                     <button
                         type="button"

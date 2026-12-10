@@ -1877,3 +1877,8 @@
   .pt-al-cost small { display: inline; font-size: 13px; order: -1; }
   .pt-al-members { grid-column: 1 / -1; }
 }
+
+/* Swipe between photos: the photo slides inside the stage (ViewerShell sets its transform and
+   transition while dragging); the stage clips it so neighbours enter from the edge. */
+.pt-viewer-stage { overflow: hidden; }
+.pt-viewer-photo { will-change: transform; }
