@@ -1,3 +1,4 @@
+import { albumDisplayName } from '../../../utils/albumName';
 import React, { useEffect } from 'react';
 import { Undo2 as ArrowUturnLeftIcon } from 'lucide-react';
 import { TrashGlyph as TrashIcon } from '../components/RedesignIcons';
@@ -118,10 +119,10 @@ const TrashPage: React.FC = () => {
                         ) : (
                             albumTrash.map((t) => (
                                 <div key={t.album.id} className="pt-history-row pt-album-trash-row">
-                                    <span className="pt-album-trash-label">{t.album.name || 'Untitled album'} · purges in {t.purgesInDays}d</span>
+                                    <span className="pt-album-trash-label">{albumDisplayName(t.album.name) || 'Untitled album'} · purges in {t.purgesInDays}d</span>
                                     <span className="pt-album-trash-actions">
                                         <button type="button" className="btn-link" onClick={() => restoreAlbum(t.album.id)}>Restore</button>
-                                        <button type="button" className="btn-link danger" onClick={() => void confirmPurgeAlbum(t.album.id, t.album.name || 'Untitled album')}>Delete forever</button>
+                                        <button type="button" className="btn-link danger" onClick={() => void confirmPurgeAlbum(t.album.id, albumDisplayName(t.album.name) || 'Untitled album')}>Delete forever</button>
                                     </span>
                                 </div>
                             ))
