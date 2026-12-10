@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowLeft as ArrowLeftIcon, LogIn as ArrowRightOnRectangleIcon, Mail as MailIcon, TriangleAlert as AlertIcon } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { setUserId } from '../services/apiClient';
@@ -22,6 +22,35 @@ const isPasswordMode = (): boolean => (getRuntimeConfig().authMode || '').toLowe
 // validate the address, so guard it on the client).
 const isValidEmail = (value: string): boolean => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value.trim());
 
+// A reset email can't be requested again for this long. Remembered per address
+// outside React state so going Back and choosing Forgot password again can't
+// dodge the countdown.
+const RESET_COOLDOWN_SECONDS = 10;
+const lastResetSentAt = new Map<string, number>();
+const resetKey = (email: string): string => email.trim().toLowerCase();
+const markResetSent = (email: string): void => { lastResetSentAt.set(resetKey(email), Date.now()); };
+const cooldownLeft = (email: string): number => {
+    const sentAt = lastResetSentAt.get(resetKey(email));
+    if (sentAt === undefined) return 0;
+    return Math.max(0, Math.ceil((sentAt + RESET_COOLDOWN_SECONDS * 1000 - Date.now()) / 1000));
+};
+// Seconds left before `email` may be sent another reset link, re-rendering each
+// second; call `restart` right after sending to begin a new countdown.
+const useResetCooldown = (email: string): [number, () => void] => {
+    const [left, setLeft] = useState(() => cooldownLeft(email));
+    const [nonce, setNonce] = useState(0);
+    useEffect(() => {
+        setLeft(cooldownLeft(email));
+        const id = window.setInterval(() => {
+            const next = cooldownLeft(email);
+            setLeft(next);
+            if (next === 0) window.clearInterval(id);
+        }, 250);
+        return () => window.clearInterval(id);
+    }, [email, nonce]);
+    return [left, () => setNonce((n) => n + 1)];
+};
+
 const FIELD_IDS = { email: 'owner-email', password: 'owner-password' };
 
 const PasswordLogin: React.FC<{ initialEmail?: string; onAuthenticated?: () => Promise<void>; onResetSent: (email: string) => void }> = ({ initialEmail, onAuthenticated, onResetSent }) => {
@@ -29,6 +58,7 @@ const PasswordLogin: React.FC<{ initialEmail?: string; onAuthenticated?: () => P
     const [password, setPassword] = useState('');
     const [pending, setPending] = useState(false);
     const [sendingReset, setSendingReset] = useState(false);
+    const [resetWait] = useResetCooldown(email);
     const [errorMessage, setErrorMessage] = useState('');
     // Which fields the message is about: a failed sign-in does not say which half was wrong, so both are marked.
     const [badFields, setBadFields] = useState<Array<'email' | 'password'>>([]);
@@ -75,8 +105,10 @@ const PasswordLogin: React.FC<{ initialEmail?: string; onAuthenticated?: () => P
             fail('Enter your email address first, then choose Forgot password.', ['email']);
             return;
         }
+        if (cooldownLeft(email) > 0) return;
         setSendingReset(true);
         try {
+            markResetSent(email);
             await passwordAuth.requestPasswordReset(email.trim());
         } catch {
             // Swallowed on purpose: the outcome must not change what the page says.
@@ -118,8 +150,8 @@ const PasswordLogin: React.FC<{ initialEmail?: string; onAuthenticated?: () => P
                 invalid={badFields.includes('password')}
                 describedBy={errorMessage ? 'auth-error' : undefined}
                 labelAction={(
-                    <button type="button" className="auth-link" onClick={handleForgot} disabled={pending || sendingReset}>
-                        {sendingReset ? 'Sending link…' : 'Forgot password?'}
+                    <button type="button" className="auth-link" onClick={handleForgot} disabled={pending || sendingReset || resetWait > 0}>
+                        {sendingReset ? 'Sending email…' : resetWait > 0 ? `Resend in ${resetWait}s` : 'Forgot password?'}
                     </button>
                 )}
             />
@@ -132,8 +164,12 @@ const PasswordLogin: React.FC<{ initialEmail?: string; onAuthenticated?: () => P
 
 const ResetSent: React.FC<{ email: string; onBack: () => void }> = ({ email, onBack }) => {
     const [resend, setResend] = useState<'idle' | 'sending' | 'sent'>('idle');
+    const [wait, restart] = useResetCooldown(email);
     const sendAgain = async () => {
+        if (cooldownLeft(email) > 0) return;
         setResend('sending');
+        markResetSent(email);
+        restart();
         try {
             await passwordAuth.requestPasswordReset(email);
         } catch {
@@ -151,8 +187,8 @@ const ResetSent: React.FC<{ email: string; onBack: () => void }> = ({ email, onB
             <button type="button" className="auth-btn top" onClick={onBack}>Back to sign in</button>
             <p className="auth-note">
                 Nothing after a few minutes? Check spam, or{' '}
-                <button type="button" className="auth-link" onClick={sendAgain} disabled={resend === 'sending'}>
-                    {resend === 'sending' ? 'sending it…' : resend === 'sent' ? 'send it once more' : 'send it again'}</button>.
+                <button type="button" className="auth-link" onClick={sendAgain} disabled={resend === 'sending' || wait > 0}>
+                    {resend === 'sending' ? 'sending email…' : wait > 0 ? `resend in ${wait}s` : resend === 'sent' ? 'send it once more' : 'send it again'}</button>.
                 {resend === 'sent' && <span role="status"> We sent it again.</span>}
             </p>
         </div>
