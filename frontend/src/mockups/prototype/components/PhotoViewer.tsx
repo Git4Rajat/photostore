@@ -109,6 +109,7 @@ const PhotoViewer: React.FC = () => {
 
     const [fullRes, setFullRes] = useState(false);
     const [showInfo, setShowInfo] = useState(false);
+    const [tagsOpenFor, setTagsOpenFor] = useState<string | null>(null); // photo id whose full tag list is shown
     const [albumSheetOpen, setAlbumSheetOpen] = useState(false);
     const [meta, setMeta] = useState<PhotoMetadata | null>(null);
 
@@ -246,7 +247,19 @@ const PhotoViewer: React.FC = () => {
                                         </div>
                                     )}
                                     {infoTags.length > 0 && (
-                                        <div className="pt-vi-tags">{infoTags.map((t) => <span key={t}>{t}</span>)}</div>
+                                        <div className="pt-vi-tags">
+                                            {(tagsOpenFor === photo.id ? infoTags : infoTags.slice(0, INFO_TAGS_COLLAPSED)).map((t) => <span key={t}>{t}</span>)}
+                                            {infoTags.length > INFO_TAGS_COLLAPSED && (
+                                                <button
+                                                    type="button"
+                                                    className="pt-vi-tags-toggle"
+                                                    aria-expanded={tagsOpenFor === photo.id}
+                                                    onClick={() => setTagsOpenFor(tagsOpenFor === photo.id ? null : photo.id)}
+                                                >
+                                                    {tagsOpenFor === photo.id ? 'Show fewer' : `+${infoTags.length - INFO_TAGS_COLLAPSED} more`}
+                                                </button>
+                                            )}
+                                        </div>
                                     )}
                                     <div className="pt-vi-block">
                                         <span className="pt-vi-label">Your rating</span>
@@ -354,5 +367,8 @@ const PhotoViewer: React.FC = () => {
         />
     );
 };
+
+/** Tags shown in the info panel before "+N more" expands the rest. */
+const INFO_TAGS_COLLAPSED = 4;
 
 export default PhotoViewer;
