@@ -439,4 +439,21 @@ describe('ViewerShell swipe between photos', () => {
         touch(stageEl(), 'touchEnd', 100, 300);
         expect(onStep).toHaveBeenCalledWith(1);
     });
+
+    it('draws the neighbours beside the photo while dragging, and keeps the one swiped in until the photo loads', async () => {
+        const peek = { prev: { src: 'https://x/prev.jpg' }, next: { src: 'https://x/next.jpg' } };
+        const { rerender } = render(<ViewerShell {...props({ index: 1, count: 3, peek })} />);
+        const peekEl = (side: string) => document.querySelector<HTMLElement>(`.pt-viewer-peek.${side}`)!;
+        touch(stageEl(), 'touchStart', 300, 300);
+        touch(stageEl(), 'touchMove', 250, 300);
+        // jsdom has no layout, so the stage falls back to the window width.
+        expect(peekEl('next').style.transform).toBe(`translateX(${-50 + window.innerWidth}px)`);
+        expect(peekEl('prev').style.transform).toBe(`translateX(${-50 - window.innerWidth}px)`);
+        touch(stageEl(), 'touchEnd', 100, 300);
+        await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+        rerender(<ViewerShell {...props({ index: 2, count: 3, photoKey: 'IMG_2.HEIC', filename: 'IMG_2.HEIC', peek: { prev: { src: 'https://x/1.jpg' }, next: null } })} />);
+        expect(document.querySelector('.pt-viewer-peek.held img')?.getAttribute('src')).toBe('https://x/next.jpg');
+        fireEvent.load(screen.getByAltText('IMG_2.HEIC'));
+        expect(document.querySelector('.pt-viewer-peek.held')).toBeNull();
+    });
 });

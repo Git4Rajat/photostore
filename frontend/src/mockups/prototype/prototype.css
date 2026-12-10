@@ -1884,3 +1884,9 @@
    transition while dragging); the stage clips it so neighbours enter from the edge. */
 .pt-viewer-stage { overflow: hidden; }
 .pt-viewer-photo { will-change: transform; }
+/* Neighbour thumbnails waiting just off the stage; ViewerShell moves them with the dragged photo. */
+.pt-viewer-peek { position: absolute; inset: 0; pointer-events: none; }
+.pt-viewer-peek.prev { transform: translateX(-100%); }
+.pt-viewer-peek.next { transform: translateX(100%); }
+.pt-viewer-peek.held { transform: none; }
+.pt-viewer-peek img { width: 100%; height: 100%; object-fit: contain; display: block; }

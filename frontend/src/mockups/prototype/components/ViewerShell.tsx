@@ -27,6 +27,12 @@ export interface ViewerMedia {
     status?: string;
 }
 
+/** A neighbour's thumbnail, drawn beside the photo while a swipe drags it into view. */
+export interface ViewerPeek {
+    src: string;
+    style?: React.CSSProperties;
+}
+
 export interface ViewerShellProps {
     /** Changes whenever the active photo does; resets zoom/pan/rotation. */
     photoKey: string;
@@ -59,6 +65,8 @@ export interface ViewerShellProps {
     onFullResFailed?: () => void;
     showFullResControl: boolean;
     onDownloadOriginal: () => void;
+    /** Thumbnails of the previous and next photo, shown sliding in beside this one during a swipe. */
+    peek?: { prev?: ViewerPeek | null; next?: ViewerPeek | null };
     /** Rendered inside the stage (the info panel). */
     info?: React.ReactNode;
     /** Called when a finger swipes up from the bottom of the screen. Leave unset while the panel is already open. */
@@ -87,7 +95,7 @@ export const liveCorner = (natural: { w: number; h: number } | null, box: { w: n
 
 const ViewerShell: React.FC<ViewerShellProps> = ({
     photoKey, filename, title, subtitle, index, count, initialRotation = 0, onRotate, onClose, onStep,
-    media, videoSrc, onVideoError, videoFailed: videoFailedProp, videoPoster, liveSrc, fullRes, onToggleFullRes, onFullResFailed, showFullResControl, onDownloadOriginal, info, onDismissInfo, onSwipeUpFromBottom, onDoubleTapLike, bar,
+    media, videoSrc, onVideoError, videoFailed: videoFailedProp, videoPoster, liveSrc, fullRes, onToggleFullRes, onFullResFailed, showFullResControl, onDownloadOriginal, info, onDismissInfo, onSwipeUpFromBottom, onDoubleTapLike, peek, bar,
 }) => {
     const { url: mainSrc, loading: fullResLoading, progress: fullResProgress, status: mediaStatus } = media;
     const [rotation, setRotation] = useState(0);
@@ -207,6 +215,7 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     // (the preview -> full resolution swap keeps its photoKey, so the preview stays up meanwhile).
     const [loadedKey, setLoadedKey] = useState<string | null>(null);
     const stillStale = loadedKey !== photoKey;
+    useEffect(() => { if (!stillStale) setHeldPeek(null); }, [stillStale]);
 
     // A rotated video turns its drawing, not its box. At a quarter turn the box swaps width and
     // height (centred on the stage) so object-fit: contain fills the stage with the turned picture.
@@ -517,7 +526,14 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     // next photo slides in from the other side; a short one springs back. Not while zoomed, and with
     // prefers-reduced-motion the photo does not move at all: a committed swipe just steps.
     const slideBusyRef = useRef(false);
-    const slideEnterRef = useRef<number | null>(null);
+    const slideEnterRef = useRef<{ dir: number; img: ViewerPeek | null } | null>(null);
+    const peekRef = useRef(peek);
+    peekRef.current = peek;
+    const peekPrevRef = useRef<HTMLDivElement>(null);
+    const peekNextRef = useRef<HTMLDivElement>(null);
+    // The neighbour that was dragged in stays up, in place, until the real photo has loaded behind it.
+    const [heldPeek, setHeldPeek] = useState<ViewerPeek | null>(null);
+    const stageWidth = () => stageRef.current?.clientWidth || window.innerWidth;
     const slideTimersRef = useRef<number[]>([]);
     const onStepRef = useRef(onStep);
     onStepRef.current = onStep;
@@ -531,16 +547,24 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     const slideTo = (x: number, animate: boolean) => {
         const photo = photoRef.current;
         if (!photo) return;
-        photo.style.transition = animate ? `transform ${SLIDE_MS}ms ease-out` : 'none';
+        const transition = animate ? `transform ${SLIDE_MS}ms ease-out` : 'none';
+        photo.style.transition = transition;
         photo.style.transform = x ? `translateX(${x}px)` : '';
+        const w = stageWidth();
+        ([[peekPrevRef.current, -w], [peekNextRef.current, w]] as const).forEach(([el, rest]) => {
+            if (!el) return;
+            el.style.transition = transition;
+            el.style.transform = `translateX(${x + rest}px)`;
+        });
     };
     const commitStep = (dir: number) => {
         if (prefersReducedMotion()) { onStepRef.current(dir); return; }
-        const width = photoRef.current?.clientWidth || window.innerWidth;
+        const width = stageWidth();
+        const img = (dir > 0 ? peekRef.current?.next : peekRef.current?.prev) ?? null;
         slideBusyRef.current = true;
         slideTo(-dir * width, true);
         slideTimersRef.current.push(window.setTimeout(() => {
-            slideEnterRef.current = dir;
+            slideEnterRef.current = { dir, img };
             onStepRef.current(dir);
             // The caller did not move to another photo: put this one back rather than leave it off screen.
             slideTimersRef.current.push(window.setTimeout(() => {
@@ -552,16 +576,24 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
         }, SLIDE_MS));
     };
     useLayoutEffect(() => {
-        const dir = slideEnterRef.current;
+        const enter = slideEnterRef.current;
         slideEnterRef.current = null;
-        if (dir === null) { slideTo(0, false); slideBusyRef.current = false; return; }
+        if (!enter) { slideTo(0, false); slideBusyRef.current = false; return; }
+        if (enter.img) {
+            // The neighbour is already on screen where the photo belongs: no second slide, just hold it.
+            slideTo(0, false);
+            setHeldPeek(enter.img);
+            slideBusyRef.current = false;
+            return;
+        }
+        const dir = enter.dir;
         const photo = photoRef.current;
         if (!photo) return;
-        slideTo(dir * (photo.clientWidth || window.innerWidth), false);
+        slideTo(dir * stageWidth(), false);
         void photo.offsetWidth; // commit the start position before animating to rest
         slideTo(0, true);
         slideTimersRef.current.push(window.setTimeout(() => { slideBusyRef.current = false; }, SLIDE_MS));
-    }, [photoKey]);
+    }, [photoKey]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => () => { slideTimersRef.current.forEach((id) => window.clearTimeout(id)); }, []);
 
     // Swipe down on the photo to close, like Back. The stage follows the finger
@@ -694,6 +726,9 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                     >
                         <ChevronLeftIcon />
                     </button>
+                    {peek?.prev && <div ref={peekPrevRef} className="pt-viewer-peek prev" aria-hidden="true"><img src={peek.prev.src} alt="" draggable={false} style={peek.prev.style} /></div>}
+                    {peek?.next && <div ref={peekNextRef} className="pt-viewer-peek next" aria-hidden="true"><img src={peek.next.src} alt="" draggable={false} style={peek.next.style} /></div>}
+                    {heldPeek && <div className="pt-viewer-peek held" aria-hidden="true"><img src={heldPeek.src} alt="" draggable={false} style={heldPeek.style} /></div>}
                     <div
                         ref={photoRef}
                         className="pt-viewer-photo"
