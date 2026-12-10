@@ -805,10 +805,17 @@
 .pt-viewer-nav { width: 44px; height: 44px; border-radius: 50%; background: rgba(255,255,255,0.1); border: 0; color: #fff; cursor: pointer; flex: 0 0 auto; display: grid; place-items: center; }
 .pt-viewer-nav:disabled { opacity: 0.3; cursor: default; }
 .pt-viewer-nav svg { width: 22px; height: 22px; }
-@keyframes pt-heart-pop { 0% { opacity: 0; transform: translate(-50%, -50%) scale(0.3); } 15% { opacity: 1; transform: translate(-50%, -50%) scale(1.2); } 30% { opacity: 1; transform: translate(-50%, -50%) scale(0.95); } 45% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, calc(-50% - 6vmin)) scale(1.1); } }
-.pt-viewer-heart { position: fixed; z-index: 60; width: clamp(28px, 7vmin, 44px); pointer-events: none; opacity: 0; animation: pt-heart-pop 0.9s ease-out forwards; }
-/* Glass: a see-through white body with a bright rim and a soft shadow. */
-.pt-viewer-heart svg { display: block; width: 100%; height: auto; overflow: visible; fill: rgba(255, 255, 255, 0.38); stroke: rgba(255, 255, 255, 0.8); stroke-width: 0.35; stroke-linejoin: round; filter: drop-shadow(0 3px 12px rgba(0, 0, 0, 0.35)); }
+@keyframes pt-heart-pop { 0% { opacity: 0; transform: translate(-50%, -50%) scale(0.3); } 15% { opacity: 1; transform: translate(-50%, -50%) scale(1.2); } 30% { opacity: 1; transform: translate(-50%, -50%) scale(0.95); } 50% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, calc(-50% - 10vmin)) scale(1.1); } }
+@keyframes pt-heart-fade { 0% { opacity: 0; transform: translate(-50%, -50%); } 20%, 60% { opacity: 1; transform: translate(-50%, -50%); } 100% { opacity: 0; transform: translate(-50%, -50%); } }
+@keyframes pt-heart-split-l { 0% { transform: translate(0, 0) rotate(0); } 40% { transform: translate(0, 0) rotate(0); } 100% { transform: translate(-1.6px, 3px) rotate(-12deg); } }
+@keyframes pt-heart-split-r { 0% { transform: translate(0, 0) rotate(0); } 40% { transform: translate(0, 0) rotate(0); } 100% { transform: translate(1.6px, 3px) rotate(12deg); } }
+/* A solid white heart with a soft shadow reads on any photo, light or dark; sized to the screen so it is clearly seen on a phone. */
+.pt-viewer-heart { position: fixed; z-index: 60; width: clamp(88px, 24vmin, 120px); pointer-events: none; opacity: 0; animation: pt-heart-pop 0.9s ease-out forwards; }
+.pt-viewer-heart svg { display: block; width: 100%; height: auto; overflow: visible; fill: #fff; filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.45)); }
+.pt-viewer-heart .half { transform-box: fill-box; transform-origin: 50% 100%; }
+.pt-viewer-heart .half.l { animation: pt-heart-split-l 0.9s ease-in forwards; }
+.pt-viewer-heart .half.r { animation: pt-heart-split-r 0.9s ease-in forwards; }
+@media (prefers-reduced-motion: reduce) { .pt-viewer-heart { animation: pt-heart-fade 0.9s linear forwards; } .pt-viewer-heart .half { animation: none; } }
 .pt-viewer-photo { flex: 1; height: min(70vh, 100%); border-radius: var(--r-md); position: relative; overflow: hidden; touch-action: none; }
 .pt-viewer-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 .pt-viewer-live { pointer-events: none; }

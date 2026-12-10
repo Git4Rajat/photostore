@@ -74,7 +74,7 @@ export interface ViewerShellProps {
     onSwipeUpFromBottom?: () => void;
     /** Set while the info panel is open: a click or tap on the photo or video calls it instead of toggling the floating tools. */
     onDismissInfo?: () => void;
-    /** Double-tap (double-click) on an unzoomed photo calls this and shows a heart, unless it returns false. While zoomed, double-tap still zooms out. */
+    /** Double-tap (double-click) on an unzoomed photo calls this and shows a heart; return false when it un-liked to show a broken heart instead. While zoomed, double-tap still zooms out. */
     onDoubleTapLike?: () => boolean | void;
     /** Thumbnails under the photo that scroll through all `count` photos. Left out: no strip. */
     strip?: ViewerStrip;
@@ -424,7 +424,7 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     const tapRef = useRef<{ x: number; y: number; t: number } | null>(null);
     // Last click on the photo and the heart-burst counter for double-tap-to-like.
     const lastClickRef = useRef<{ x: number; y: number; t: number } | null>(null);
-    const [heart, setHeart] = useState<{ key: number; x: number; y: number } | null>(null);
+    const [heart, setHeart] = useState<{ key: number; x: number; y: number; liked: boolean } | null>(null);
     const lastTapRef = useRef<{ x: number; y: number; t: number } | null>(null);
     useEffect(() => {
         const el = stageWrapRef.current;
@@ -654,9 +654,21 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
             onTouchCancel={() => { bottomSwipeRef.current = null; infoSwipeRef.current = null; }}
         >
             {heart && (
-                // Over everything, at the tap, like Instagram's: pops in, holds a beat, floats up and fades.
-                <span key={heart.key} className="pt-viewer-heart" aria-hidden="true" style={{ left: heart.x, top: heart.y }}>
-                    <svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+                // Over everything, at the tap, like Instagram's: a solid white heart pops, holds a beat, floats up
+                // and fades. An un-like plays a heart that splits in two, so a double-tap always answers.
+                <span key={heart.key} className={`pt-viewer-heart${heart.liked ? '' : ' broken'}`} data-testid="viewer-heart" aria-hidden="true" style={{ left: heart.x, top: heart.y }}>
+                    <svg viewBox="0 0 24 24">
+                        <defs>
+                            <clipPath id="pt-heart-l"><path d="M0 0H12.4L10.6 6.5 13.6 10.5 10.8 14.5 12.6 24H0Z" /></clipPath>
+                            <clipPath id="pt-heart-r"><path d="M24 0H12.4L10.6 6.5 13.6 10.5 10.8 14.5 12.6 24H24Z" /></clipPath>
+                        </defs>
+                        {heart.liked ? <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" /> : (
+                            <>
+                                <g clipPath="url(#pt-heart-l)" className="half l"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" /></g>
+                                <g clipPath="url(#pt-heart-r)" className="half r"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" /></g>
+                            </>
+                        )}
+                    </svg>
                 </span>
             )}
             <div className="pt-viewer-top">
@@ -750,8 +762,9 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                                 const last = lastClickRef.current;
                                 if (last && e.timeStamp - last.t < 350 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 40) {
                                     lastClickRef.current = null;
-                                    // Returns false when it un-liked: no heart then, as on Instagram.
-                                    if (onDoubleTapLike() !== false) setHeart((h) => ({ key: (h?.key ?? 0) + 1, x: e.clientX, y: e.clientY }));
+                                    // Returns false when it un-liked (a broken heart plays instead of the whole one).
+                                    const liked = onDoubleTapLike() !== false;
+                                    setHeart((h) => ({ key: (h?.key ?? 0) + 1, x: e.clientX, y: e.clientY, liked }));
                                     return;
                                 }
                                 lastClickRef.current = { x: e.clientX, y: e.clientY, t: e.timeStamp };

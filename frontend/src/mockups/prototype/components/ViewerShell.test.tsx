@@ -1,5 +1,6 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import ViewerShell, { liveCorner, TOOLS_HIDE_MS, type ViewerShellProps } from './ViewerShell';
 
@@ -456,5 +457,41 @@ describe('ViewerShell swipe between photos', () => {
         expect(document.querySelector('.pt-viewer-peek.held img')?.getAttribute('src')).toBe('https://x/next.jpg');
         fireEvent.load(screen.getByAltText('IMG_2.HEIC'));
         expect(document.querySelector('.pt-viewer-peek.held')).toBeNull();
+    });
+});
+
+describe('ViewerShell double-tap heart feedback', () => {
+    const tapTwice = (photo: Element) => {
+        fireEvent.click(photo, { clientX: 100, clientY: 100 });
+        fireEvent.click(photo, { clientX: 101, clientY: 100 });
+    };
+
+    it('answers a like with a whole heart at the tap point', () => {
+        render(<ViewerShell {...props({ onDoubleTapLike: () => true })} />);
+        tapTwice(document.querySelector('.pt-viewer-photo')!);
+        const heart = screen.getByTestId('viewer-heart');
+        expect(heart.className).not.toContain('broken');
+        expect(heart.style.left).toBe('101px');
+        expect(heart.style.top).toBe('100px');
+    });
+
+    it('answers an un-like with a broken heart instead of nothing', () => {
+        render(<ViewerShell {...props({ onDoubleTapLike: () => false })} />);
+        tapTwice(document.querySelector('.pt-viewer-photo')!);
+        const heart = screen.getByTestId('viewer-heart');
+        expect(heart.className).toContain('broken');
+        expect(heart.querySelectorAll('.half').length).toBe(2);
+    });
+
+    it('draws it large, solid white and with a shadow so it reads on any photo (it was 28px at 38% white)', () => {
+        const css = readFileSync(`${__dirname}/../prototype.css`, 'utf8');
+        const rule = (sel: string) => css.split('\n').find((l) => l.startsWith(sel)) ?? '';
+        const box = rule('.pt-viewer-heart {');
+        const min = Number(/width: clamp\((\d+)px/.exec(box)?.[1]);
+        expect(min).toBeGreaterThanOrEqual(80);
+        const svg = rule('.pt-viewer-heart svg {');
+        expect(svg).toMatch(/fill: #fff;/);
+        expect(svg).toContain('drop-shadow');
+        expect(css).toMatch(/prefers-reduced-motion: reduce\) \{ \.pt-viewer-heart/);
     });
 });
