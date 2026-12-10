@@ -202,6 +202,9 @@ param enableLogAnalytics bool = false
 @description('Serve shared albums from a static snapshot on the storage account first. Requires the storage static website to be enabled (deploy/enable-share-snapshot.sh).')
 param enableShareSnapshot bool = true
 
+@description('Optional public origin for shared-album links, e.g. https://s.example.com, served by the Cloudflare Worker in deploy/cloudflare-worker-share. Empty keeps links on the storage static-website address. Existing storage-address links keep working either way.')
+param shareSnapshotPublicUrl string = ''
+
 @description('Enable a blob lifecycle policy that auto-tiers full-resolution originals ("images/" container) and cached and server-published previews ("thumbnails/preview/", "thumbnails/derived/v1/") down to Cool then Cold as they go unviewed, to cut storage cost on libraries that mostly hold older, rarely-opened photos. Keyed off last-access time (not upload date), so a photo someone keeps revisiting stays Hot. Small thumbnails and album covers are deliberately excluded -- they are read on every gallery/album page load, so the per-operation cost of a cooler tier would outweigh the storage savings.')
 param enableBlobLifecycleManagement bool = true
 
@@ -734,6 +737,7 @@ var backendEnv = [
   { name: 'SPA_BASE_URL', value: webUrl }
   // The storage static-website origin that serves shared-album snapshots; empty disables the feature.
   { name: 'SHARE_SNAPSHOT_WEB_URL', value: enableShareSnapshot ? storage.properties.primaryEndpoints.web : '' }
+  { name: 'SHARE_SNAPSHOT_PUBLIC_URL', value: enableShareSnapshot ? shareSnapshotPublicUrl : '' }
   { name: 'AZURE_SUBSCRIPTION_ID', value: subscription().subscriptionId }
   { name: 'BROWSER_UPLOAD_PREPARATION', value: browserUploadPreparation ? 'true' : 'false' }
   { name: 'IPWORK_REUSE_PREVIEW', value: browserUploadPreparation ? 'true' : 'false' }

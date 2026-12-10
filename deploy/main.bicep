@@ -173,6 +173,9 @@ param enableLogAnalytics bool = false
 @description('Serve shared albums from a static snapshot on the storage account first (instant first paint while the app wakes). The worker switches the storage static website on by itself the first time a share is created; turn this off to skip that and use the web app URL directly.')
 param enableShareSnapshot bool = true
 
+@description('Optional public origin for shared-album links, e.g. https://s.example.com (Cloudflare Worker in deploy/cloudflare-worker-share, see its README). Empty keeps links on the storage static-website address.')
+param shareSnapshotPublicUrl string = ''
+
 // Create the resource group that will hold everything.
 resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   name: resourceGroupName
@@ -237,6 +240,7 @@ module app 'resources.bicep' = {
     logAnalyticsWorkspaceName: logAnalyticsWorkspaceName
     enableLogAnalytics: enableLogAnalytics
     enableShareSnapshot: enableShareSnapshot
+    shareSnapshotPublicUrl: shareSnapshotPublicUrl
     customDomain: customDomain
     customDomainBind: customDomainBind
     emailCustomDomain: emailCustomDomain

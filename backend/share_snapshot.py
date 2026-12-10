@@ -54,6 +54,13 @@ def web_base() -> str:
     return os.getenv('SHARE_SNAPSHOT_WEB_URL', '').strip().rstrip('/')
 
 
+def public_base() -> str:
+    """Origin used in links handed to people: the custom domain (Cloudflare Worker in front of the
+    static website) when configured, else the static-website origin. Objects are still written to
+    the storage account, and links on the storage origin keep working either way."""
+    return os.getenv('SHARE_SNAPSHOT_PUBLIC_URL', '').strip().rstrip('/') or web_base()
+
+
 def enabled() -> bool:
     return bool(web_base()) and PREVIEW_LIMIT > 0
 
@@ -63,7 +70,7 @@ def prefix(token: str) -> str:
 
 
 def page_url(token: str) -> str:
-    return f'{web_base()}/{prefix(token)}'
+    return f'{public_base()}/{prefix(token)}'
 
 
 def public_url(row: Dict, token: str) -> str:

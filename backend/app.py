@@ -2124,9 +2124,11 @@ if _ALLOW_LOCALHOST_ORIGINS:
 if SPA_BASE_URL:
     DEFAULT_ALLOWED_ORIGINS.add(SPA_BASE_URL.rstrip('/'))
 # The static share pages call the archive API (download-check, access-code unlock) from the snapshot origin.
-_SHARE_SNAPSHOT_ORIGIN = os.getenv('SHARE_SNAPSHOT_WEB_URL', '').strip().rstrip('/')
-if _SHARE_SNAPSHOT_ORIGIN:
-    DEFAULT_ALLOWED_ORIGINS.add(_SHARE_SNAPSHOT_ORIGIN)
+# Both the storage origin (links already shared) and the custom domain in front of it are allowed.
+for _share_origin_var in ('SHARE_SNAPSHOT_WEB_URL', 'SHARE_SNAPSHOT_PUBLIC_URL'):
+    _share_origin = os.getenv(_share_origin_var, '').strip().rstrip('/')
+    if _share_origin:
+        DEFAULT_ALLOWED_ORIGINS.add(_share_origin)
 
 
 def _origin_is_allowed(origin: str) -> bool:

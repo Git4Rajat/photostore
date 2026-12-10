@@ -85,6 +85,14 @@ def test_public_url_only_once_built_for_this_token():
         'https://acct.z6.web.core.windows.net/s/tok/'
 
 
+def test_public_url_prefers_the_custom_domain_and_falls_back(monkeypatch):
+    row = entity(shareSnapshotToken='tok', shareSnapshotAt='x')
+    monkeypatch.setenv('SHARE_SNAPSHOT_PUBLIC_URL', 'https://s.example.com/')
+    assert ss.public_url(row, 'tok') == 'https://s.example.com/s/tok/'
+    monkeypatch.setenv('SHARE_SNAPSHOT_PUBLIC_URL', '')
+    assert ss.public_url(row, 'tok') == 'https://acct.z6.web.core.windows.net/s/tok/'
+
+
 def test_build_writes_assets_then_manifest_then_page():
     c = FakeContainer()
     result = build(c, [photo('a.jpg'), photo('b.jpg')])
