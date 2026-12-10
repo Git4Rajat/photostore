@@ -619,6 +619,20 @@ resource createdLogWorkspace 'Microsoft.OperationalInsights/workspaces@2023-09-0
   }
 }
 
+// Email delivery logs (send + delivered/bounced/suppressed status) so a message ACS
+// accepted but the recipient never got can be traced. Needs the Log Analytics workspace.
+resource emailDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (createLogWorkspace || !empty(logAnalyticsWorkspaceName)) {
+  name: 'email-delivery'
+  scope: communicationService
+  properties: {
+    workspaceId: empty(logAnalyticsWorkspaceName) ? createdLogWorkspace.id : logAnalyticsWorkspace.id
+    logs: [
+      { category: 'EmailSendMailOperational', enabled: true }
+      { category: 'EmailStatusUpdateOperational', enabled: true }
+    ]
+  }
+}
+
 resource managedEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' = {
   name: environmentName
   location: location
