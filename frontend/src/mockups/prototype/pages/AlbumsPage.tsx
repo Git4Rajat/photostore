@@ -22,6 +22,7 @@ import { albumDisplayName } from '../../../utils/albumName';
 
 const SMART_ALBUM_RULES: Array<{ id: string; label: string; description: string; Icon: React.ComponentType<React.SVGProps<SVGSVGElement>> }> = [
     { id: 'location', label: 'By location', description: 'Places across the library', Icon: MapPinIcon },
+    { id: 'recent', label: 'Recent', description: 'Last 30 days, by place and clothing', Icon: ClockIcon },
     { id: 'recent-upload', label: 'By recent upload', description: 'Latest upload window', Icon: ClockIcon },
     { id: 'person', label: 'By person', description: 'Matched people clusters', Icon: UserGroupIcon },
     { id: 'event-window', label: 'By event/time', description: 'Capture date window', Icon: CalendarDaysIcon },

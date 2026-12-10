@@ -114,7 +114,7 @@ describe('index-backed gallery', () => {
 
     it.each([
         ['done', { status: 'done', failedItems: 0 }, 'Restored 2 items'],
-        ['failed', { status: 'failed', failedItems: 0 }, 'Couldn’t restore photos'],
+        ['failed', { status: 'failed', failedItems: 0 }, 'Couldn’t restore 2 items'],
         ['partial', { status: 'partial', failedItems: 1 }, 'Restored 1 of 2 items; 1 couldn’t be restored'],
     ])('a queued restore is followed by the job tracker and reports its end (%s)', async (_case, view, message) => {
         mocks.post.mockImplementation(async (path: string) => (path === '/photos/trash/restore' ? { status: 'queued', jobId: 'job-2' } : { photos: [] }));
@@ -165,7 +165,7 @@ describe('index-backed gallery', () => {
 
     it.each([
         ['done', { status: 'done', failedItems: 0 }, 'Added 2 to “Trip”'],
-        ['failed', { status: 'failed', failedItems: 0 }, 'Couldn’t add photos to album'],
+        ['failed', { status: 'failed', failedItems: 0 }, 'Couldn’t add 2 photos to “Trip”'],
         ['partial', { status: 'partial', failedItems: 1 }, 'Added 1 of 2 to “Trip”; 1 couldn’t be added'],
     ])('a queued add to an album is followed by the job tracker (%s)', async (_case, view, message) => {
         mocks.albumsIndex.mockResolvedValue([{albumId: 'a1', name: 'Trip', photoCount: 3, coverFilename: ''}]);
@@ -198,7 +198,7 @@ describe('index-backed gallery', () => {
 
     it.each([
         ['done', { status: 'done', failedItems: 0 }, 'Merged 2 pairs'],
-        ['failed', { status: 'failed', failedItems: 0 }, 'Couldn’t merge people'],
+        ['failed', { status: 'failed', failedItems: 0 }, 'Couldn’t merge 2 suggested pairs'],
         ['partial', { status: 'partial', failedItems: 1, hasFailedList: true }, 'Merged 1 of 2; 1 couldn’t be merged'],
     ])('a queued merge batch is followed by the job tracker (%s)', async (_case, view, message) => {
         mocks.post.mockImplementation(async (path: string) => (path === '/api/persons/merge/batch' ? { status: 'queued', jobId: 'job-8' } : { photos: [] }));
@@ -228,7 +228,7 @@ describe('index-backed gallery', () => {
 
     it.each([
         ['done', { status: 'done', failedItems: 0 }, 'Removed 2 faces'],
-        ['failed', { status: 'failed', failedItems: 0 }, 'Couldn’t remove faces'],
+        ['failed', { status: 'failed', failedItems: 0 }, 'Couldn’t remove 2 faces'],
         ['partial', { status: 'partial', failedItems: 1 }, 'Removed 1 of 2; 1 couldn’t be removed'],
     ])('a queued face removal is followed by the job tracker (%s)', async (_case, view, message) => {
         mocks.post.mockImplementation(async (path: string) => (path === '/api/faces/delete' ? { status: 'queued', jobId: 'job-10' } : { photos: [] }));
@@ -522,7 +522,7 @@ describe('index-backed gallery', () => {
             : {success: false});
         await act(async () => { store.deleteAlbum('unloaded'); });
         expect(hasAlbumDeleteTombstone('unloaded')).toBe(false);
-        expect(store.toasts.at(-1)?.message).toBe('Couldn’t delete album');
+        expect(store.toasts.at(-1)?.message).toBe('Couldn’t delete the album');
         mocks.albumsIndex.mockResolvedValue([{albumId: 'unloaded', name: 'Still exists', photoCount: 1, coverFilename: ''}]);
         await act(async () => { await store.fetchAlbums(true); });
         expect(store.albums.map(album => album.id)).toContain('unloaded');

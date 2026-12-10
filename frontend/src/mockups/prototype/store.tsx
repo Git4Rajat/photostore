@@ -29,6 +29,7 @@ import type { LibraryMember, PendingInvite, ReceivedInvite } from '../../service
 import type { PersonFace } from '../../types/people';
 import { isNamedLabel } from '../../utils/people';
 import { plural } from '../../utils/format';
+import { failureReason } from './toolsActions';
 import { albumDisplayName } from '../../utils/albumName';
 import { captureWallClock } from '../../utils/captureDate';
 import { isLiveClipName, isLiveStillName, liveBaseStem, listJustUploaded, removeJustUploaded, settleJustUploaded, subscribeJustUploaded, type JustUploadedEntry } from '../../services/justUploaded';
@@ -60,6 +61,11 @@ export const shownAlbum = (route: Route, albums: Album[]): Album | undefined => 
 };
 
 // ---- backend <-> prototype photo mapping -------------------------------------
+
+/** Quoted album name for failure messages; falls back when the name is unknown. */
+const albumTitle = (name?: string | null): string => { const shown = albumDisplayName(name); return shown ? `“${shown}”` : 'the album'; };
+/** Names the person a merge folds into, so a failure says which one. */
+const mergeTargetLabel = (target?: { name?: string | null }): string => (target?.name ? `“${target.name}”` : 'an unnamed person');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const PAGE_SIZE = 100; // legacy /photos fallback page size
@@ -1918,7 +1924,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                             const failedCount = view.failedItems ?? 0;
                             if (view.status === 'failed') {
                                 rollBack(moved.map((p) => p.id));
-                                toast('Couldn’t restore photos', undefined, undefined, 'error');
+                                toast(`Couldn’t restore ${plural(ids.length, 'item')}`, undefined, undefined, 'error');
                                 return;
                             }
                             if (failedCount) {
@@ -1937,10 +1943,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 toast(`Restored ${plural(ids.length, 'item')}`);
                 publishLibraryChange('photos-restored', ['photos', 'people', 'albums', 'explore', 'trash'], { itemCount: ids.length, entityIds: ids });
             })
-            .catch(() => {
+            .catch((error: unknown) => {
                 done();
                 rollBack(moved.map((p) => p.id));
-                toast('Couldn’t restore photos', undefined, undefined, 'error');
+                toast(failureReason(error, `Couldn’t restore ${plural(ids.length, 'item')}`), undefined, undefined, 'error');
             });
     }, [adjustPeopleCountsForPhotos, photosByIds, toast, pendingToast, applyPhotoDeleteCount, applyPhotoRestoreCount]);
 
@@ -1985,7 +1991,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                             const failedCount = view.failedItems ?? 0;
                             if (view.status === 'failed') {
                                 rollBack(ids);
-                                toast('Couldn’t delete photos', undefined, undefined, 'error');
+                                toast(`Couldn’t delete ${plural(ids.length, 'item')}`, undefined, undefined, 'error');
                                 return;
                             }
                             const succeeded = Math.max(0, ids.length - failedCount);
@@ -2013,7 +2019,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 const succeededIds = failedIds.length ? ids.filter((id) => !failedIds.includes(id)) : ids;
                 if (failedIds.length) rollBack(failedIds);
                 if (failedIds.length === ids.length) {
-                    toast('Couldn’t delete photos', undefined, undefined, 'error');
+                    toast(`Couldn’t delete ${plural(ids.length, 'item')}`, undefined, undefined, 'error');
                     return;
                 }
                 // No Undo on the toast: deleted photos are restored from Recently Deleted.
@@ -2028,11 +2034,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 publishLibraryChange('photos-deleted', ['photos', 'people', 'albums', 'explore', 'trash'], {
                     itemCount: succeededIds.length, entityIds: succeededIds,
                 });
-            }).catch(() => {
+            }).catch((error: unknown) => {
                 done();
                 // Roll back the optimistic removal on failure.
                 rollBack(ids);
-                toast('Couldn’t delete photos', undefined, undefined, 'error');
+                toast(failureReason(error, `Couldn’t delete ${plural(ids.length, 'item')}`), undefined, undefined, 'error');
             });
         },
         [photosByIds, adjustPeopleCountsForPhotos, removeFromEverywhere, toast, pendingToast, clearSelection, applyPhotoDeleteCount, applyPhotoRestoreCount, reloadPhotos],
@@ -2179,12 +2185,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         void post(`/albums/${encodeURIComponent(id)}/restore`, {}).then(() => {
             done();
             toast('Album restored');
-        }).catch(() => {
+        }).catch((error: unknown) => {
             done();
             setAlbumTrash(snapshot);
             if (restored) setAlbums((prev) => prev.filter((a) => a.id !== id));
             beginAlbumDelete(id); // still soft-deleted server-side; keep hiding it
-            toast('Couldn’t restore album', undefined, undefined, 'error');
+            toast(failureReason(error, `Couldn’t restore ${albumTitle(restored?.album.name)}`), undefined, undefined, 'error');
         });
     }, [albumTrash, toast, pendingToast]);
 
@@ -2207,10 +2213,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         void post(`/albums/${encodeURIComponent(id)}/purge`, {}).then(() => {
             done();
             toast('Album deleted');
-        }).catch(() => {
+        }).catch((error: unknown) => {
             done();
             setAlbumTrash(snapshot);
-            toast('Couldn’t permanently delete album', undefined, undefined, 'error');
+            toast(failureReason(error, `Couldn’t permanently delete ${albumTitle(snapshot.find((t) => t.album.id === id)?.album.name)}`), undefined, undefined, 'error');
         });
     }, [albumTrash, toast, pendingToast]);
 
@@ -2483,7 +2489,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             if (edit.scope !== pendingEditScope()) return;
             requestJobPoll();
             publishLibraryChange('album-renamed', ['albums'], { itemCount: 1 });
-        }).catch(() => {
+        }).catch((renameError: unknown) => {
             done();
             rollbackPendingEdit(edit);
             // Mark failed even if superseded, so a later overlapping rename's
@@ -2505,7 +2511,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             // (set directly here) could regress behind the detail view
             // (which already reads through this same overlay).
             setAlbums((prev) => prev.map((a) => (a.id === id ? applyPendingEdits('album', a.id, { ...a, name: restoredName }) : a)));
-            toast('Couldn’t rename album', undefined, undefined, 'error');
+            toast(failureReason(renameError, `Couldn’t rename ${albumTitle(albumEdit.baseline)}`), undefined, undefined, 'error');
         });
     }, [albums, toast]);
 
@@ -2559,7 +2565,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                                     const failedCount = view.failedItems ?? 0;
                                     if (view.status === 'failed') {
                                         undoOptimistic(ids.length, idSet);
-                                        toast('Couldn’t add photos to album', undefined, undefined, 'error');
+                                        toast(`Couldn’t add ${plural(ids.length, 'photo')} to ${albumTitle(albumName)}`, undefined, undefined, 'error');
                                         return;
                                     }
                                     if (failedCount) {
@@ -2594,14 +2600,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                     // already seeded above, so this refresh never shows a spinner.
                     void openAlbum(albumId);
                 })
-                .catch(() => {
+                .catch((error: unknown) => {
                     done();
                     if (scope !== pendingEditScope() || deleted()) return;
                     setAlbums((prev) => prev.map((a) => (a.id === albumId ? { ...a, photoCount: Math.max(0, a.photoCount - ids.length) } : a)));
                     setAlbumPhotos((prev) => (prev[albumId]
                         ? { ...prev, [albumId]: prev[albumId].filter((p) => !idSet.has(p.id)) }
                         : prev));
-                    toast('Couldn’t add photos to album', undefined, undefined, 'error');
+                    toast(failureReason(error, `Couldn’t add ${plural(ids.length, 'photo')} to ${albumTitle(album?.name)}`), undefined, undefined, 'error');
                 });
         },
         [albums, photosByIds, openAlbum, toast, pendingToast],
@@ -2638,9 +2644,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 );
                 void openAlbum(albumId);
             })
-            .catch(() => {
+            .catch((error: unknown) => {
                 done();
-                toast('Couldn’t remove photos from the album', undefined, undefined, 'error');
+                toast(failureReason(error, `Couldn’t remove ${plural(ids.length, 'photo')} from ${albumTitle(albumsRef.current.find((a) => a.id === albumId)?.name)}`), undefined, undefined, 'error');
                 void openAlbum(albumId);
             });
     }, [openAlbum, toast, pendingToast, clearSelection, addPhotosToAlbum]);
@@ -2698,7 +2704,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                     toast(
                         succeededCount > 0
                             ? `Deleted ${succeededCount} of ${requested.length} albums — ${failedIds.size} failed`
-                            : `Couldn’t delete ${failedIds.size === 1 ? 'album' : 'albums'}`,
+                            : `Couldn’t delete ${failedIds.size === 1 ? albumTitle(removed.find((a) => failedIds.has(a.id))?.name) : plural(failedIds.size, 'album')}`,
                         undefined, undefined, succeededCount > 0 ? undefined : 'error',
                     );
                 } else if (succeededCount === 1 && removed.length === 1) {
@@ -2707,11 +2713,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                     toast(`Deleted ${succeededCount} album${succeededCount === 1 ? '' : 's'}`);
                 }
             })
-            .catch(() => {
+            .catch((error: unknown) => {
                 done();
                 rollback(idSet);
                 if (scope !== pendingEditScope()) return;
-                toast(`Couldn’t delete ${requested.length === 1 ? 'album' : 'albums'}`, undefined, undefined, 'error');
+                toast(failureReason(error, requested.length === 1 ? `Couldn’t delete ${albumTitle(removed[0]?.name)}` : `Couldn’t delete ${plural(requested.length, 'album')}`), undefined, undefined, 'error');
             })
             .finally(() => { attempts.forEach(attempt => albumDeleteBaselines.current.delete(attempt)); });
     }, [albums, toast, pendingToast]);
@@ -2740,9 +2746,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             invalidateLocalAlbumsIndex();
             done();
             return true;
-        } catch {
+        } catch (error) {
             done();
-            toast('Couldn’t update share link', undefined, undefined, 'error');
+            toast(failureReason(error, `Couldn’t update the share link for ${albumTitle(albums.find((a) => a.id === id)?.name)}`), undefined, undefined, 'error');
             return false;
         }
     }, [albums, toast, pendingToast]);
@@ -2757,9 +2763,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 : a)));
             invalidateLocalAlbumsIndex();
             done();
-        } catch {
+        } catch (error) {
             done();
-            toast('Couldn’t revoke share link', undefined, undefined, 'error');
+            toast(failureReason(error, `Couldn’t revoke the share link for ${albumTitle(albumsRef.current.find((a) => a.id === id)?.name)}`), undefined, undefined, 'error');
         }
     }, [toast, pendingToast]);
 
@@ -3130,14 +3136,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                     toast('People merged');
                     void fetchPeople();
                 })
-                .catch(() => {
+                .catch((error: unknown) => {
                     done();
                     deletedPeopleRef.current.delete(sourceId);
                     if (removed) setPeople((prev) => [...prev, removed]);
                     setPeopleTotal((prev) => prev + 1);
                     if (!removed?.name) setPeopleUnnamedTotal((prev) => prev + 1);
                     invalidateLocalPeopleIndex();
-                    toast('Couldn’t merge people', undefined, undefined, 'error');
+                    const target = people.find((p) => p.id === targetId) ?? extraPeople[targetId];
+                    toast(failureReason(error, `Couldn’t merge people into ${mergeTargetLabel(target)}`), undefined, undefined, 'error');
                 });
         },
         [people, extraPeople, personPhotos, fetchPeople, toast, pendingToast],
@@ -3197,14 +3204,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                     toast(`Merged ${ids.length + 1} people`);
                     void fetchPeople();
                 })
-                .catch(() => {
+                .catch((error: unknown) => {
                     done();
                     ids.forEach((id) => deletedPeopleRef.current.delete(id));
                     if (removed.length) setPeople((prev) => [...prev, ...removed]);
                     setPeopleTotal((prev) => prev + ids.length);
                     if (removedUnnamed) setPeopleUnnamedTotal((prev) => prev + removedUnnamed);
                     invalidateLocalPeopleIndex();
-                    toast('Couldn’t merge people', undefined, undefined, 'error');
+                    const target = people.find((p) => p.id === targetId);
+                    toast(failureReason(error, `Couldn’t merge ${ids.length + 1} people into ${mergeTargetLabel(target)}`), undefined, undefined, 'error');
                 });
         },
         [people, fetchPeople, toast, pendingToast],
@@ -3241,7 +3249,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 publishLibraryChange('person-deleted', ['people'], { itemCount: 1, entityIds: [id] });
                 toast('Person deleted');
             })
-            .catch(() => {
+            .catch((error: unknown) => {
                 done();
                 deletedPeopleRef.current.delete(id);
                 if (removed) setPeople((prev) => [...prev, removed]);
@@ -3250,7 +3258,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                     if (!removed.name) setPeopleUnnamedTotal((prev) => prev + 1);
                 }
                 invalidateLocalPeopleIndex();
-                toast('Couldn’t delete person', undefined, undefined, 'error');
+                toast(failureReason(error, removed?.name ? `Couldn’t delete “${removed.name}”` : 'Couldn’t delete the person'), undefined, undefined, 'error');
             });
     }, [people, extraPeople, toast, pendingToast]);
 
@@ -3380,7 +3388,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                             const failedCount = view.failedItems ?? 0;
                             if (view.status === 'failed') {
                                 rollBack(wanted.map((pair) => pair.targetPersonId));
-                                toast('Couldn’t merge people', undefined, undefined, 'error');
+                                toast(`Couldn’t merge ${plural(wanted.length, 'suggested pair')}`, undefined, undefined, 'error');
                                 return;
                             }
                             if (failedCount) {
@@ -3408,10 +3416,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 publishLibraryChange('people-merged', ['people'], { itemCount: allSourceIds.length, entityIds: allSourceIds });
                 void fetchPeople();
             })
-            .catch(() => {
+            .catch((error: unknown) => {
                 done();
                 rollBack(wanted.map((pair) => pair.targetPersonId));
-                toast('Couldn’t merge people', undefined, undefined, 'error');
+                toast(failureReason(error, `Couldn’t merge ${plural(wanted.length, 'suggested pair')}`), undefined, undefined, 'error');
             });
     }, [people, fetchPeople, toast, pendingToast]);
 
@@ -3429,7 +3437,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                         label,
                         onSettled: (view) => {
                             const failedCount = view.failedItems ?? 0;
-                            if (view.status === 'failed') toast('Couldn’t remove faces', undefined, undefined, 'error');
+                            if (view.status === 'failed') toast(`Couldn’t remove ${plural(faceIds.length, 'face')}`, undefined, undefined, 'error');
                             else if (failedCount) toast(`Removed ${Math.max(0, faceIds.length - failedCount)} of ${faceIds.length}; ${failedCount} couldn’t be removed`, undefined, undefined, 'error');
                             else toast(`Removed ${plural(faceIds.length, 'face')}`);
                             publishLibraryChange('people-deleted', ['people'], { itemCount: faceIds.length - failedCount, entityIds: faceIds });
@@ -3443,9 +3451,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 publishLibraryChange('people-deleted', ['people'], { itemCount: result.deleted.length, entityIds: result.deleted });
                 void fetchPeople();
             })
-            .catch(() => {
+            .catch((error: unknown) => {
                 done();
-                toast('Couldn’t remove faces', undefined, undefined, 'error');
+                toast(failureReason(error, `Couldn’t remove ${plural(faceIds.length, 'face')}`), undefined, undefined, 'error');
             });
     }, [fetchPeople, toast, pendingToast]);
 

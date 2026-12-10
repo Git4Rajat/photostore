@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { RotateCcw as ArrowUturnLeftIcon, RotateCw as ArrowUturnRightIcon, ZoomOut as MagnifyingGlassMinusIcon, ZoomIn as MagnifyingGlassPlusIcon } from 'lucide-react';
 import { BackGlyph as ChevronLeftIcon, ChevGlyph as ChevronRightIcon, DownloadGlyph as DownloadIcon } from './RedesignIcons';
 import { Spinner } from './bits';
 import { TurnedVideoControls } from './TurnedVideoControls';
 import { isOpenSwipe, startsInBottomZone } from './bottomSwipeUp';
+import { SLIDE_MS, commitsSwipe, dragOffset, lockAxis } from './swipeNavigate';
 
 export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 4;
@@ -12,6 +13,8 @@ export const ZOOM_STEP = 0.5;
 export const TOOLS_HIDE_MS = 3000;
 /** How far down a one-finger swipe on the photo has to travel to close the viewer. */
 const SWIPE_CLOSE_PX = 90;
+/** How far down a swipe on the open info panel has to travel to close it. */
+const SWIPE_CLOSE_INFO_PX = 60;
 
 // Touches that start on these belong to the control, not to the stage's pan, tap and swipe gestures.
 const CONTROL_SELECTOR = 'button, input, a, select, textarea, .pt-viewer-tools, .pt-viewer-info, .pt-turned-video-bar';
@@ -62,6 +65,8 @@ export interface ViewerShellProps {
     onSwipeUpFromBottom?: () => void;
     /** Set while the info panel is open: a click or tap on the photo or video calls it instead of toggling the floating tools. */
     onDismissInfo?: () => void;
+    /** Double-tap (double-click) on an unzoomed photo calls this and shows a heart. While zoomed, double-tap still zooms out. */
+    onDoubleTapLike?: () => void;
     /** The bottom action bar's groups. */
     bar: React.ReactNode;
 }
@@ -82,7 +87,7 @@ export const liveCorner = (natural: { w: number; h: number } | null, box: { w: n
 
 const ViewerShell: React.FC<ViewerShellProps> = ({
     photoKey, filename, title, subtitle, index, count, initialRotation = 0, onRotate, onClose, onStep,
-    media, videoSrc, onVideoError, videoFailed: videoFailedProp, videoPoster, liveSrc, fullRes, onToggleFullRes, onFullResFailed, showFullResControl, onDownloadOriginal, info, onDismissInfo, onSwipeUpFromBottom, bar,
+    media, videoSrc, onVideoError, videoFailed: videoFailedProp, videoPoster, liveSrc, fullRes, onToggleFullRes, onFullResFailed, showFullResControl, onDownloadOriginal, info, onDismissInfo, onSwipeUpFromBottom, onDoubleTapLike, bar,
 }) => {
     const { url: mainSrc, loading: fullResLoading, progress: fullResProgress, status: mediaStatus } = media;
     const [rotation, setRotation] = useState(0);
@@ -175,9 +180,11 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     const [livePlaying, setLivePlaying] = useState(false);
     useEffect(() => { setLivePlaying(false); }, [photoKey]);
     const videoFailed = onVideoError ? Boolean(videoFailedProp) : videoErrored;
-    const swipeRef = useRef<{ x: number; y: number } | null>(null);
+    const swipeRef = useRef<{ x: number; y: number; t: number; axis: 'x' | 'y' | null } | null>(null);
     // A swipe up that began at the bottom edge (see bottomSwipeUp). Tracked on the root so it also covers the action bar.
     const bottomSwipeRef = useRef<{ x: number; y: number; t: number } | null>(null);
+    // A swipe down that began on the open info panel (scrolled to its top) closes the panel.
+    const infoSwipeRef = useRef<{ x: number; y: number } | null>(null);
     // Zoom and pan are for photos; a video's stage never scales, so pinch and wheel leave it alone.
     const zoomableRef = useRef(!videoSrc);
     zoomableRef.current = !videoSrc;
@@ -403,6 +410,9 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     // the click a tap would make, so while zoomed a tap is recognised here instead:
     // one tap toggles the panel, two quick taps zoom back out.
     const tapRef = useRef<{ x: number; y: number; t: number } | null>(null);
+    // Last click on the photo and the heart-burst counter for double-tap-to-like.
+    const lastClickRef = useRef<{ x: number; y: number; t: number } | null>(null);
+    const [heartKey, setHeartKey] = useState(0);
     const lastTapRef = useRef<{ x: number; y: number; t: number } | null>(null);
     useEffect(() => {
         const el = stageWrapRef.current;
@@ -502,6 +512,58 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     }, [photoKey, resetZoom, toggleTools]);
     const zoomed = zoom > 1;
 
+    // Swipe sideways to step: the photo follows the finger (styled directly, like dragDown, so a
+    // touchmove does not redraw the viewer). A committed swipe slides the photo off, steps, and the
+    // next photo slides in from the other side; a short one springs back. Not while zoomed, and with
+    // prefers-reduced-motion the photo does not move at all: a committed swipe just steps.
+    const slideBusyRef = useRef(false);
+    const slideEnterRef = useRef<number | null>(null);
+    const slideTimersRef = useRef<number[]>([]);
+    const onStepRef = useRef(onStep);
+    onStepRef.current = onStep;
+    const indexRef = useRef({ index, count });
+    indexRef.current = { index, count };
+    const canStep = (dir: number) => {
+        const next = indexRef.current.index + dir;
+        return next >= 0 && next < indexRef.current.count;
+    };
+    const prefersReducedMotion = () => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const slideTo = (x: number, animate: boolean) => {
+        const photo = photoRef.current;
+        if (!photo) return;
+        photo.style.transition = animate ? `transform ${SLIDE_MS}ms ease-out` : 'none';
+        photo.style.transform = x ? `translateX(${x}px)` : '';
+    };
+    const commitStep = (dir: number) => {
+        if (prefersReducedMotion()) { onStepRef.current(dir); return; }
+        const width = photoRef.current?.clientWidth || window.innerWidth;
+        slideBusyRef.current = true;
+        slideTo(-dir * width, true);
+        slideTimersRef.current.push(window.setTimeout(() => {
+            slideEnterRef.current = dir;
+            onStepRef.current(dir);
+            // The caller did not move to another photo: put this one back rather than leave it off screen.
+            slideTimersRef.current.push(window.setTimeout(() => {
+                if (slideEnterRef.current === null) return;
+                slideEnterRef.current = null;
+                slideBusyRef.current = false;
+                slideTo(0, true);
+            }, 150));
+        }, SLIDE_MS));
+    };
+    useLayoutEffect(() => {
+        const dir = slideEnterRef.current;
+        slideEnterRef.current = null;
+        if (dir === null) { slideTo(0, false); slideBusyRef.current = false; return; }
+        const photo = photoRef.current;
+        if (!photo) return;
+        slideTo(dir * (photo.clientWidth || window.innerWidth), false);
+        void photo.offsetWidth; // commit the start position before animating to rest
+        slideTo(0, true);
+        slideTimersRef.current.push(window.setTimeout(() => { slideBusyRef.current = false; }, SLIDE_MS));
+    }, [photoKey]);
+    useEffect(() => () => { slideTimersRef.current.forEach((id) => window.clearTimeout(id)); }, []);
+
     // Swipe down on the photo to close, like Back. The stage follows the finger
     // and the backdrop thins out so the page behind shows through; letting go
     // short of SWIPE_CLOSE_PX springs it back. Styled directly: a re-render per
@@ -529,19 +591,32 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
             aria-label="Photo viewer"
             onTouchStart={(e) => {
                 const t = e.touches[0];
+                const panel = e.target instanceof Element ? e.target.closest('.pt-viewer-info') : null;
+                infoSwipeRef.current = onDismissInfo && panel && e.touches.length === 1 && panel.scrollTop <= 0
+                    ? { x: t.clientX, y: t.clientY }
+                    : null;
                 bottomSwipeRef.current = onSwipeUpFromBottom && e.touches.length === 1 && !zoomed && !isControl(e.target)
                     && startsInBottomZone(t.clientY, window.innerHeight)
                     ? { x: t.clientX, y: t.clientY, t: e.timeStamp }
                     : null;
             }}
-            onTouchMove={(e) => { if (e.touches.length !== 1) bottomSwipeRef.current = null; }}
+            onTouchMove={(e) => {
+                if (e.touches.length !== 1) { bottomSwipeRef.current = null; infoSwipeRef.current = null; }
+            }}
             onTouchEnd={(e) => {
                 const start = bottomSwipeRef.current;
                 bottomSwipeRef.current = null;
                 const t = e.changedTouches[0];
+                const infoStart = infoSwipeRef.current;
+                infoSwipeRef.current = null;
+                if (infoStart && t) {
+                    const dx = t.clientX - infoStart.x;
+                    const dy = t.clientY - infoStart.y;
+                    if (dy >= SWIPE_CLOSE_INFO_PX && dy > Math.abs(dx) * 1.5) dismissInfo();
+                }
                 if (start && t && isOpenSwipe(t.clientX - start.x, t.clientY - start.y, e.timeStamp - start.t)) onSwipeUpFromBottom?.();
             }}
-            onTouchCancel={() => { bottomSwipeRef.current = null; }}
+            onTouchCancel={() => { bottomSwipeRef.current = null; infoSwipeRef.current = null; }}
         >
             <div className="pt-viewer-top">
                 <button type="button" className="pt-viewer-back" onClick={onClose} aria-label="Back" title="Back">
@@ -564,18 +639,30 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                     ref={stageRef}
                     className="pt-viewer-stage"
                     onTouchStart={(e) => {
-                        // A second finger makes it a pinch, never a swipe.
-                        swipeRef.current = e.touches.length === 1 && !zoomed && !isControl(e.target)
-                            ? { x: e.touches[0].clientX, y: e.touches[0].clientY }
+                        // A second finger makes it a pinch, never a swipe; a slide still settling is left alone.
+                        swipeRef.current = e.touches.length === 1 && !zoomed && !isControl(e.target) && !slideBusyRef.current
+                            ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: e.timeStamp, axis: null }
                             : null;
                         if (!swipeRef.current) dragDown(0);
                     }}
                     onTouchMove={(e) => {
                         const start = swipeRef.current;
-                        if (!start || e.touches.length !== 1) return;
+                        if (!start) return;
+                        if (e.touches.length !== 1) {
+                            // A second finger turns it into a pinch: drop the drag and settle the photo.
+                            if (start.axis === 'x') slideTo(0, true);
+                            swipeRef.current = null;
+                            dragDown(0);
+                            return;
+                        }
                         const dx = e.touches[0].clientX - start.x;
                         const dy = e.touches[0].clientY - start.y;
-                        dragDown(dy > 0 && dy > Math.abs(dx) ? dy : 0);
+                        start.axis = start.axis ?? lockAxis(dx, dy);
+                        if (start.axis === 'x') {
+                            if (!prefersReducedMotion()) slideTo(dragOffset(dx, canStep(dx < 0 ? 1 : -1)), false);
+                        } else if (start.axis === 'y') {
+                            dragDown(dy > 0 ? dy : 0);
+                        }
                     }}
                     onTouchEnd={(e) => {
                         const start = swipeRef.current;
@@ -584,10 +671,19 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                         if (!start || zoomed || e.changedTouches.length === 0) return;
                         const dx = e.changedTouches[0].clientX - start.x;
                         const dy = e.changedTouches[0].clientY - start.y;
-                        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) onStep(dx < 0 ? 1 : -1);
-                        else if (dy > SWIPE_CLOSE_PX && dy > Math.abs(dx) * 1.5) onClose();
+                        const axis = start.axis ?? (Math.abs(dx) > Math.abs(dy) * 1.5 ? 'x' : lockAxis(dx, dy));
+                        if (axis === 'x') {
+                            const dir = dx < 0 ? 1 : -1;
+                            const width = photoRef.current?.clientWidth || window.innerWidth;
+                            if (commitsSwipe(dx, e.timeStamp - start.t, width, canStep(dir))) commitStep(dir);
+                            else slideTo(0, true);
+                        } else if (dy > SWIPE_CLOSE_PX && dy > Math.abs(dx) * 1.5) { if (!dismissInfo()) onClose(); } // with the panel open, the first swipe down only closes it
                     }}
-                    onTouchCancel={() => { swipeRef.current = null; dragDown(0); }}
+                    onTouchCancel={() => {
+                        if (swipeRef.current?.axis === 'x') slideTo(0, true);
+                        swipeRef.current = null;
+                        dragDown(0);
+                    }}
                 >
                     <button
                         type="button"
@@ -602,11 +698,26 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                         ref={photoRef}
                         className="pt-viewer-photo"
                         // Tapping the photo toggles the floating tools; a mouse click only shows them.
-                        onClick={() => {
+                        onClick={(e) => {
                             if (dismissInfo()) return;
+                            // Two clicks close together on an unzoomed photo like it (detected here rather than via
+                            // dblclick, which touch browsers don't deliver reliably on a touch-action:none surface).
+                            if (onDoubleTapLike && !zoomed && !videoSrc) {
+                                const last = lastClickRef.current;
+                                if (last && e.timeStamp - last.t < 350 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 40) {
+                                    lastClickRef.current = null;
+                                    onDoubleTapLike();
+                                    setHeartKey((k) => k + 1);
+                                    return;
+                                }
+                                lastClickRef.current = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+                            }
                             if (pointerTypeRef.current === 'mouse') revealTools(); else toggleTools();
                         }}
-                        onDoubleClick={(e) => (zoomed ? resetZoom() : zoomAtPoint(zoom + ZOOM_STEP * 2, e.clientX, e.clientY))}
+                        onDoubleClick={(e) => {
+                            if (zoomed) resetZoom();
+                            else if (!onDoubleTapLike || videoSrc) zoomAtPoint(zoom + ZOOM_STEP * 2, e.clientX, e.clientY);
+                        }}
                         onMouseDown={(e) => { if (zoomed) panRef.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y }; }}
                         onMouseMove={(e) => {
                             const p = panRef.current;
@@ -675,6 +786,11 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                                 <div className="pt-viewer-loading">
                                     <Spinner label="" center={false} />
                                 </div>
+                            )}
+                            {heartKey > 0 && (
+                                <span key={heartKey} className="pt-viewer-heart" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" width="96" height="96" fill="currentColor"><path d="M12 21s-7.5-4.6-9.6-9.2C1 8.6 2.9 5 6.4 5c2 0 3.5 1.1 4.3 2.4h2.6C14.1 6.1 15.6 5 17.6 5c3.5 0 5.4 3.6 4 6.8C19.5 16.4 12 21 12 21z"/></svg>
+                                </span>
                             )}
                             </>
                         ) : mediaStatus === 'unavailable' || decodeFailed ? (

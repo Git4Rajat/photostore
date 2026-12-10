@@ -16,7 +16,7 @@ import { confirmDeleteItems } from './confirmDelete';
 import ViewerShell from './ViewerShell';
 import { useStore, isVideoFilename } from '../store';
 import { useReadOnly } from '../readOnlyState';
-import { useMainMedia, useVideoSource, downloadPhoto, fetchPhotoMetadata, preloadMediaAccessUrls, useLiveClipSource } from '../media';
+import { useMainMedia, useVideoSource, downloadPhoto, fetchPhotoMetadata, preloadMediaAccessUrls, useLiveClipSource, downloadLivePhoto } from '../media';
 import type { PhotoMetadata } from '../media';
 import { captureWallClock } from '../../../utils/captureDate';
 import SetDateMenu from './SetDateMenu';
@@ -168,6 +168,11 @@ const PhotoViewer: React.FC = () => {
         void downloadPhoto(photo).then(() => toast('Download started')).catch(() => toast('Download failed', undefined, undefined, 'error'));
     };
 
+    const startLiveDownload = () => {
+        toast('Preparing Live Photo…');
+        void downloadLivePhoto(photo).then(() => toast('Download started')).catch(() => toast('Download failed', undefined, undefined, 'error'));
+    };
+
     return (
         <ViewerShell
             photoKey={photo.id}
@@ -195,6 +200,8 @@ const PhotoViewer: React.FC = () => {
             // For a RAW, FR loads the backend's native-size embedded preview (see useMainMedia).
             showFullResControl={!isVideo}
             onDownloadOriginal={startDownload}
+            // Double-tap only ever likes: an already-liked photo keeps its like (the Like button un-likes).
+            onDoubleTapLike={readOnly ? undefined : () => { if (!photo.liked) toggleLike(photo.id); }}
             onSwipeUpFromBottom={showInfo ? undefined : () => setShowInfo(true)}
             onDismissInfo={showInfo ? () => setShowInfo(false) : undefined}
             info={showInfo ? (
@@ -298,6 +305,7 @@ const PhotoViewer: React.FC = () => {
                                 <button data-ro="" type="button" className="phone-only" onClick={() => { close(); setAlbumSheetOpen(true); }}>Add to album</button>
                                 <button data-ro="" type="button" className="phone-only" onClick={() => { close(); navigate('tools', { filenames: photo.filename }); }}>Open in Workbench</button>
                                 <button data-ro="" type="button" className="phone-only" onClick={() => { close(); startDownload(); }}>Download</button>
+                                {photo.liveClip && <button data-ro="" type="button" onClick={() => { close(); startLiveDownload(); }}>Download Live Photo (photo + clip)</button>}
                                 {route.page !== 'gallery' && (
                                     <button
                                         type="button"

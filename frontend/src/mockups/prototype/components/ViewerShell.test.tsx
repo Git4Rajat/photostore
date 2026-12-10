@@ -219,13 +219,14 @@ describe('ViewerShell floating panel', () => {
         expect(start.defaultPrevented).toBe(false);
     });
 
-    it('wheel zoom leaves a video alone, so a swipe still steps past it', () => {
+    it('wheel zoom leaves a video alone, so a swipe still steps past it', async () => {
         const onStep = vi.fn();
         render(<ViewerShell {...props({ photoKey: 'clip.mp4', filename: 'clip.mp4', videoSrc: 'https://x/clip.mp4', showFullResControl: false, onStep })} />);
         zoomIn();
         const stage = document.querySelector('.pt-viewer-stage')!;
         touch(stage, 'touchStart', 300, 300);
         touch(stage, 'touchEnd', 150, 300);
+        await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
         expect(onStep).toHaveBeenCalledWith(1);
     });
 });
@@ -243,7 +244,7 @@ describe('ViewerShell swipe down to close', () => {
         expect((stage as HTMLElement).style.transform).toBe('');
     });
 
-    it('springs back from a short or sideways drag', () => {
+    it('springs back from a short or sideways drag', async () => {
         const onClose = vi.fn();
         const onStep = vi.fn();
         render(<ViewerShell {...props({ onClose, onStep })} />);
@@ -252,6 +253,7 @@ describe('ViewerShell swipe down to close', () => {
         touch(stage, 'touchEnd', 200, 150);
         touch(stage, 'touchStart', 300, 100);
         touch(stage, 'touchEnd', 150, 160);
+        await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
         expect(onClose).not.toHaveBeenCalled();
         expect(onStep).toHaveBeenCalledWith(1);
     });
@@ -304,5 +306,137 @@ describe('ViewerShell swipe up from the bottom', () => {
         swipe(dialog(), window.innerHeight - 400, window.innerHeight - 600);
         swipe(screen.getByRole('button', { name: 'Previous' }), window.innerHeight - 70, window.innerHeight - 200);
         expect(open).not.toHaveBeenCalled();
+    });
+});
+
+describe('ViewerShell swipe down closes the info panel', () => {
+    const withPanel = (close = vi.fn(), onClose = vi.fn()) => {
+        render(<ViewerShell {...props({ onClose, onDismissInfo: close, info: <aside className="pt-viewer-info"><p>Details</p></aside> })} />);
+        return { close, onClose, panel: screen.getByText('Details') };
+    };
+    const drag = (target: Element, from: number, to: number) => {
+        fireEvent.touchStart(target, { touches: [{ clientX: 100, clientY: from }] });
+        fireEvent.touchEnd(target, { changedTouches: [{ clientX: 100, clientY: to }] });
+    };
+
+    it('closes on a downward swipe over the panel', () => {
+        const { close, onClose, panel } = withPanel();
+        drag(panel, 300, 420);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('ignores short drags and upward swipes', () => {
+        const { close, panel } = withPanel();
+        drag(panel, 300, 330);
+        drag(panel, 300, 200);
+        expect(close).not.toHaveBeenCalled();
+    });
+
+    it('closes only the panel, not the viewer, when swiping down on the photo', () => {
+        const { close, onClose } = withPanel();
+        drag(document.querySelector('.pt-viewer-stage')!, 200, 400);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(onClose).not.toHaveBeenCalled();
+    });
+});
+
+describe('ViewerShell double-tap like', () => {
+    it('likes on two quick clicks, shows a heart, and does not zoom', () => {
+        const onDoubleTapLike = vi.fn();
+        render(<ViewerShell {...props({ onDoubleTapLike })} />);
+        const photo = document.querySelector('.pt-viewer-photo')!;
+        fireEvent.click(photo, { clientX: 100, clientY: 100 });
+        expect(onDoubleTapLike).not.toHaveBeenCalled();
+        fireEvent.click(photo, { clientX: 102, clientY: 101 });
+        fireEvent.doubleClick(photo, { clientX: 102, clientY: 101 });
+        expect(onDoubleTapLike).toHaveBeenCalledTimes(1);
+        expect(document.querySelector('.pt-viewer-heart')).not.toBeNull();
+        expect(document.querySelector('.pt-viewer-zoom-label')?.textContent).toBe('100%');
+    });
+
+    it('still zooms on double-click when no like handler is given', () => {
+        render(<ViewerShell {...props()} />);
+        const photo = document.querySelector('.pt-viewer-photo')!;
+        fireEvent.doubleClick(photo, { clientX: 100, clientY: 100 });
+        expect(document.querySelector('.pt-viewer-heart')).toBeNull();
+    });
+});
+
+describe('ViewerShell swipe between photos', () => {
+    const slide = () => document.querySelector<HTMLElement>('.pt-viewer-photo')!;
+    const stageEl = () => document.querySelector('.pt-viewer-stage')!;
+    const reduceMotion = (on: boolean) => {
+        window.matchMedia = ((q: string) => ({ matches: on && q.includes('reduce'), media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
+    };
+    afterEach(() => { vi.useRealTimers(); reduceMotion(false); });
+
+    it('moves the photo with the finger, and springs back from a short drag', () => {
+        const onStep = vi.fn();
+        render(<ViewerShell {...props({ index: 1, count: 3, onStep })} />);
+        touch(stageEl(), 'touchStart', 200, 300);
+        touch(stageEl(), 'touchMove', 170, 302);
+        expect(slide().style.transform).toBe('translateX(-30px)');
+        touch(stageEl(), 'touchEnd', 190, 300);
+        expect(slide().style.transform).toBe('');
+        expect(onStep).not.toHaveBeenCalled();
+    });
+
+    it('slides the photo out, steps, then slides the next one in from the other side', () => {
+        vi.useFakeTimers();
+        const onStep = vi.fn();
+        const { rerender } = render(<ViewerShell {...props({ index: 1, count: 3, onStep })} />);
+        touch(stageEl(), 'touchStart', 300, 300);
+        touch(stageEl(), 'touchMove', 150, 300);
+        touch(stageEl(), 'touchEnd', 100, 300);
+        expect(onStep).not.toHaveBeenCalled();
+        expect(slide().style.transform).toMatch(/translateX\(-\d+px\)/);
+        act(() => { vi.advanceTimersByTime(250); });
+        expect(onStep).toHaveBeenCalledWith(1);
+        rerender(<ViewerShell {...props({ index: 2, count: 3, photoKey: 'IMG_2.HEIC', filename: 'IMG_2.HEIC', onStep })} />);
+        expect(slide().style.transform).toBe('');
+        expect(slide().style.transition).toContain('transform');
+    });
+
+    it('brings the photo back if the step goes nowhere', () => {
+        vi.useFakeTimers();
+        render(<ViewerShell {...props({ index: 1, count: 3 })} />);
+        touch(stageEl(), 'touchStart', 300, 300);
+        touch(stageEl(), 'touchEnd', 100, 300);
+        act(() => { vi.advanceTimersByTime(500); });
+        expect(slide().style.transform).toBe('');
+    });
+
+    it('resists and never steps past the first or last photo', () => {
+        const onStep = vi.fn();
+        render(<ViewerShell {...props({ index: 0, count: 2, onStep })} />);
+        touch(stageEl(), 'touchStart', 100, 300);
+        touch(stageEl(), 'touchMove', 200, 300);
+        expect(slide().style.transform).toBe('translateX(30px)');
+        touch(stageEl(), 'touchEnd', 350, 300);
+        expect(onStep).not.toHaveBeenCalled();
+        expect(slide().style.transform).toBe('');
+    });
+
+    it('does not slide while zoomed in', () => {
+        const onStep = vi.fn();
+        render(<ViewerShell {...props({ onStep })} />);
+        zoomIn();
+        touch(stageEl(), 'touchStart', 300, 300);
+        touch(stageEl(), 'touchMove', 150, 300);
+        expect(slide().style.transform).toBe('');
+        touch(stageEl(), 'touchEnd', 100, 300);
+        expect(onStep).not.toHaveBeenCalled();
+    });
+
+    it('steps without moving the photo under prefers-reduced-motion', () => {
+        reduceMotion(true);
+        const onStep = vi.fn();
+        render(<ViewerShell {...props({ onStep })} />);
+        touch(stageEl(), 'touchStart', 300, 300);
+        touch(stageEl(), 'touchMove', 200, 300);
+        expect(slide().style.transform).toBe('');
+        touch(stageEl(), 'touchEnd', 100, 300);
+        expect(onStep).toHaveBeenCalledWith(1);
     });
 });

@@ -76,6 +76,15 @@ BACKGROUND_HINT_TAGS = {
     'architecture', 'background', 'building', 'cloud', 'clouds', 'floor',
     'grass', 'indoor', 'outdoor', 'room', 'sky', 'street', 'wall',
 }
+CLOTHING_TAGS = {
+    # Worn items from the zero-shot vocabulary (the same list the vocabulary builder calls "clothing").
+    # There is no dedicated clothing field on a photo: this is the only clothing data that exists.
+    'shirt', 'tshirt', 't-shirt', 'dress', 'skirt', 'pants', 'jeans', 'shorts', 'jacket', 'coat', 'sweater',
+    'hoodie', 'suit', 'tie', 'scarf', 'hat', 'cap', 'helmet', 'gloves', 'socks', 'shoes', 'boots', 'sandals',
+    'sneakers', 'heels', 'sunglasses', 'costume', 'uniform', 'apron', 'robe', 'pajamas', 'swimsuit', 'bikini',
+    'wedding dress', 'tuxedo', 'veil', 'saree', 'sari', 'kurta', 'lehenga', 'turban', 'cardigan', 'blouse',
+}
+
 ANIMAL_TAGS = {
     'animal', 'bear', 'bee', 'bird', 'butterfly', 'camel', 'cat', 'chicken',
     'cow', 'deer', 'dog', 'dolphin', 'duck', 'eagle', 'elephant', 'fish',

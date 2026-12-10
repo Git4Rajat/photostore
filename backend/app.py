@@ -78,6 +78,7 @@ import vision_utils
 import place_names
 import table_fast_read
 from search_utils import (
+    CLOTHING_TAGS,
     build_semantic_text,
     cosine_similarity,
     lexical_search_score,
@@ -3177,6 +3178,7 @@ _SUSPENDED_ALLOWED_WRITES = frozenset({
 _SUSPENDED_BLOCKED_READS = frozenset({
     'photos.proxy_image',
     'photos.proxy_raw_full_preview',
+    'photos.download_live_photo',
     'library_operations.library_export_manifest_page',
     'library_operations.library_download_manifest',
     'library_operations.library_download_token',
@@ -10473,6 +10475,8 @@ SMART_ALBUM_RULES = {
     'event_time_window': 'event-window',
     'event': 'event-window',
     'time': 'event-window',
+    'recent': 'recent',
+    'recent-photos': 'recent',
     'tag-object': 'tag-object',
     'tag_or_object': 'tag-object',
     'tag': 'tag-object',
@@ -10518,8 +10522,30 @@ def _smart_album_person_names(user_id: str) -> Dict[str, str]:
     return names
 
 
+SMART_ALBUM_RECENT_DAYS = int(os.getenv('SMART_ALBUM_RECENT_DAYS', '30'))
+
+
+def _smart_album_recent_cutoff() -> datetime:
+    return datetime.now(timezone.utc) - timedelta(days=SMART_ALBUM_RECENT_DAYS)
+
+
+def _smart_album_location_label(row: Dict) -> str:
+    city = str(row.get('locationCity') or '').strip()
+    country = str(row.get('locationCountry') or '').strip()
+    address = str(row.get('address') or '').strip()
+    latitude = str(row.get('latitude') or '').strip()
+    longitude = str(row.get('longitude') or '').strip()
+    label = place_names.place_label(city, country) if (city or country) else address
+    if not label and latitude and longitude:
+        label = f'{latitude[:8]}, {longitude[:8]}'
+    return label
+
+
 def _smart_album_candidates(user_id: str, rule: str, metadata_rows: List[Dict]) -> List[Dict]:
     groups: Dict[str, Dict] = {}
+    recent_cutoff = _smart_album_recent_cutoff() if rule == 'recent' else None
+    captured: Dict[str, datetime] = {}
+    period = datetime.now(timezone.utc).strftime('%b %Y')    # names a refresh next month as a new album
     person_names = _smart_album_person_names(user_id) if rule == 'person' else {}
 
     for row in metadata_rows:
@@ -10530,17 +10556,28 @@ def _smart_album_candidates(user_id: str, rule: str, metadata_rows: List[Dict]) 
         upload_dt = row.get('_upload_dt') or _metadata_upload_date(row)
         capture_dt = row.get('_capture_dt') or _metadata_capture_date(row)
 
-        if rule == 'location':
-            city = str(row.get('locationCity') or '').strip()
-            country = str(row.get('locationCountry') or '').strip()
-            address = str(row.get('address') or '').strip()
-            latitude = str(row.get('latitude') or '').strip()
-            longitude = str(row.get('longitude') or '').strip()
+        if rule == 'recent':
+            # Photos from the last SMART_ALBUM_RECENT_DAYS days (capture date, upload date as
+            # fallback), grouped by place and by clothing where the photo has that data.
+            if capture_dt == datetime.min.replace(tzinfo=timezone.utc):
+                capture_dt = upload_dt
+            if capture_dt < recent_cutoff:
+                continue
+            captured[filename] = capture_dt
+            location = _smart_album_location_label(row)
+            location_key = _normalize_search_phrase(location)
+            if location_key:
+                _smart_album_group_push(groups, f'recent-location:{location_key}',
+                                        f'Recent location: {_smart_album_title(location)} ({period})', filename, capture_dt)
+            for term in dict.fromkeys(parse_tags(row.get('tags', '[]'))):
+                key = _normalize_search_phrase(term)
+                if key in CLOTHING_TAGS:
+                    _smart_album_group_push(groups, f'recent-clothing:{key}',
+                                            f'Recent clothing: {_smart_album_title(term)} ({period})', filename, capture_dt)
+        elif rule == 'location':
+            label = _smart_album_location_label(row)
             # Local spelling ("Malmö, Sweden"), keyed so every stored spelling
             # of the same place ("Malmoe"/"Malmo") lands in one album.
-            label = place_names.place_label(city, country) if (city or country) else address
-            if not label and latitude and longitude:
-                label = f'{latitude[:8]}, {longitude[:8]}'
             key = _normalize_search_phrase(label)
             if key:
                 _smart_album_group_push(groups, f'location:{key}', f'Location: {_smart_album_title(label)}', filename, capture_dt)
@@ -10578,7 +10615,10 @@ def _smart_album_candidates(user_id: str, rule: str, metadata_rows: List[Dict]) 
                     _smart_album_group_push(groups, f'term:{key}', f'Tag/Object: {_smart_album_title(term)}', filename, capture_dt)
 
     candidates = list(groups.values())
-    if rule in {'recent-upload', 'event-window'}:
+    if rule == 'recent':
+        for item in candidates:      # newest first inside each group
+            item['filenames'].sort(key=lambda name: captured[name], reverse=True)
+    if rule in {'recent', 'recent-upload', 'event-window'}:
         candidates.sort(key=lambda item: (item['latest'], len(item['filenames']), item['name']), reverse=True)
     else:
         candidates.sort(key=lambda item: (len(item['filenames']), item['latest'], item['name']), reverse=True)
