@@ -14,6 +14,7 @@ import { Menu, Stars } from './bits';
 import { AddToAlbumMenu, AddToAlbumSheet } from './AddToAlbumMenu';
 import { confirmDeleteItems } from './confirmDelete';
 import ViewerShell from './ViewerShell';
+import type { ViewerStrip } from './ViewerFilmstrip';
 import { useStore, isVideoFilename } from '../store';
 import { useReadOnly } from '../readOnlyState';
 import { useMainMedia, useVideoSource, usePhotoThumbnails, tileImage, downloadPhoto, fetchPhotoMetadata, preloadMediaAccessUrls, useLiveClipSource, downloadLivePhoto } from '../media';
@@ -23,6 +24,7 @@ import SetDateMenu from './SetDateMenu';
 
 const DAY_FORMAT = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const LONG_DAY_FORMAT = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const MONTH_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
 const TIME_FORMAT = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 
 const formatFileSize = (bytes: number): string => (
@@ -149,6 +151,22 @@ const PhotoViewer: React.FC = () => {
         return { prev: of(prevPhoto), next: of(nextPhoto) };
     }, [prevPhoto, nextPhoto, peekThumbs]);
 
+    // The filmstrip: thumbnails for the positions it reports as near the screen, from the whole loaded sequence.
+    const [filmWindow, setFilmWindow] = useState<[number, number]>([0, 0]);
+    const filmPhotos = useMemo(() => {
+        const out = live.slice(filmWindow[0], filmWindow[1]).filter((p): p is NonNullable<typeof p> => Boolean(p));
+        return out;
+    }, [live, filmWindow]);
+    const filmThumbs = usePhotoThumbnails(filmPhotos);
+    const strip = useMemo<ViewerStrip>(() => ({
+        thumb: (i) => { const p = live[i]; return p ? tileImage(p, filmThumbs[p.filename]) : null; },
+        label: (i) => {
+            const date = captureWallClock(live[i]?.captureDate ?? null);
+            return date ? MONTH_FORMAT.format(date) : '';
+        },
+        onWindow: (start, end) => setFilmWindow((w) => (w[0] === start && w[1] === end ? w : [start, end])),
+    }), [live, filmThumbs]);
+
     const media = useMainMedia(photo && isVideoFilename(photo.filename) ? null : photo, fullRes);
     const video = useVideoSource(photo);
     const liveSrc = useLiveClipSource(photo && !isVideoFilename(photo.filename) ? photo.liveClip : undefined);
@@ -186,6 +204,7 @@ const PhotoViewer: React.FC = () => {
     return (
         <ViewerShell
             peek={peek}
+            strip={strip}
             photoKey={photo.id}
             filename={photo.filename}
             title={title}

@@ -4,6 +4,7 @@ import { BackGlyph as ChevronLeftIcon, ChevGlyph as ChevronRightIcon, DownloadGl
 import { Spinner } from './bits';
 import { TurnedVideoControls } from './TurnedVideoControls';
 import { isOpenSwipe, startsInBottomZone } from './bottomSwipeUp';
+import ViewerFilmstrip, { type ViewerStrip } from './ViewerFilmstrip';
 import { SLIDE_MS, commitsSwipe, dragOffset, lockAxis } from './swipeNavigate';
 
 export const ZOOM_MIN = 1;
@@ -17,7 +18,7 @@ const SWIPE_CLOSE_PX = 90;
 const SWIPE_CLOSE_INFO_PX = 60;
 
 // Touches that start on these belong to the control, not to the stage's pan, tap and swipe gestures.
-const CONTROL_SELECTOR = 'button, input, a, select, textarea, .pt-viewer-tools, .pt-viewer-info, .pt-turned-video-bar';
+const CONTROL_SELECTOR = 'button, input, a, select, textarea, .pt-viewer-tools, .pt-viewer-info, .pt-turned-video-bar, .pt-viewer-film';
 const isControl = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest(CONTROL_SELECTOR));
 
 export interface ViewerMedia {
@@ -75,6 +76,8 @@ export interface ViewerShellProps {
     onDismissInfo?: () => void;
     /** Double-tap (double-click) on an unzoomed photo calls this and shows a heart, unless it returns false. While zoomed, double-tap still zooms out. */
     onDoubleTapLike?: () => boolean | void;
+    /** Thumbnails under the photo that scroll through all `count` photos. Left out: no strip. */
+    strip?: ViewerStrip;
     /** The bottom action bar's groups. */
     bar: React.ReactNode;
 }
@@ -95,7 +98,7 @@ export const liveCorner = (natural: { w: number; h: number } | null, box: { w: n
 
 const ViewerShell: React.FC<ViewerShellProps> = ({
     photoKey, filename, title, subtitle, index, count, initialRotation = 0, onRotate, onClose, onStep,
-    media, videoSrc, onVideoError, videoFailed: videoFailedProp, videoPoster, liveSrc, fullRes, onToggleFullRes, onFullResFailed, showFullResControl, onDownloadOriginal, info, onDismissInfo, onSwipeUpFromBottom, onDoubleTapLike, peek, bar,
+    media, videoSrc, onVideoError, videoFailed: videoFailedProp, videoPoster, liveSrc, fullRes, onToggleFullRes, onFullResFailed, showFullResControl, onDownloadOriginal, info, onDismissInfo, onSwipeUpFromBottom, onDoubleTapLike, peek, strip, bar,
 }) => {
     const { url: mainSrc, loading: fullResLoading, progress: fullResProgress, status: mediaStatus } = media;
     const [rotation, setRotation] = useState(0);
@@ -944,6 +947,10 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
 
                 {info}
             </div>
+
+            {strip && count > 1 && (
+                <ViewerFilmstrip strip={strip} index={index} count={count} onPick={(i) => onStep(i - index)} />
+            )}
 
             <div className="pt-viewer-bar">{bar}</div>
         </div>
