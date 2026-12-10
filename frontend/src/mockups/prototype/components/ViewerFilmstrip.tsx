@@ -16,7 +16,7 @@ export const FILM_TUCK_MS = 3000;
 export const FILM_METRICS = {
     desktop: { tile: 52, gap: 4 },
     open: { tile: 40, gap: 3 },
-    tucked: { tile: 12, gap: 2 },
+    tucked: { tile: 24, gap: 2 },
 } as const;
 const PAD = 24;
 const FALLBACK_WIDTH = 480;
@@ -151,7 +151,7 @@ export const ViewerFilmstrip: React.FC<{
 
     const tiles: React.ReactNode[] = [];
     for (let i = start; i < end; i += 1) {
-        const image = mode === 'tucked' ? null : strip.thumb(i);
+        const image = strip.thumb(i);
         const current = i === index;
         tiles.push(
             <button

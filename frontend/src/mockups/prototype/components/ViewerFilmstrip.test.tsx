@@ -94,13 +94,13 @@ describe('filmstrip on a phone', () => {
     const open = () => fireEvent.click(film());
     const state = () => ['tucked', 'open'].find((c) => film().classList.contains(c));
 
-    it('is tucked to a thin line of tiny squares with no thumbnails or header', () => {
+    it('is tucked to a thin row of small thumbnails with no header', () => {
         media({ phone: true });
         render(<ViewerShell {...props()} />);
         expect(state()).toBe('tucked');
-        expect(film().querySelector('img')).toBeNull();
+        expect(film().querySelector('img')).not.toBeNull();
         expect(film().querySelector('.pt-film-pos')).toBeNull();
-        expect((tiles()[0] as HTMLElement).style.width).toBe('12px');
+        expect((tiles()[0] as HTMLElement).style.width).toBe('24px');
     });
 
     it('opens on one tap (without opening a photo), then tucks by itself after about 3 s', () => {

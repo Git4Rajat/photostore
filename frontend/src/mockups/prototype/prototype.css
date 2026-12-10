@@ -1911,6 +1911,6 @@
 .pt-film-tile:hover { opacity: 0.85; }
 .pt-film-tile.cur { opacity: 1; box-shadow: 0 0 0 2px var(--viewer-bg), 0 0 0 3.5px var(--viewer-accent); }
 .pt-viewer-film.open .pt-film-tile { border-radius: 4px; }
-.pt-viewer-film.tucked .pt-film-tile { border-radius: 2px; opacity: 0.5; }
+.pt-viewer-film.tucked .pt-film-tile { border-radius: 3px; opacity: 0.6; }
 .pt-viewer-film.tucked .pt-film-tile.cur { opacity: 1; box-shadow: 0 0 0 1.5px var(--viewer-accent); }
 @media (prefers-reduced-motion: reduce) { .pt-film-tile { transition: none; } }
