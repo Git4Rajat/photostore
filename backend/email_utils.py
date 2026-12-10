@@ -442,13 +442,24 @@ def _send_built(to_address: str, built: dict) -> None:
     if not to_address:
         raise ValueError('Recipient address is required.')
     to_address = _normalize_recipient_address(to_address)
-    client = _build_client()
     message = {
         'senderAddress': _sender_address(),
         'recipients': {'to': [{'address': to_address}]},
         'content': {'subject': built['subject'], 'plainText': built['plainText'], 'html': built['html']},
     }
-    _send_message(client, message, to_address=to_address)
+    try:
+        client = _build_client()
+        _send_message(client, message, to_address=to_address)
+    except Exception as exc:
+        # Log here, with the sender and transport, so a failure is diagnosable even
+        # when the caller swallows it (password reset must not reveal outcomes).
+        transport = 'connection-string' if os.getenv('ACS_CONNECTION_STRING', '').strip() else 'managed-identity'
+        logger.error(
+            'Email send failed (sender=%s, to=%s, transport=%s, subject=%r): %s: %s',
+            _sender_address(), masked_recipient(to_address), transport, built.get('subject'),
+            type(exc).__name__, exc,
+        )
+        raise
 
 
 def send_password_reset_email(to_address: str, reset_url: str, app_name: str = 'Keepsake') -> None:
