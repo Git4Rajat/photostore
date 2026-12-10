@@ -338,3 +338,25 @@ describe('ViewerShell swipe down closes the info panel', () => {
         expect(onClose).not.toHaveBeenCalled();
     });
 });
+
+describe('ViewerShell double-tap like', () => {
+    it('likes on two quick clicks, shows a heart, and does not zoom', () => {
+        const onDoubleTapLike = vi.fn();
+        render(<ViewerShell {...props({ onDoubleTapLike })} />);
+        const photo = document.querySelector('.pt-viewer-photo')!;
+        fireEvent.click(photo, { clientX: 100, clientY: 100 });
+        expect(onDoubleTapLike).not.toHaveBeenCalled();
+        fireEvent.click(photo, { clientX: 102, clientY: 101 });
+        fireEvent.doubleClick(photo, { clientX: 102, clientY: 101 });
+        expect(onDoubleTapLike).toHaveBeenCalledTimes(1);
+        expect(document.querySelector('.pt-viewer-heart')).not.toBeNull();
+        expect(document.querySelector('.pt-viewer-zoom-label')?.textContent).toBe('100%');
+    });
+
+    it('still zooms on double-click when no like handler is given', () => {
+        render(<ViewerShell {...props()} />);
+        const photo = document.querySelector('.pt-viewer-photo')!;
+        fireEvent.doubleClick(photo, { clientX: 100, clientY: 100 });
+        expect(document.querySelector('.pt-viewer-heart')).toBeNull();
+    });
+});

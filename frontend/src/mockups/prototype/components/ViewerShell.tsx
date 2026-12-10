@@ -64,6 +64,8 @@ export interface ViewerShellProps {
     onSwipeUpFromBottom?: () => void;
     /** Set while the info panel is open: a click or tap on the photo or video calls it instead of toggling the floating tools. */
     onDismissInfo?: () => void;
+    /** Double-tap (double-click) on an unzoomed photo calls this and shows a heart. While zoomed, double-tap still zooms out. */
+    onDoubleTapLike?: () => void;
     /** The bottom action bar's groups. */
     bar: React.ReactNode;
 }
@@ -84,7 +86,7 @@ export const liveCorner = (natural: { w: number; h: number } | null, box: { w: n
 
 const ViewerShell: React.FC<ViewerShellProps> = ({
     photoKey, filename, title, subtitle, index, count, initialRotation = 0, onRotate, onClose, onStep,
-    media, videoSrc, onVideoError, videoFailed: videoFailedProp, videoPoster, liveSrc, fullRes, onToggleFullRes, onFullResFailed, showFullResControl, onDownloadOriginal, info, onDismissInfo, onSwipeUpFromBottom, bar,
+    media, videoSrc, onVideoError, videoFailed: videoFailedProp, videoPoster, liveSrc, fullRes, onToggleFullRes, onFullResFailed, showFullResControl, onDownloadOriginal, info, onDismissInfo, onSwipeUpFromBottom, onDoubleTapLike, bar,
 }) => {
     const { url: mainSrc, loading: fullResLoading, progress: fullResProgress, status: mediaStatus } = media;
     const [rotation, setRotation] = useState(0);
@@ -407,6 +409,9 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     // the click a tap would make, so while zoomed a tap is recognised here instead:
     // one tap toggles the panel, two quick taps zoom back out.
     const tapRef = useRef<{ x: number; y: number; t: number } | null>(null);
+    // Last click on the photo and the heart-burst counter for double-tap-to-like.
+    const lastClickRef = useRef<{ x: number; y: number; t: number } | null>(null);
+    const [heartKey, setHeartKey] = useState(0);
     const lastTapRef = useRef<{ x: number; y: number; t: number } | null>(null);
     useEffect(() => {
         const el = stageWrapRef.current;
@@ -619,11 +624,26 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                         ref={photoRef}
                         className="pt-viewer-photo"
                         // Tapping the photo toggles the floating tools; a mouse click only shows them.
-                        onClick={() => {
+                        onClick={(e) => {
                             if (dismissInfo()) return;
+                            // Two clicks close together on an unzoomed photo like it (detected here rather than via
+                            // dblclick, which touch browsers don't deliver reliably on a touch-action:none surface).
+                            if (onDoubleTapLike && !zoomed && !videoSrc) {
+                                const last = lastClickRef.current;
+                                if (last && e.timeStamp - last.t < 350 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 40) {
+                                    lastClickRef.current = null;
+                                    onDoubleTapLike();
+                                    setHeartKey((k) => k + 1);
+                                    return;
+                                }
+                                lastClickRef.current = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+                            }
                             if (pointerTypeRef.current === 'mouse') revealTools(); else toggleTools();
                         }}
-                        onDoubleClick={(e) => (zoomed ? resetZoom() : zoomAtPoint(zoom + ZOOM_STEP * 2, e.clientX, e.clientY))}
+                        onDoubleClick={(e) => {
+                            if (zoomed) resetZoom();
+                            else if (!onDoubleTapLike || videoSrc) zoomAtPoint(zoom + ZOOM_STEP * 2, e.clientX, e.clientY);
+                        }}
                         onMouseDown={(e) => { if (zoomed) panRef.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y }; }}
                         onMouseMove={(e) => {
                             const p = panRef.current;
@@ -692,6 +712,11 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                                 <div className="pt-viewer-loading">
                                     <Spinner label="" center={false} />
                                 </div>
+                            )}
+                            {heartKey > 0 && (
+                                <span key={heartKey} className="pt-viewer-heart" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" width="96" height="96" fill="currentColor"><path d="M12 21s-7.5-4.6-9.6-9.2C1 8.6 2.9 5 6.4 5c2 0 3.5 1.1 4.3 2.4h2.6C14.1 6.1 15.6 5 17.6 5c3.5 0 5.4 3.6 4 6.8C19.5 16.4 12 21 12 21z"/></svg>
+                                </span>
                             )}
                             </>
                         ) : mediaStatus === 'unavailable' || decodeFailed ? (

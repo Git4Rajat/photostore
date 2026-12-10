@@ -195,6 +195,8 @@ const PhotoViewer: React.FC = () => {
             // For a RAW, FR loads the backend's native-size embedded preview (see useMainMedia).
             showFullResControl={!isVideo}
             onDownloadOriginal={startDownload}
+            // Double-tap only ever likes: an already-liked photo keeps its like (the Like button un-likes).
+            onDoubleTapLike={readOnly ? undefined : () => { if (!photo.liked) toggleLike(photo.id); }}
             onSwipeUpFromBottom={showInfo ? undefined : () => setShowInfo(true)}
             onDismissInfo={showInfo ? () => setShowInfo(false) : undefined}
             info={showInfo ? (
