@@ -139,8 +139,8 @@ param waveCompatibleCapabilities string = '25b3f4c9e6b34162f267f4b37fda996c3fe1f
 param waveSourceCommit string = '3040bd747b19e1f84611ee40e5fe83ace9e95d67'
 param waveBootstrapPending bool = false
 param semanticTextEmbeddingEnabled bool = false
-@description('Serve gallery pages from each library database (tile rows) instead of one table read per photo. Off by default; settled photos only, and a photo changed on the serving replica in the last 10 minutes is read live. Libraries built before this release must rebuild their database first.')
-param galleryPagesFromDb bool = false
+@description('Serve gallery pages from each library database (tile rows) instead of one table read per photo. On by default; settled photos only, and a photo changed on the serving replica in the last 10 minutes is read live. Libraries built before this release must rebuild their database first.')
+param galleryPagesFromDb bool = true
 
 @description('Provision managed WebSocket notifications when library indexes are published.')
 param enableIndexPush bool = true
