@@ -458,6 +458,29 @@ def _extract_libraw_preview_from_path(path: str, raw_flip: int = 0) -> Optional[
     return _best_preview(candidates)
 
 
+# RAW previews we demosaic ourselves (no usable embedded JPEG) come out dull because
+# no_auto_bright=True leaves LibRaw's linear data unscaled. Brighten by +0.5 EV, applied by
+# LibRaw in linear light *before* the sRGB gamma (exp_shift is a linear multiplier, 2**0.5 ~= 1.41),
+# with exp_preserve_highlights=1.0 so the gain rolls off highlights instead of clipping them.
+# Embedded camera JPEGs are already camera-rendered and are deliberately left untouched.
+# Override with PHOTOSTORE_RAW_PREVIEW_EV (stops; 0 disables).
+RAW_PREVIEW_EXPOSURE_EV = float(os.environ.get('PHOTOSTORE_RAW_PREVIEW_EV', '0.5'))
+RAW_PREVIEW_HIGHLIGHT_PRESERVE = 1.0
+
+
+def _raw_postprocess_kwargs(ev: float = None) -> dict:
+    ev = RAW_PREVIEW_EXPOSURE_EV if ev is None else ev
+    kwargs = dict(use_camera_wb=True, no_auto_bright=True, output_bps=8)
+    if ev:
+        # LibRaw accepts exp_shift in [0.25, 8.0] (linear scale).
+        kwargs['exp_shift'] = min(8.0, max(0.25, 2.0 ** ev))
+        kwargs['exp_preserve_highlights'] = RAW_PREVIEW_HIGHLIGHT_PRESERVE
+    return kwargs
+
+
+_RAW_POSTPROCESS_KWARGS = _raw_postprocess_kwargs()
+
+
 # Some very recently released camera bodies (confirmed: Sony DSC-RX1R III ARW)
 # aren't yet in LibRaw's per-model active-area table, so raw.sizes.width/height
 # report the full raw sensor readout -- including the opaque/masked calibration
@@ -490,7 +513,7 @@ def _extract_rawpy_preview_from_path(path: str) -> Optional[bytes]:
             preview = _extract_rawpy_thumbnail(raw, rawpy)
             if _preview_good_enough_for_vision(preview):
                 return preview
-            rgb = raw.postprocess(use_camera_wb=True, no_auto_bright=True, output_bps=8)
+            rgb = raw.postprocess(**_RAW_POSTPROCESS_KWARGS)
             rgb = _crop_rawpy_active_area(rgb, raw)
         return _encode_preview_jpeg(Image.fromarray(rgb))
     except Exception:
@@ -504,7 +527,7 @@ def _extract_rawpy_preview_from_bytes(image_bytes: bytes) -> Optional[bytes]:
             preview = _extract_rawpy_thumbnail(raw, rawpy)
             if _preview_good_enough_for_vision(preview):
                 return preview
-            rgb = raw.postprocess(use_camera_wb=True, no_auto_bright=True, output_bps=8)
+            rgb = raw.postprocess(**_RAW_POSTPROCESS_KWARGS)
             rgb = _crop_rawpy_active_area(rgb, raw)
         return _encode_preview_jpeg(Image.fromarray(rgb))
     except Exception:
