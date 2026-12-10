@@ -2228,6 +2228,14 @@ resource vision 'Microsoft.App/containerApps@2025-01-01' = {
             // but never break encoding. Enabled live 2026-10-30 (was an az
             // env-var override before this; bicep is now the source of truth).
             { name: 'IPWORK_CLIP_ONNX', value: 'true' }
+            // First OCR attempt reads a copy capped at IPWORK_OCR_MAX_SIDE px
+            // (backend/ipwork_ocr.py; never upscaled) instead of the full
+            // 2048 px preview, which cost ~400 ms of CPU per photo on the
+            // 2026-12-08 10k wave. 1600 kept every word in the local
+            // comparison; lower values save more but drop small print.
+            // IPWORK_OCR_DOWNSCALE=false restores full-resolution OCR exactly.
+            { name: 'IPWORK_OCR_DOWNSCALE', value: 'true' }
+            { name: 'IPWORK_OCR_MAX_SIDE', value: '1600' }
             // receive_messages() with no visibility_timeout defaults to Azure's
             // 30s, which a single ipwork pass (YOLO + MediaPipe + AdaFace + CLIP
             // + tesseract OCR in sequence) can exceed -- see

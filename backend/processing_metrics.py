@@ -68,6 +68,8 @@ _FIELDS = {
     'vision_source_queue_ms', 'vision_source_busy_ms', 'vision_pool_ms', 'vision_pool_capacity_ms',
     'vision_coordinator_wait_ms', 'vision_inspection_ahead_ms', 'vision_inspection_ahead_members', 'vision_admission_ms', 'vision_admission_batches', 'vision_settlement_ms', 'vision_settlement_overlap_ms',
     'ocr_engine_init_ms', 'ocr_engine_inits', 'ocr_recognition_ms',
+    'ocr_attempts', 'ocr_input_side_sum', 'ocr_downscaled_inputs',
+    'ocr_downscaled_retries', 'ocr_downscaled_retry_successes',
     'ocr_worker_starts', 'ocr_worker_reuses', 'ocr_worker_timeouts', 'ocr_worker_capacity_errors',
     'clip_preprocess_ms', 'clip_lock_wait_ms', 'clip_inference_ms',
     'clip_image_requests', 'clip_image_request_ms', 'clip_image_batches', 'clip_image_batch_items',

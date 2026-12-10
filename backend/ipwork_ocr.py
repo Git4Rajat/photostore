@@ -97,6 +97,17 @@ OCR_CALL_TIMEOUT_SECONDS = float(os.getenv('OCR_CALL_TIMEOUT_SECONDS', '30'))
 # and a timed-out photo gets one retry on a smaller copy instead of failing.
 OCR_FIRST_ATTEMPT_TIMEOUT_SECONDS = float(os.getenv('OCR_FIRST_ATTEMPT_TIMEOUT_SECONDS', '10'))
 OCR_RETRY_MAX_SIDE = int(os.getenv('OCR_RETRY_MAX_SIDE', '1024'))
+# First-attempt downscale (2026-12-10). Tesseract CPU grows with pixel count,
+# and OCR is the one vision step that reads the full preview (up to 2048 px,
+# image_utils.PREVIEW_MAX_DIMENSION). Reading a copy whose longest side is at
+# most IPWORK_OCR_MAX_SIDE costs less CPU per photo. The default is the largest
+# cap that kept every word in a local comparison against full size (text down to
+# ~18 px high on a 2048 px canvas, UI screenshots, real photos); 1280 saves more
+# but drops small print (see the PR for the numbers). Never upscales. Kill
+# switch: IPWORK_OCR_DOWNSCALE=false restores full-resolution first attempts;
+# IPWORK_OCR_MAX_SIDE<=0 disables the cap the same way.
+OCR_DOWNSCALE_ENABLED = os.getenv('IPWORK_OCR_DOWNSCALE', 'true').strip().lower() not in ('0', 'false', 'no', 'off', '')
+OCR_FIRST_ATTEMPT_MAX_SIDE = int(os.getenv('IPWORK_OCR_MAX_SIDE', '1600'))
 
 _thread_local = threading.local()
 
@@ -284,12 +295,13 @@ class _OcrPool:
 
 _POOL = _OcrPool(max(1, int(os.getenv('IPWORKER_CONCURRENCY', '1'))) + 2)
 
-def _downscaled_copy(image):
+def _downscaled_copy(image, max_side=None):
     """Independent smaller copy, or None when the image is already small."""
+    max_side = OCR_RETRY_MAX_SIDE if max_side is None else max_side
     try:
         longest = max(image.size)
-        if longest <= OCR_RETRY_MAX_SIDE: return None
-        scale = OCR_RETRY_MAX_SIDE / longest
+        if max_side <= 0 or longest <= max_side: return None
+        scale = max_side / longest
         return image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.Resampling.LANCZOS)
     except Exception:
         return None  # The timed-out job may have released its image first.
@@ -297,6 +309,11 @@ def _downscaled_copy(image):
 
 def _recognize_with_timeout(image, close_image, timeout):
     """One pooled recognition. Returns (status, payload); the image is always closed."""
+    try:
+        side = max(image.size)
+        metrics.add(ocr_attempts=1, ocr_input_side_sum=side)
+    except Exception:
+        pass
     try:
         worker = _POOL.acquire()
     except Exception as exc:
@@ -320,6 +337,20 @@ def _recognize_with_timeout(image, close_image, timeout):
         return 'error', payload
     _POOL.release(worker)
     return 'ok', payload
+
+
+def _retry_smaller(image, first_side, outcome):
+    """After a first-attempt timeout, one retry on a copy capped at OCR_RETRY_MAX_SIDE."""
+    if first_side is not None and first_side <= OCR_RETRY_MAX_SIDE:
+        return outcome
+    small = _downscaled_copy(image)
+    if small is None:
+        return outcome
+    metrics.add(ocr_downscaled_retries=1)
+    retried = _recognize_with_timeout(small, small.close, OCR_CALL_TIMEOUT_SECONDS)
+    if retried[0] == 'ok':
+        metrics.add(ocr_downscaled_retry_successes=1)
+    return retried
 
 
 def process_ocr(user_id: str, filename: str, image_bytes: bytes) -> Optional[Dict]:
@@ -352,14 +383,24 @@ def process_ocr(user_id: str, filename: str, image_bytes: bytes) -> Optional[Dic
         try: cleanup()
         except Exception: pass
     first_timeout = min(OCR_FIRST_ATTEMPT_TIMEOUT_SECONDS, OCR_CALL_TIMEOUT_SECONDS)
-    outcome = _recognize_with_timeout(image, close_image, first_timeout)
-    if outcome[0] == 'timeout' and first_timeout < OCR_CALL_TIMEOUT_SECONDS:
-        small = _downscaled_copy(image)
-        if small is not None:
-            metrics.add(ocr_downscaled_retries=1)
-            outcome = _recognize_with_timeout(small, small.close, OCR_CALL_TIMEOUT_SECONDS)
-            if outcome[0] == 'ok':
-                metrics.add(ocr_downscaled_retry_successes=1)
+    # The first attempt reads a capped copy; the owned full-size image stays
+    # open until the end so a timeout can still retry from it. It is never
+    # shared with the native call, so closing it early cannot race a hang.
+    first_image, first_close, first_side = image, close_image, None
+    if OCR_DOWNSCALE_ENABLED:
+        capped = _downscaled_copy(image, OCR_FIRST_ATTEMPT_MAX_SIDE)
+        if capped is not None:
+            first_image, first_close, first_side = capped, capped.close, max(capped.size)
+            metrics.add(ocr_downscaled_inputs=1)
+    try:
+        outcome = _recognize_with_timeout(first_image, first_close, first_timeout)
+        if outcome[0] == 'timeout' and first_timeout < OCR_CALL_TIMEOUT_SECONDS:
+            # A first attempt already at or under the retry size would only
+            # repeat itself, so retry only from a strictly smaller copy.
+            outcome = _retry_smaller(image, first_side, outcome)
+    finally:
+        if first_image is not image:
+            close_image()
     status, payload = outcome
     if status == 'acquire_error':
         return {'hasData': False, 'error': str(payload), 'errorCode': error_code}

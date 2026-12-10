@@ -550,7 +550,7 @@ def test_timed_out_large_photo_is_retried_on_a_smaller_copy(monkeypatch, isolate
     try:
         result = ipwork_ocr.process_ocr('owner', 'screen.jpg', _jpeg_bytes((2048, 1152)))
         assert result == {'hasData': True, 'text': 'PHOTO'}
-        assert seen == [(2048, 1152), (1024, 576)]
+        assert seen == [(1600, 900), (1024, 576)]
     finally:
         release.set()
         isolated_ocr_pool.close()
@@ -583,3 +583,108 @@ def test_timed_out_photo_that_is_already_small_is_not_retried(monkeypatch, isola
     finally:
         release.set()
         isolated_ocr_pool.close()
+
+
+def _recording_api(monkeypatch, seen, entries=(('PHOTO', 95),)):
+    class Api:
+        def SetImage(self, image): seen.append(image.size)
+        def Recognize(self): return True
+        def GetIterator(self): return _WordIterator(list(entries))
+    monkeypatch.setattr(ipwork_ocr, 'tesserocr', SimpleNamespace(
+        RIL=SimpleNamespace(WORD=3), PyTessBaseAPI=lambda **kw: Api()))
+
+
+def _counters(function):
+    import processing_metrics
+    with processing_metrics.accounting() as counter:
+        result = function()
+    return result, counter.snapshot()
+
+
+def test_first_attempt_reads_a_capped_copy_and_never_upscales(monkeypatch):
+    seen = []
+    _recording_api(monkeypatch, seen)
+    monkeypatch.setattr(ipwork_ocr, 'OCR_DOWNSCALE_ENABLED', True)
+    monkeypatch.setattr(ipwork_ocr, 'OCR_FIRST_ATTEMPT_MAX_SIDE', 1280)
+    result, counts = _counters(lambda: ipwork_ocr.process_ocr('o', 'big.jpg', _jpeg_bytes((2048, 1365))))
+    assert result == {'hasData': True, 'text': 'PHOTO'}
+    assert seen == [(1280, 853)]
+    assert counts['ocr_attempts'] == 1 and counts['ocr_input_side_sum'] == 1280 and counts['ocr_downscaled_inputs'] == 1
+    seen.clear()
+    for size in ((1280, 700), (900, 1200), (300, 200)):
+        ipwork_ocr.process_ocr('o', 'small.jpg', _jpeg_bytes(size))
+    assert seen == [(1280, 700), (900, 1200), (300, 200)]
+
+
+def test_kill_switch_and_zero_cap_read_full_resolution(monkeypatch):
+    seen = []
+    _recording_api(monkeypatch, seen)
+    monkeypatch.setattr(ipwork_ocr, 'OCR_FIRST_ATTEMPT_MAX_SIDE', 1280)
+    monkeypatch.setattr(ipwork_ocr, 'OCR_DOWNSCALE_ENABLED', False)
+    result, counts = _counters(lambda: ipwork_ocr.process_ocr('o', 'big.jpg', _jpeg_bytes((2048, 1365))))
+    assert result['text'] == 'PHOTO' and seen == [(2048, 1365)]
+    assert counts['ocr_input_side_sum'] == 2048 and counts['ocr_downscaled_inputs'] == 0
+    monkeypatch.setattr(ipwork_ocr, 'OCR_DOWNSCALE_ENABLED', True)
+    monkeypatch.setattr(ipwork_ocr, 'OCR_FIRST_ATTEMPT_MAX_SIDE', 0)
+    seen.clear()
+    ipwork_ocr.process_ocr('o', 'big.jpg', _jpeg_bytes((2048, 1365)))
+    assert seen == [(2048, 1365)]
+
+
+def test_capped_first_attempt_that_times_out_retries_from_the_full_image(monkeypatch, isolated_ocr_pool):
+    seen, release = [], threading.Event()
+    _slow_on_large_images(monkeypatch, seen, release)
+    monkeypatch.setattr(ipwork_ocr, 'OCR_DOWNSCALE_ENABLED', True)
+    monkeypatch.setattr(ipwork_ocr, 'OCR_FIRST_ATTEMPT_MAX_SIDE', 1600)
+    try:
+        result, counts = _counters(lambda: ipwork_ocr.process_ocr('o', 's.jpg', _jpeg_bytes((2048, 1152))))
+        assert result == {'hasData': True, 'text': 'PHOTO'}
+        assert seen == [(1600, 900), (1024, 576)]
+        assert counts['ocr_downscaled_retries'] == 1 and counts['ocr_downscaled_retry_successes'] == 1
+    finally:
+        release.set()
+        isolated_ocr_pool.close()
+
+
+def test_cap_at_or_below_retry_size_does_not_repeat_the_same_read(monkeypatch, isolated_ocr_pool):
+    seen, release = [], threading.Event()
+    class Api:
+        def SetImage(self, image): seen.append(image.size)
+        def Recognize(self): release.wait(5); return True
+        def GetIterator(self): return _WordIterator([])
+    monkeypatch.setattr(ipwork_ocr, 'tesserocr', SimpleNamespace(
+        RIL=SimpleNamespace(WORD=3), PyTessBaseAPI=lambda **kw: Api()))
+    monkeypatch.setattr(ipwork_ocr, 'OCR_FIRST_ATTEMPT_TIMEOUT_SECONDS', .05)
+    monkeypatch.setattr(ipwork_ocr, 'OCR_CALL_TIMEOUT_SECONDS', 2)
+    monkeypatch.setattr(ipwork_ocr, 'OCR_DOWNSCALE_ENABLED', True)
+    monkeypatch.setattr(ipwork_ocr, 'OCR_FIRST_ATTEMPT_MAX_SIDE', 1024)
+    try:
+        assert ipwork_ocr.process_ocr('o', 's.jpg', _jpeg_bytes((2048, 1152)))['errorCode'] == 'ocr_timeout'
+        assert seen == [(1024, 576)]
+    finally:
+        release.set()
+        isolated_ocr_pool.close()
+
+
+def test_original_and_capped_copy_are_both_closed(monkeypatch):
+    closed = []
+    real_close = Image.Image.close
+    monkeypatch.setattr(Image.Image, 'close', lambda self: (closed.append(self.size), real_close(self))[1])
+    _recording_api(monkeypatch, [])
+    monkeypatch.setattr(ipwork_ocr, 'OCR_DOWNSCALE_ENABLED', True)
+    monkeypatch.setattr(ipwork_ocr, 'OCR_FIRST_ATTEMPT_MAX_SIDE', 1280)
+    assert ipwork_ocr.process_ocr('o', 'big.jpg', _jpeg_bytes((2048, 1365)))['hasData']
+    assert (1280, 853) in closed
+    assert (2048, 1365) in closed
+
+
+def test_capped_read_keeps_exif_orientation(monkeypatch):
+    seen = []
+    _recording_api(monkeypatch, seen)
+    monkeypatch.setattr(ipwork_ocr, 'OCR_DOWNSCALE_ENABLED', True)
+    monkeypatch.setattr(ipwork_ocr, 'OCR_FIRST_ATTEMPT_MAX_SIDE', 1000)
+    image = Image.new('RGB', (2000, 1000), 'white')
+    exif = Image.Exif(); exif[0x0112] = 6  # stored landscape, displayed portrait
+    buf = io.BytesIO(); image.save(buf, format='JPEG', exif=exif)
+    ipwork_ocr.process_ocr('o', 'rot.jpg', buf.getvalue())
+    assert seen == [(500, 1000)]
