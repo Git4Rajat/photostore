@@ -1418,6 +1418,7 @@
 .pt-vi-place svg { width: 16px; height: 16px; color: var(--viewer-accent); flex: none; }
 .pt-vi-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .pt-vi-tags span { padding: 5px 10px; border-radius: 999px; background: #26262a; font-size: 0.74rem; font-weight: 600; }
+.pt-vi-tags .pt-vi-tags-toggle { padding: 5px 10px; border: 1px dashed #4a4a50; border-radius: 999px; background: transparent; color: var(--viewer-muted); font: inherit; font-size: 0.74rem; font-weight: 600; cursor: pointer; }
 .pt-viewer-info .pt-viewer-info-empty { color: var(--viewer-muted); }
 @media (max-width: 805px) {
   /* Four buttons on phones: Album, Workbench and Delete move into More. */
