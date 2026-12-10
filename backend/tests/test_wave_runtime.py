@@ -274,19 +274,20 @@ def test_progress_resets_vision_dispatch_failures_between_pages(monkeypatch, vis
         now[0] += 1
 
 
-def test_artifact_cleanup_stall_is_bounded_without_scheduling_wakeups(monkeypatch, vision_dispatch):
+def test_commit_time_cleanup_fence_pauses_and_resumes_without_spending_attempts(monkeypatch, vision_dispatch):
     from upload_waves import ArtifactCleanupBusy
     _, work, _, token, payload, sent = vision_dispatch
+    now = [1000.0]
+    work.clock = lambda: now[0]
     def busy(*args, **kwargs):
-        raise ArtifactCleanupBusy('temporary GC')
+        raise ArtifactCleanupBusy('purge holds the fence')
     monkeypatch.setattr(runtime, 'run_vision_release', busy)
-    for attempt in range(1, 6):
-        assert runtime.consume(payload) == 'retry'
-        assert work._get(token)['attempts'] == attempt
-        assert not sent
-    with pytest.raises(RuntimeError, match='attempts exhausted'):
-        runtime.consume(payload)
-    assert work._get(token)['failed']
+    for _ in range(8):
+        assert runtime.consume(payload) == 'done'
+        row = work._get(token)
+        assert row['attempts'] == 0 and not row.get('failed') and row['retryReason'] == 'cleanup_wait'
+        now[0] += 31
+    assert sent
 
 
 def test_photo_deletion_fence_never_exhausts_the_attempt_budget(monkeypatch, vision_dispatch):
@@ -318,15 +319,16 @@ def test_library_clean_fence_still_spends_the_attempt_budget(monkeypatch, vision
 
 def test_exhausted_dispatch_posts_one_stalled_wave_notification(monkeypatch, vision_dispatch):
     import app
-    from upload_waves import ArtifactCleanupBusy
+    from processing_cleanup import LibraryCleanupFence
     store, work, _, token, payload, sent = vision_dispatch
     posted = []
     monkeypatch.setattr(app, '_upsert_job_status', lambda *a, **k: posted.append((a, k)), raising=False)
-    def busy(*args, **kwargs):
-        raise ArtifactCleanupBusy('temporary GC')
-    monkeypatch.setattr(runtime, 'run_vision_release', busy)
+    def fenced(*args, **kwargs):
+        raise LibraryCleanupFence('library clean')
+    monkeypatch.setattr(runtime, 'run_vision_release', fenced)
     for _ in range(5):
-        assert runtime.consume(payload) == 'retry'
+        with pytest.raises(LibraryCleanupFence):
+            runtime.consume(payload)
     assert not posted
     with pytest.raises(RuntimeError, match='attempts exhausted'):
         runtime.consume(payload)

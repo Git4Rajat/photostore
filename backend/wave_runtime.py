@@ -462,12 +462,17 @@ def consume(payload,*,deadline=None,progress=None):
             relay_successor(work,store,wave_id,send_stage)
         return 'done'
     except ArtifactCleanupBusy:
-        # Keep queued work rather than spawning unbounded maintenance timers.
-        # A persistent fence is an actionable stall after the bounded budget.
-        work.release(claim)
+        # A purge or artifact GC holds a leased fence at commit time. Deleting photos during a
+        # wave is normal use, so wait for it exactly as for the start-of-stage fence: refund the
+        # attempt and come back in 30 s. The fence's own lease bounds the wait.
+        current=store._required(store.wave_key(wave_id))
+        progressed=made_progress(current)
+        work.release(claim,deferred=True,reset_attempts=progressed,
+                     retry_delay=30,retry_reason='cleanup_wait')
+        relay_current(work,store,current,send_stage)
         processing_diagnostics.emit('wave_cleanup_wait', wave_id=wave_id, stage=stage,
-                                    retained_receipt=True,dispatch_attempt=claim.attempt)
-        return 'retry'
+                                    dispatch_attempt=claim.attempt)
+        return 'done'
     except OwnershipLost:
         current=leases._get(execution_key) or {}
         if float(current.get('leaseUntil') or 0)>leases.clock() and current.get('owner'):
