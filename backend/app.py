@@ -3177,6 +3177,7 @@ _SUSPENDED_ALLOWED_WRITES = frozenset({
 _SUSPENDED_BLOCKED_READS = frozenset({
     'photos.proxy_image',
     'photos.proxy_raw_full_preview',
+    'photos.download_live_photo',
     'library_operations.library_export_manifest_page',
     'library_operations.library_download_manifest',
     'library_operations.library_download_token',
