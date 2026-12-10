@@ -73,8 +73,8 @@ export interface ViewerShellProps {
     onSwipeUpFromBottom?: () => void;
     /** Set while the info panel is open: a click or tap on the photo or video calls it instead of toggling the floating tools. */
     onDismissInfo?: () => void;
-    /** Double-tap (double-click) on an unzoomed photo calls this and shows a heart. While zoomed, double-tap still zooms out. */
-    onDoubleTapLike?: () => void;
+    /** Double-tap (double-click) on an unzoomed photo calls this and shows a heart, unless it returns false. While zoomed, double-tap still zooms out. */
+    onDoubleTapLike?: () => boolean | void;
     /** The bottom action bar's groups. */
     bar: React.ReactNode;
 }
@@ -421,7 +421,7 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     const tapRef = useRef<{ x: number; y: number; t: number } | null>(null);
     // Last click on the photo and the heart-burst counter for double-tap-to-like.
     const lastClickRef = useRef<{ x: number; y: number; t: number } | null>(null);
-    const [heartKey, setHeartKey] = useState(0);
+    const [heart, setHeart] = useState<{ key: number; x: number; y: number } | null>(null);
     const lastTapRef = useRef<{ x: number; y: number; t: number } | null>(null);
     useEffect(() => {
         const el = stageWrapRef.current;
@@ -650,6 +650,12 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
             }}
             onTouchCancel={() => { bottomSwipeRef.current = null; infoSwipeRef.current = null; }}
         >
+            {heart && (
+                // Over everything, at the tap, like Instagram's: pops in, holds a beat, floats up and fades.
+                <span key={heart.key} className="pt-viewer-heart" aria-hidden="true" style={{ left: heart.x, top: heart.y }}>
+                    <svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+                </span>
+            )}
             <div className="pt-viewer-top">
                 <button type="button" className="pt-viewer-back" onClick={onClose} aria-label="Back" title="Back">
                     <ChevronLeftIcon />
@@ -741,8 +747,8 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                                 const last = lastClickRef.current;
                                 if (last && e.timeStamp - last.t < 350 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 40) {
                                     lastClickRef.current = null;
-                                    onDoubleTapLike();
-                                    setHeartKey((k) => k + 1);
+                                    // Returns false when it un-liked: no heart then, as on Instagram.
+                                    if (onDoubleTapLike() !== false) setHeart((h) => ({ key: (h?.key ?? 0) + 1, x: e.clientX, y: e.clientY }));
                                     return;
                                 }
                                 lastClickRef.current = { x: e.clientX, y: e.clientY, t: e.timeStamp };
@@ -821,11 +827,6 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                                 <div className="pt-viewer-loading">
                                     <Spinner label="" center={false} />
                                 </div>
-                            )}
-                            {heartKey > 0 && (
-                                <span key={heartKey} className="pt-viewer-heart" aria-hidden="true">
-                                    <svg viewBox="0 0 24 24" width="96" height="96" fill="currentColor"><path d="M12 21s-7.5-4.6-9.6-9.2C1 8.6 2.9 5 6.4 5c2 0 3.5 1.1 4.3 2.4h2.6C14.1 6.1 15.6 5 17.6 5c3.5 0 5.4 3.6 4 6.8C19.5 16.4 12 21 12 21z"/></svg>
-                                </span>
                             )}
                             </>
                         ) : mediaStatus === 'unavailable' || decodeFailed ? (

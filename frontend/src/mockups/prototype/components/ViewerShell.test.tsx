@@ -352,6 +352,7 @@ describe('ViewerShell double-tap like', () => {
         fireEvent.doubleClick(photo, { clientX: 102, clientY: 101 });
         expect(onDoubleTapLike).toHaveBeenCalledTimes(1);
         expect(document.querySelector('.pt-viewer-heart')).not.toBeNull();
+        expect((document.querySelector('.pt-viewer-heart') as HTMLElement).style.left).toBe('102px');
         expect(document.querySelector('.pt-viewer-zoom-label')?.textContent).toBe('100%');
     });
 
