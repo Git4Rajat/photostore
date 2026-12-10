@@ -89,22 +89,46 @@ it('shows "Sending link…" on the forgot button while the reset request runs', 
     let finish: () => void = () => {};
     mocks.forgot.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
     mount();
-    type('Email address', 'rajat@example.com');
+    type('Email address', 'busy@example.com');
     fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }));
-    const busy = screen.getByRole('button', { name: 'Sending link…' }) as HTMLButtonElement;
+    const busy = screen.getByRole('button', { name: 'Sending email…' }) as HTMLButtonElement;
     expect(busy.disabled).toBe(true);
     await act(async () => { finish(); });
     expect(screen.getByRole('heading', { name: 'Check your email' })).toBeTruthy();
 });
 
 it('shows a busy label and a result when the reset link is sent again', async () => {
+    vi.useFakeTimers();
     mount();
-    type('Email address', 'rajat@example.com');
+    type('Email address', 'again@example.com');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' })); });
+    await act(async () => { vi.advanceTimersByTime(10_500); });
     let finish: () => void = () => {};
     mocks.forgot.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
     fireEvent.click(screen.getByRole('button', { name: 'send it again' }));
-    expect((screen.getByRole('button', { name: 'sending it…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'sending email…' }) as HTMLButtonElement).disabled).toBe(true);
     await act(async () => { finish(); });
     expect(screen.getByRole('status').textContent).toContain('We sent it again.');
+    vi.useRealTimers();
+});
+
+it('disables the resend button for 10 seconds with a live countdown', async () => {
+    vi.useFakeTimers();
+    mount();
+    type('Email address', 'cool@example.com');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' })); });
+    const countdown = () => screen.getByRole('button', { name: /^resend in \d+s$/ }) as HTMLButtonElement;
+    expect(countdown().disabled).toBe(true);
+    expect(countdown().textContent).toBe('resend in 10s');
+    await act(async () => { vi.advanceTimersByTime(3_000); });
+    expect(countdown().textContent).toBe('resend in 7s');
+    fireEvent.click(countdown());
+    expect(mocks.forgot).toHaveBeenCalledTimes(1);
+    await act(async () => { vi.advanceTimersByTime(7_500); });
+    const ready = screen.getByRole('button', { name: 'send it again' }) as HTMLButtonElement;
+    expect(ready.disabled).toBe(false);
+    await act(async () => { fireEvent.click(ready); });
+    expect(mocks.forgot).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: /^resend in \d+s$/ })).toBeTruthy();
+    vi.useRealTimers();
 });
