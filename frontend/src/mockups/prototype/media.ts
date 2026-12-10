@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { get, post, resolveApiUrl } from '../../services/apiClient';
 import { isAuthEnabled } from '../../services/authClient';
 import { fetchProtectedBlobUrl, fetchProtectedBlobUrlWithProgress, ProtectedFetchError } from '../../services/imageClient';
-import { resolveThumbnailAccessUrls } from '../../services/thumbnailAccessCache';
+import { getCachedThumbnailAccessUrl, resolveThumbnailAccessUrls } from '../../services/thumbnailAccessCache';
 import { resolveMediaAccessUrls } from '../../services/mediaAccessCache';
 import { getCachedSortOriginal, getCachedSortPreview, getCachedSortThumb } from '../../services/localSortIndex';
 import { getCachedMediaToken, getMediaToken, imageUrlForBlob, previewUrlForBlob, resignMediaUrls, thumbnailUrlForBlob } from '../../services/mediaToken';
@@ -44,6 +44,10 @@ const directThumbnailSource = (photo: Photo): string | undefined => {
 export function usePhotoThumbnails(photos: Photo[]): Record<string, string> {
     const [scoped, setScoped] = useState<Record<string, string>>({});
     const resolvedRef = useRef<Set<string>>(new Set());
+    // Results are kept even when the list has moved on by the time they arrive (the viewer steps on
+    // before a neighbour's thumbnail is minted); only an unmounted hook drops them.
+    const mountedRef = useRef(true);
+    useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
     const key = photos.map((p) => p.filename).join('|');
 
     useEffect(() => {
@@ -61,9 +65,10 @@ export function usePhotoThumbnails(photos: Photo[]): Record<string, string> {
             return;
         }
         need.forEach((filename) => resolvedRef.current.add(filename));
-        let active = true;
         void resolveThumbnailAccessUrls(need).then((map) => {
-            if (!active || map.size === 0) {
+            // A thumbnail that is not made yet resolves empty: let a later render ask again.
+            need.forEach((filename) => { if (!map.get(filename)) resolvedRef.current.delete(filename); });
+            if (!mountedRef.current || map.size === 0) {
                 return;
             }
             setScoped((prev) => {
@@ -76,9 +81,7 @@ export function usePhotoThumbnails(photos: Photo[]): Record<string, string> {
                 return next;
             });
         });
-        return () => {
-            active = false;
-        };
+        return undefined;
     }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const out: Record<string, string> = {};
@@ -89,7 +92,8 @@ export function usePhotoThumbnails(photos: Photo[]): Record<string, string> {
         } else if (photo.pendingIndex) {
             if (photo.thumbnailUrl) out[photo.filename] = photo.thumbnailUrl;
         } else if (shouldFetchScopedThumbnail(photo.filename, photo.thumbnailUrl)) {
-            const url = scoped[photo.filename];
+            // The gallery grid has usually resolved this one already: read its cache now rather than after a round trip.
+            const url = scoped[photo.filename] || getCachedThumbnailAccessUrl(photo.filename);
             if (url) {
                 out[photo.filename] = url;
             }

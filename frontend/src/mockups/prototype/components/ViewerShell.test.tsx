@@ -457,4 +457,19 @@ describe('ViewerShell swipe between photos', () => {
         fireEvent.load(screen.getByAltText('IMG_2.HEIC'));
         expect(document.querySelector('.pt-viewer-peek.held')).toBeNull();
     });
+
+    it('slides a blank tile in for a neighbour whose thumbnail is not ready, instead of a gap', () => {
+        render(<ViewerShell {...props({ index: 1, count: 3, peek: { prev: null, next: { src: 'https://x/next.jpg' } } })} />);
+        touch(stageEl(), 'touchStart', 300, 300);
+        touch(stageEl(), 'touchMove', 250, 300);
+        const prev = document.querySelector<HTMLElement>('.pt-viewer-peek.prev')!;
+        expect(prev.querySelector('.pt-viewer-peek-blank')).not.toBeNull();
+        expect(prev.style.transform).toBe(`translateX(${-50 - window.innerWidth}px)`);
+    });
+
+    it('has no tile past the first or last photo', () => {
+        render(<ViewerShell {...props({ index: 0, count: 2, peek: { prev: null, next: null } })} />);
+        expect(document.querySelector('.pt-viewer-peek.prev')).toBeNull();
+        expect(document.querySelector('.pt-viewer-peek.next')).not.toBeNull();
+    });
 });

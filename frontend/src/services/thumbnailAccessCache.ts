@@ -129,6 +129,12 @@ const fetchBatch = async (filenames: string[]): Promise<Map<string, string>> => 
     return out;
 };
 
+/** A thumbnail URL already resolved (this session or the last), without a network call; undefined when not known yet. */
+export const getCachedThumbnailAccessUrl = (filename: string): string | undefined => {
+    hydrateFromStorage();
+    return urlCache.get(filename) || undefined;
+};
+
 export const resolveThumbnailAccessUrls = async (filenames: string[]): Promise<Map<string, string>> => {
     hydrateFromStorage();
     const result = new Map<string, string>();

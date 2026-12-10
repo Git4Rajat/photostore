@@ -735,8 +735,9 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                     >
                         <ChevronLeftIcon />
                     </button>
-                    {peek?.prev && <div ref={peekPrevRef} className="pt-viewer-peek prev" aria-hidden="true"><img src={peek.prev.src} alt="" draggable={false} style={peek.prev.style} /></div>}
-                    {peek?.next && <div ref={peekNextRef} className="pt-viewer-peek next" aria-hidden="true"><img src={peek.next.src} alt="" draggable={false} style={peek.next.style} /></div>}
+                    {/* A neighbour with no thumbnail yet still slides in, as a blank tile, rather than leaving a gap. */}
+                    {peek && index > 0 && <div ref={peekPrevRef} className="pt-viewer-peek prev" aria-hidden="true">{peek.prev ? <img src={peek.prev.src} alt="" draggable={false} style={peek.prev.style} /> : <div className="pt-viewer-peek-blank" />}</div>}
+                    {peek && index < count - 1 && <div ref={peekNextRef} className="pt-viewer-peek next" aria-hidden="true">{peek.next ? <img src={peek.next.src} alt="" draggable={false} style={peek.next.style} /> : <div className="pt-viewer-peek-blank" />}</div>}
                     {heldPeek && <div className="pt-viewer-peek held" aria-hidden="true"><img src={heldPeek.src} alt="" draggable={false} style={heldPeek.style} /></div>}
                     <div
                         ref={photoRef}
