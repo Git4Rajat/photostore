@@ -2,7 +2,7 @@ import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import ViewerShell, { type ViewerShellProps } from './ViewerShell';
-import { FILM_TUCK_MS, centredIndex, visibleRange, type ViewerStrip } from './ViewerFilmstrip';
+import { FILM_TUCK_MS, centredIndex, leadingSpace, visibleRange, type ViewerStrip } from './ViewerFilmstrip';
 
 const media = (opts: { phone?: boolean; reduce?: boolean }) => {
     window.matchMedia = ((q: string) => ({
@@ -90,17 +90,58 @@ describe('filmstrip positions', () => {
     });
 });
 
+describe('filmstrip with few photos', () => {
+    const left = (i: number) => parseFloat((tiles()[i] as HTMLElement).style.left);
+    const width = (i: number) => parseFloat((tiles()[i] as HTMLElement).style.width);
+    // jsdom has no layout, so the strip measures its fallback width of 480 px.
+    it('centres a short set as a group, on desktop and on a phone (tucked and open)', () => {
+        for (const phone of [false, true]) {
+            media({ phone });
+            const { unmount } = render(<ViewerShell {...props({ count: 3, index: 1 })} />);
+            for (const open of phone ? [false, true] : [false]) {
+                if (open) fireEvent.click(film());
+                expect(tiles().length).toBe(3);
+                const gapLeft = left(0);
+                const gapRight = 480 - (left(2) + width(2));
+                expect(Math.abs(gapLeft - gapRight)).toBeLessThan(0.5);
+                expect(gapLeft).toBeGreaterThan(24);
+                expect(scroller().scrollLeft).toBe(0);
+            }
+            unmount();
+        }
+    });
+
+    it('shows the current photo, not the middle one, in the position row of a short set', () => {
+        render(<ViewerShell {...props({ count: 3, index: 0 })} />);
+        expect(document.querySelector('.pt-film-pos span')?.textContent).toBe('1 of 3');
+    });
+
+    it('centres two photos, and keeps the usual margin once the set no longer fits', () => {
+        const { unmount } = render(<ViewerShell {...props({ count: 2, index: 0 })} />);
+        expect(left(0)).toBeGreaterThan(150);
+        unmount();
+        render(<ViewerShell {...props({ count: 30, index: 0 })} />);
+        expect(left(0)).toBe(24);
+    });
+
+    it('decides by whether the set plus its margins fits', () => {
+        expect(leadingSpace(3, 56, 4, 480)).toBe((480 - 164) / 2);
+        expect(leadingSpace(8, 56, 4, 480)).toBe(24); // 444 + 48 > 480: scrolls, so the margin stays
+        expect(leadingSpace(7, 56, 4, 480)).toBe((480 - 388) / 2);
+    });
+});
+
 describe('filmstrip on a phone', () => {
     const open = () => fireEvent.click(film());
     const state = () => ['tucked', 'open'].find((c) => film().classList.contains(c));
 
-    it('is tucked to a thin line of tiny squares with no thumbnails or header', () => {
+    it('is tucked to a thin row of small thumbnails with no header', () => {
         media({ phone: true });
         render(<ViewerShell {...props()} />);
         expect(state()).toBe('tucked');
-        expect(film().querySelector('img')).toBeNull();
+        expect(film().querySelector('img')).not.toBeNull();
         expect(film().querySelector('.pt-film-pos')).toBeNull();
-        expect((tiles()[0] as HTMLElement).style.width).toBe('12px');
+        expect((tiles()[0] as HTMLElement).style.width).toBe('24px');
     });
 
     it('opens on one tap (without opening a photo), then tucks by itself after about 3 s', () => {

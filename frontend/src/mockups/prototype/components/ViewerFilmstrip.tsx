@@ -16,7 +16,7 @@ export const FILM_TUCK_MS = 3000;
 export const FILM_METRICS = {
     desktop: { tile: 52, gap: 4 },
     open: { tile: 40, gap: 3 },
-    tucked: { tile: 12, gap: 2 },
+    tucked: { tile: 24, gap: 2 },
 } as const;
 const PAD = 24;
 const FALLBACK_WIDTH = 480;
@@ -26,16 +26,22 @@ const OVERSCAN = 8;
 const WINDOW_CHUNK = 12;
 
 /** The range [start, end) of positions whose tiles overlap the scrolled strip. */
-export const visibleRange = (scrollLeft: number, width: number, pitch: number, count: number, overscan = OVERSCAN): [number, number] => {
-    const first = Math.floor((scrollLeft - PAD) / pitch) - overscan;
-    const last = Math.ceil((scrollLeft + width - PAD) / pitch) + overscan;
+export const visibleRange = (scrollLeft: number, width: number, pitch: number, count: number, overscan = OVERSCAN, pad = PAD): [number, number] => {
+    const first = Math.floor((scrollLeft - pad) / pitch) - overscan;
+    const last = Math.ceil((scrollLeft + width - pad) / pitch) + overscan;
     return [Math.max(0, first), Math.min(count, Math.max(0, last))];
 };
 
 /** The position under the middle of the strip. */
-export const centredIndex = (scrollLeft: number, width: number, pitch: number, count: number): number => (
-    Math.min(count - 1, Math.max(0, Math.floor((scrollLeft + width / 2 - PAD) / pitch)))
+export const centredIndex = (scrollLeft: number, width: number, pitch: number, count: number, pad = PAD): number => (
+    Math.min(count - 1, Math.max(0, Math.floor((scrollLeft + width / 2 - pad) / pitch)))
 );
+
+/** The space before the first tile: the usual margin, or whatever centres the whole set when it fits the strip. */
+export const leadingSpace = (count: number, pitch: number, gap: number, width: number): number => {
+    const content = count * pitch - gap;
+    return content + PAD * 2 <= width ? (width - content) / 2 : PAD;
+};
 
 const useIsPhone = (): boolean => {
     const query = '(max-width: 805px)';
@@ -77,6 +83,8 @@ export const ViewerFilmstrip: React.FC<{
     const selfScrollUntilRef = useRef(0);
     const tuckTimerRef = useRef<number | null>(null);
 
+    const pad = leadingSpace(count, pitch, gap, width);
+
     const clearTuck = () => {
         if (tuckTimerRef.current !== null) { window.clearTimeout(tuckTimerRef.current); tuckTimerRef.current = null; }
     };
@@ -106,7 +114,7 @@ export const ViewerFilmstrip: React.FC<{
     useLayoutEffect(() => {
         const el = scrollerRef.current;
         if (!el) return;
-        const left = Math.max(0, PAD + index * pitch + tile / 2 - width / 2);
+        const left = Math.max(0, pad + index * pitch + tile / 2 - width / 2);
         const prev = lastCentredRef.current;
         lastCentredRef.current = { index, pitch };
         const animate = Boolean(prev) && prev!.pitch === pitch && prev!.index !== index && !reducedMotion();
@@ -114,7 +122,7 @@ export const ViewerFilmstrip: React.FC<{
         if (animate && typeof el.scrollTo === 'function') el.scrollTo({ left, behavior: 'smooth' });
         else el.scrollLeft = left;
         setScrollLeft(left);
-    }, [index, pitch, tile, width]);
+    }, [index, pitch, tile, width, pad]);
 
     const onScroll = () => {
         const el = scrollerRef.current;
@@ -135,7 +143,7 @@ export const ViewerFilmstrip: React.FC<{
         return () => el.removeEventListener('wheel', onWheel);
     }, [touched]);
 
-    const [start, end] = visibleRange(scrollLeft, width, pitch, count);
+    const [start, end] = visibleRange(scrollLeft, width, pitch, count, OVERSCAN, pad);
     // Tell the caller which thumbnails are wanted, in coarse steps.
     const winStart = Math.floor(start / WINDOW_CHUNK) * WINDOW_CHUNK;
     const winEnd = Math.min(count, Math.ceil(end / WINDOW_CHUNK) * WINDOW_CHUNK);
@@ -144,21 +152,23 @@ export const ViewerFilmstrip: React.FC<{
     useEffect(() => { onWindowRef.current?.(winStart, winEnd); }, [winStart, winEnd]);
 
     // The month and position follow the strip, not the photo, until a thumbnail is picked.
-    const shown = centredIndex(scrollLeft, width, pitch, count);
+    // A strip that fits cannot scroll, so what it shows is the current photo.
+    const fits = pad !== PAD || count * pitch - gap + PAD * 2 <= width;
+    const shown = fits ? index : centredIndex(scrollLeft, width, pitch, count, pad);
     const showHead = !phone || open;
     const label = strip.label?.(shown) ?? '';
     const ratio = count > 1 ? shown / (count - 1) : 0;
 
     const tiles: React.ReactNode[] = [];
     for (let i = start; i < end; i += 1) {
-        const image = mode === 'tucked' ? null : strip.thumb(i);
+        const image = strip.thumb(i);
         const current = i === index;
         tiles.push(
             <button
                 key={i}
                 type="button"
                 className={`pt-film-tile${current ? ' cur' : ''}`}
-                style={{ left: PAD + i * pitch, width: tile, height: tile }}
+                style={{ left: pad + i * pitch, width: tile, height: tile }}
                 aria-label={`Photo ${i + 1} of ${count}`}
                 aria-current={current ? 'true' : undefined}
                 tabIndex={mode === 'tucked' ? -1 : 0}
@@ -194,7 +204,7 @@ export const ViewerFilmstrip: React.FC<{
                 </>
             )}
             <div ref={scrollerRef} className="pt-film-scroll" onScroll={onScroll}>
-                <div className="pt-film-track" style={{ width: PAD * 2 + count * pitch - gap, height: tile }}>{tiles}</div>
+                <div className="pt-film-track" style={{ width: Math.max(width, pad * 2 + count * pitch - gap), height: tile }}>{tiles}</div>
             </div>
         </div>
     );
