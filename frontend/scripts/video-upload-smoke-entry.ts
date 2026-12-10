@@ -65,7 +65,7 @@ window.runVideoSmoke = async (hashes, pipelineMode = false) => {
                 if (!validUploadDerivative(thumb, UPLOAD_THUMBNAIL_MAX_EDGE, UPLOAD_THUMBNAIL_MAX_BYTES)) throw new Error('Invalid thumbnail');
                 const bitmap = await createImageBitmap(thumb.blob);
                 const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-                const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D;
+                const ctx = canvas.getContext('2d', {willReadFrequently: true}) as OffscreenCanvasRenderingContext2D;
                 ctx.drawImage(bitmap, 0, 0); bitmap.close();
                 const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
                 let minimum = 255, maximum = 0;
