@@ -13073,6 +13073,11 @@ def get_face_embedding(user_id: str, face_id: str) -> List[float]:
         return []
 
 
+# Photos at which embeddings are read as point reads instead of RowKey-OR queries (the same crossover as
+# app.METADATA_POINT_READ_MIN_ROWS).
+_EMBEDDING_POINT_READ_MIN_ROWS = 10000
+
+
 def get_face_embeddings_batch(user_id: str, face_ids: List[str]) -> Dict[str, List[float]]:
     """Batch point-read for a BOUNDED list of face_ids (one person's faceIds,
     never a full-partition scan) -- avoids turning a per-person embedding
@@ -13086,6 +13091,25 @@ def get_face_embeddings_batch(user_id: str, face_ids: List[str]) -> Dict[str, Li
     if face_embeddings_table_client is None or not ids:
         return {}
     result: Dict[str, List[float]] = {}
+    if len(ids) > 1 and _library_row_count(user_id) >= _EMBEDDING_POINT_READ_MIN_ROWS:
+        # A RowKey-OR query walks the whole embeddings partition (about 600 ms at 17k photos), and the purge
+        # of a few photos asks it once per affected person. Point reads always hit the row index.
+        def _one(face_id: str):
+            try:
+                return face_id, face_embeddings_table_client.get_entity(user_id, face_id)
+            except ResourceNotFoundError:
+                return face_id, None
+            except Exception:
+                return face_id, None
+        with ThreadPoolExecutor(max_workers=min(16, len(ids))) as pool:
+            for face_id, row in pool.map(_one, ids):
+                if row is None:
+                    continue
+                try:
+                    result[face_id] = json.loads(row.get('embedding', '[]') or '[]')
+                except Exception:
+                    result[face_id] = []
+        return result
     # Chunked, not one giant OR-filter -- a person with an unusually large
     # face count shouldn't produce an unbounded query string.
     chunk_size = 50

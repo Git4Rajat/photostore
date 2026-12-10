@@ -142,3 +142,18 @@ def test_gc_reference_pause_and_receipt_admission_are_one_conditional_write(monk
     table.before_commit=acquire_between_check_and_commit
     with pytest.raises(Conflict):store.accept_source_completion(intent)
     assert not store._page('source-completion!')
+
+
+def test_pending_members_are_protected_without_reading_a_settlement_proof():
+    from processing_cleanup import _member_protects_source
+    from wave_settlement import verified
+    reads=[]
+    store=SimpleNamespace(_get=lambda key:reads.append(key))
+    for member in (dict(outcome='pending',evidenceId=''),dict(outcome='pending',evidenceId='abc'),
+                   dict(outcome='settled',evidenceId='abc')):
+        assert _member_protects_source(store,member,verified) is True
+        if member['outcome']=='pending':assert verified(store,member) is False
+    assert reads==[]
+    # a member with a real outcome still needs its proof, and keeps protection when the proof is missing
+    assert _member_protects_source(store,dict(outcome='deleted',evidenceId='abc'),verified) is True
+    assert reads==['settlement!abc']

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { useProtectedBlobUrls } from '../../../services/imageClient';
-import { tileImage, usePhotoThumbnails } from '../media';
+import { fallbackThumbnailSource, tileImage, usePhotoThumbnails } from '../media';
 import { TileThumbnail } from '../components/PhotoGrid';
 import { Swatch } from '../components/bits';
 import { plural } from '../../../utils/format';
@@ -177,7 +177,7 @@ const ExplorePage: React.FC = () => {
                             <button key={p.id} type="button" className={`pt-shelf-card photo mock-swatch ${p.swatch}`} onClick={() => openViewer(recentIds, i)} aria-label={p.filename}>
                                 {image && (
                                     // Cards are a fixed 112 px square (.pt-shelf-card.photo).
-                                    <TileThumbnail key={image.src} src={image.src} alt={p.filename} className="pt-explore-cover" style={image.style} />
+                                    <TileThumbnail key={image.src} src={image.src} alt={p.filename} className="pt-explore-cover" style={image.style} fallbackSrc={fallbackThumbnailSource(p)} />
                                 )}
                             </button>
                         );

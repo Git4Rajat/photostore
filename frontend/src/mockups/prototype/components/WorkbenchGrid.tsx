@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CircleCheck as CheckCircleSolid, Camera as CameraIcon, FileSearch as DocumentMagnifyingGlassIcon, FileText as DocumentTextIcon, Sparkles as SparklesIcon, User as UserIcon } from 'lucide-react';
 import { SearchGlyph as MagnifyingGlassIcon, InfoGlyph as InformationCircleIcon, PinGlyph as MapPinIcon, CopyGlyph as Square2StackIcon } from './RedesignIcons';
-import { tileImage, usePhotoThumbnails, useRecoveringImage, fetchPhotoMetadata } from '../media';
+import { fallbackThumbnailSource, tileImage, usePhotoThumbnails, useRecoveringImage, fetchPhotoMetadata } from '../media';
 import { ThumbSizeControl, useTileSize } from './controls';
 import type { PhotoMetadata, TileImage } from '../media';
 import type { Photo } from '../types';
@@ -79,7 +79,7 @@ const WorkbenchTile: React.FC<{
     // photo's thumbnail can 404 while still generating. Hide on load failure
     // so the tile's swatch background shows through instead of a broken icon,
     // after one retry with a re-signed URL in case the token expired.
-    const shown = useRecoveringImage(image?.src ?? '');
+    const shown = useRecoveringImage(image?.src ?? '', undefined, fallbackThumbnailSource(photo));
 
     const openInfo = () => {
         onToggleInfo();

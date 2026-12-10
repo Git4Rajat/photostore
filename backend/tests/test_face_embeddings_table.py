@@ -159,3 +159,19 @@ def test_store_client_face_entities_writes_embedding_to_new_table(face_embedding
     stored_embeddings = [row for (_, _), row in face_embeddings_table.rows.items()]
     assert len(stored_embeddings) == 1
     assert json.loads(stored_embeddings[0]['embedding']) == [0.1, 0.2, 0.3]
+
+
+def test_get_face_embeddings_batch_uses_point_reads_in_a_big_library(face_embeddings_table, monkeypatch):
+    """At 10k+ photos a RowKey-OR query walks the whole embeddings partition, so the ids are read one by one."""
+    for face_id, emb in (('face-1', [1.0]), ('face-2', [2.0]), ('face-3', [3.0])):
+        storage_utils._extract_and_store_face_embedding('u1', face_id, {
+            'PartitionKey': 'u1', 'RowKey': face_id, 'embedding': json.dumps(emb),
+        })
+    monkeypatch.setattr(storage_utils, '_library_row_count', lambda user_id, **kw: 20000)
+    table = storage_utils._CTX['face_embeddings_table_client']
+    queries = []
+    real_query = table.query_entities
+    monkeypatch.setattr(table, 'query_entities', lambda *a, **k: queries.append(a) or real_query(*a, **k))
+    result = storage_utils.get_face_embeddings_batch('u1', ['face-1', 'face-3', 'missing'])
+    assert result == {'face-1': [1.0], 'face-3': [3.0]}
+    assert queries == []

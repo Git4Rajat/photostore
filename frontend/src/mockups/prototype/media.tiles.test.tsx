@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ thumbs: new Map<string, string>() }));
@@ -11,6 +11,7 @@ vi.mock('../../services/localSortIndex', () => ({
 vi.mock('../../services/mediaToken', () => ({
     getCachedMediaToken: () => ({ baseUrl: 'https://store.invalid/thumbnails', sas: 'sig=1' }),
     getMediaToken: vi.fn(),
+    resignMediaUrls: vi.fn(async () => null),
     thumbnailUrlForBlob: (blob: string | undefined, token: { baseUrl: string; sas: string } | null) => (
         blob && token ? `${token.baseUrl}/${blob}?${token.sas}` : ''),
     previewUrlForBlob: () => '',
@@ -49,6 +50,18 @@ describe('tileImage', () => {
 });
 
 describe('PhotoGrid', () => {
+    it('falls back to the photo list thumbnail link when the index-built link fails', async () => {
+        mocks.thumbs.set('IMG_1.jpg', 'legacy-uuid-never-written');
+        const listed = 'https://store.invalid/thumbnails/derived/v1/x/thumbnail/h.jpg?sig=own';
+        render(<PhotoGrid photos={[photo({ thumbnailUrl: listed })]} />);
+        const img = screen.getByRole('img') as HTMLImageElement;
+        expect(img.getAttribute('src')).toBe('https://store.invalid/thumbnails/legacy-uuid-never-written?sig=1');
+        fireEvent.error(img);
+        await waitFor(() => expect((screen.getByRole('img') as HTMLImageElement).getAttribute('src')).toBe(listed));
+        fireEvent.error(screen.getByRole('img'));
+        await waitFor(() => expect(screen.queryByRole('img')).toBeNull());
+    });
+
     beforeEach(() => {
         mocks.thumbs.set('IMG_1.jpg', 'abc');
         mocks.thumbs.set('IMG_2.jpg', 'def');

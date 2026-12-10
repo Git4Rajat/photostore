@@ -1,7 +1,7 @@
 import React from 'react';
 import { CheckGlyph as CheckIcon, VideoGlyph as VideoIcon, HeartGlyph as HeartIcon, StarGlyph as StarIcon } from './RedesignIcons';
 import { isVideoFilename, useStore } from '../store';
-import { tileImage, usePhotoThumbnails, useRecoveringImage } from '../media';
+import { fallbackThumbnailSource, tileImage, usePhotoThumbnails, useRecoveringImage } from '../media';
 import { useDragSelect } from '../../../services/useDragSelect';
 import { perf } from '../../../services/perf';
 import { captureWallClock } from '../../../utils/captureDate';
@@ -46,8 +46,8 @@ export const dayHeading = (photo: Photo): string => groupHeading(photo, 'day');
 // parent div below) shows through instead of a broken-image icon -- keyed by
 // `src` so a later render with a corrected/ready URL gets a fresh attempt.
 // A URL whose token expired is re-signed and retried once first (useRecoveringImage).
-export const TileThumbnail: React.FC<{ src: string; alt: string; style?: React.CSSProperties; className?: string }> = ({ src, alt, style, className }) => {
-    const image = useRecoveringImage(src);
+export const TileThumbnail: React.FC<{ src: string; alt: string; style?: React.CSSProperties; className?: string; fallbackSrc?: string }> = ({ src, alt, style, className, fallbackSrc }) => {
+    const image = useRecoveringImage(src, undefined, fallbackSrc);
     if (image.broken) return null;
     return (
         <img
@@ -248,6 +248,7 @@ const PhotoGrid: React.FC<{ photos: Photo[]; emptyHint?: string; gridRef?: React
                                 src={image.src}
                                 alt={photo.filename}
                                 style={image.style}
+                                fallbackSrc={fallbackThumbnailSource(photo)}
                             />
                         )}
                         {/* Small marks in the corners, as the redesign has them, instead of

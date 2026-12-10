@@ -122,6 +122,8 @@ def _proof(store, key, proofs):
 
 
 def verified(store,member, *, proofs=None):
+    # A pending member has no settlement proof to read: nothing is stored under its (empty or pending) identity.
+    if member.get('outcome')=='pending' or not member.get('evidenceId'):return False
     proof=_proof(store, 'settlement!'+member.get('evidenceId',''), proofs)
     if not proof:return False
     body=json.loads(proof['payload'])

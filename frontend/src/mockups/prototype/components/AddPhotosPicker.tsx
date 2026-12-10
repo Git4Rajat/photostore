@@ -3,7 +3,7 @@ import { albumDisplayName } from '../../../utils/albumName';
 import { createPortal } from 'react-dom';
 import { CheckGlyph as CheckIcon } from './RedesignIcons';
 import { useStore } from '../store';
-import { tileImage, usePhotoThumbnails } from '../media';
+import { fallbackThumbnailSource, tileImage, usePhotoThumbnails } from '../media';
 import { TileThumbnail, dayHeading } from './PhotoGrid';
 import ScrollSentinel from './ScrollSentinel';
 import { Spinner } from './bits';
@@ -72,7 +72,7 @@ export const AddPhotosPicker: React.FC<{ album: Album; open: boolean; onClose: (
                                         disabled={added}
                                         onClick={() => toggle(photo.id)}
                                     >
-                                        {image && <TileThumbnail key={image.src} src={image.src} alt="" style={image.style} />}
+                                        {image && <TileThumbnail key={image.src} src={image.src} alt="" style={image.style} fallbackSrc={fallbackThumbnailSource(photo)} />}
                                         {added
                                             ? <span className="pt-picker-added">Added</span>
                                             : <span className={`pt-tile-check${on ? ' on' : ''}`} aria-hidden="true"><CheckIcon /></span>}
