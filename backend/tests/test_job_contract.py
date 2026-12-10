@@ -24,6 +24,8 @@ def jobs_table(monkeypatch):
     table = FakeTable()
     monkeypatch.setattr(app, 'jobs_table_client', table)
     monkeypatch.setattr(app, '_require_user_id', lambda *a, **k: ('lib', None))
+    from routes import jobs as jobs_routes
+    jobs_routes._waiting_lists.clear()
     return table
 
 
@@ -148,3 +150,27 @@ def test_active_route_drops_a_dead_job(jobs_table):
 def test_read_routes_are_not_cached(jobs_table):
     assert _get('/api/jobs/active').headers['Cache-Control'] == 'no-store'
     assert _get('/api/jobs?ids=x').headers['Cache-Control'] == 'no-store'
+
+
+def test_a_queued_job_says_what_it_waits_for(jobs_table):
+    jobs_table.create_entity(_row('run', 'running', job_type='photo_hard_delete', minutes_ago=2, totalItems=24))
+    jobs_table.create_entity(_row('q1', 'queued', job_type='photo_hard_delete', minutes_ago=1, totalItems=24))
+    jobs_table.create_entity(_row('q2', 'queued', job_type='photo_restore', minutes_ago=0, totalItems=25))
+    by_id = {job['jobId']: job for job in _get('/api/jobs?ids=q1,q2,run').get_json()['jobs']}
+    assert by_id['q1']['waitingText'] == 'Waiting for 1 earlier task. Now: permanently deleting 24 photos.'
+    assert by_id['q2']['waitingText'] == 'Waiting for 2 earlier tasks. Now: permanently deleting 24 photos.'
+    assert by_id['q2']['workName'] == 'restoring 25 photos'
+    assert by_id['run']['waitingText'] == ''
+
+
+def test_a_queued_job_with_nothing_ahead_waits_for_a_worker(jobs_table):
+    jobs_table.create_entity(_row('q1', 'queued', job_type='photo_rate', totalItems=3))
+    job = _get('/api/jobs?ids=q1').get_json()['jobs'][0]
+    assert job['waitingText'] == 'Waiting for a worker to start.'
+
+
+def test_the_active_list_also_carries_the_waiting_text(jobs_table):
+    jobs_table.create_entity(_row('run', 'running', job_type='photo_soft_delete', minutes_ago=2, totalItems=600))
+    jobs_table.create_entity(_row('q1', 'queued', job_type='photo_restore', totalItems=10))
+    jobs = {job['jobId']: job for job in _get('/api/jobs/active').get_json()['jobs']}
+    assert jobs['q1']['waitingText'] == 'Waiting for 1 earlier task. Now: deleting 600 photos.'

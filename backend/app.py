@@ -4350,6 +4350,8 @@ def _humanize_job(row: Dict) -> Dict:
         'title': title,
         'message': message,
         'activeText': _job_active_text(job_type, status, row),
+        'waitingText': '',
+        'workName': _job_work_name(row) if status in (job_contract.QUEUED, job_contract.RUNNING) else '',
         'error': error,
         **job_contract.contract_fields(row),
         'updatedAt': str(row.get('updatedAt') or ''),
@@ -4399,6 +4401,44 @@ def _job_active_text(job_type: str, status: str, row: Dict) -> str:
     total = fields['totalItems']
     text = f"{verb} {total} {noun}{'' if total == 1 else 's'}…" if total and noun else f'{verb}…'
     return f"{text} {fields['percent']}%" if fields['percent'] is not None else text
+
+
+def _job_work_name(row: Dict) -> str:
+    """What a job does, in lower case, for a sentence about it: "permanently deleting 24 photos"."""
+    job_type = str(row.get('jobType') or '')
+    wording_key = str(row.get('queueType') or '') if job_type == 'clustering' else job_type
+    verb, noun = _JOB_ACTIVE_WORDING.get(wording_key, ('', ''))
+    if not verb:
+        return 'another task'
+    total = job_contract.contract_fields(row)['totalItems']
+    text = f"{verb} {total} {noun}{'' if total == 1 else 's'}" if total and noun else verb
+    return text[:1].lower() + text[1:]
+
+
+def _job_waiting_text(row: Dict, active_rows: List[Dict]) -> str:
+    """Why a queued job has not started: the work ahead of it in this library, or the wait for a worker.
+
+    ``active_rows`` are the library's queued and running job rows. A running job is ahead of every queued
+    one. A queued job is ahead of this one when it was queued earlier.
+    """
+    job_id = str(row.get('jobId') or '')
+    queued_at = str(row.get('updatedAt') or '')
+    running, queued = [], []
+    for other in active_rows:
+        if str(other.get('jobId') or '') == job_id or str(other.get('jobType') or '') == 'ipwork' or other.get('forwardedTo'):
+            continue
+        state = str(other.get('status') or '').lower()
+        if state == job_contract.RUNNING:
+            running.append(other)
+        elif state == job_contract.QUEUED and str(other.get('updatedAt') or '') < queued_at:
+            queued.append(other)
+    ahead = len(running) + len(queued)
+    if not ahead:
+        return 'Waiting for a worker to start.'
+    text = f"Waiting for {ahead} earlier task{'' if ahead == 1 else 's'}."
+    if running:
+        text += f" Now: {_job_work_name(running[0])}."
+    return text
 
 
 def _expire_if_stale(user_id: str, row: Dict) -> bool:

@@ -47,4 +47,13 @@ describe('JobDock', () => {
         expect(await screen.findByText('2988 photos moved. 12 failed.')).toBeTruthy();
         expect(container.querySelector('.up-ico.bad')).toBeTruthy();
     });
+
+    it('says what a queued job waits for, under the name of its work', async () => {
+        const queued = view({ status: 'queued', activeText: 'Queued. Waiting for other work.', waitingText: 'Waiting for 2 earlier tasks. Now: restoring 25 photos.', percent: null });
+        api.get.mockImplementation(async (url: string) => (url.startsWith('/api/jobs/active') ? { jobs: [] } : { jobs: [queued] }));
+        render(<JobDock />);
+        await act(async () => { trackJob('j1', { label: 'Permanently deleting 24 photos…' }); });
+        expect(await screen.findByText('Permanently deleting 24 photos…')).toBeTruthy();
+        expect(screen.getByText('Waiting for 2 earlier tasks. Now: restoring 25 photos.')).toBeTruthy();
+    });
 });

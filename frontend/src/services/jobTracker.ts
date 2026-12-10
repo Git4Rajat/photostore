@@ -18,6 +18,10 @@ export interface JobView {
     title: string;
     message: string;
     activeText: string;
+    /** For a queued job: what it waits for ("Waiting for 2 earlier tasks. Now: restoring 25 photos."). */
+    waitingText?: string;
+    /** What the job does, lower case ("restoring 25 photos"); "another task" when the type has no wording. */
+    workName?: string;
     error?: string | null;
     errorCode?: string | null;
     percent?: number | null;
@@ -192,6 +196,14 @@ const readOnce = async (): Promise<void> => {
     emit();
 };
 
+// A job found after a reload has no label of its own. A queued one's activeText is only "Queued", so name its work.
+const queuedLabel = (view: JobView): string => {
+    if (view.status === 'queued' && view.workName && view.workName !== 'another task') {
+        return `${view.workName.charAt(0).toUpperCase()}${view.workName.slice(1)}…`;
+    }
+    return view.activeText || view.title || 'Working…';
+};
+
 const adoptActive = async (): Promise<void> => {
     if (adopted) return;
     adopted = true;
@@ -199,7 +211,7 @@ const adoptActive = async (): Promise<void> => {
     let added = false;
     for (const view of Array.isArray(body?.jobs) ? body.jobs : []) {
         if (!ADOPT_KINDS.has(view.kind) || jobs.some((job) => job.jobId === view.jobId)) continue;
-        jobs.push({ jobId: view.jobId, label: view.activeText || view.title || 'Working…', startedAt: Date.now(), scope: sessionScope(), view });
+        jobs.push({ jobId: view.jobId, label: queuedLabel(view), startedAt: Date.now(), scope: sessionScope(), view });
         added = true;
     }
     if (added) { persist(); emit(); }
