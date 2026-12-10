@@ -815,7 +815,13 @@
 .pt-viewer-heart .half { transform-box: fill-box; transform-origin: 50% 100%; }
 .pt-viewer-heart .half.l { animation: pt-heart-split-l 0.9s ease-in forwards; }
 .pt-viewer-heart .half.r { animation: pt-heart-split-r 0.9s ease-in forwards; }
-@media (prefers-reduced-motion: reduce) { .pt-viewer-heart { animation: pt-heart-fade 0.9s linear forwards; } .pt-viewer-heart .half { animation: none; } }
+/* Reduce Motion keeps the feedback, as a plain fade in place. index.css's global reduce-motion rule forces every
+   animation to 0.001ms, which with `forwards` jumps the heart straight to its invisible end state, so the duration
+   is restored here (!important, more specific) rather than hiding or disabling the heart. */
+@media (prefers-reduced-motion: reduce) {
+  .pt-viewer .pt-viewer-heart { animation: pt-heart-fade 0.9s linear forwards !important; }
+  .pt-viewer .pt-viewer-heart .half { animation: none !important; }
+}
 .pt-viewer-photo { flex: 1; height: min(70vh, 100%); border-radius: var(--r-md); position: relative; overflow: hidden; touch-action: none; }
 .pt-viewer-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 .pt-viewer-live { pointer-events: none; }

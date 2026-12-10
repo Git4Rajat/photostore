@@ -492,6 +492,19 @@ describe('ViewerShell double-tap heart feedback', () => {
         const svg = rule('.pt-viewer-heart svg {');
         expect(svg).toMatch(/fill: #fff;/);
         expect(svg).toContain('drop-shadow');
-        expect(css).toMatch(/prefers-reduced-motion: reduce\) \{ \.pt-viewer-heart/);
+    });
+
+    it('stays visible under Reduce Motion: a fade that survives the global 0.001ms animation override', () => {
+        const css = readFileSync(`${__dirname}/../prototype.css`, 'utf8');
+        const global = readFileSync(`${__dirname}/../../../index.css`, 'utf8');
+        // The global rule that squashes every animation to ~0 (which would skip the heart to its hidden end state)...
+        expect(global).toMatch(/prefers-reduced-motion: reduce\) \{\s*\*,[\s\S]*?animation-duration: 0\.001ms !important/);
+        // ...so the heart must win back its duration with !important, and never be hidden or disabled itself.
+        const block = /@media \(prefers-reduced-motion: reduce\) \{\s*\.pt-viewer \.pt-viewer-heart \{([^}]*)\}/.exec(css)?.[1] ?? '';
+        expect(block).toMatch(/animation: pt-heart-fade 0\.9s linear forwards !important/);
+        expect(block).not.toMatch(/display: none|animation: none/);
+        const fade = /@keyframes pt-heart-fade \{([^\n]*)\}/.exec(css)?.[1] ?? '';
+        expect(fade).toContain('opacity: 1');
+        expect(fade).not.toMatch(/scale|translate\(-50%, calc/);
     });
 });
