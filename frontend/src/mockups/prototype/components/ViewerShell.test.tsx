@@ -306,3 +306,35 @@ describe('ViewerShell swipe up from the bottom', () => {
         expect(open).not.toHaveBeenCalled();
     });
 });
+
+describe('ViewerShell swipe down closes the info panel', () => {
+    const withPanel = (close = vi.fn(), onClose = vi.fn()) => {
+        render(<ViewerShell {...props({ onClose, onDismissInfo: close, info: <aside className="pt-viewer-info"><p>Details</p></aside> })} />);
+        return { close, onClose, panel: screen.getByText('Details') };
+    };
+    const drag = (target: Element, from: number, to: number) => {
+        fireEvent.touchStart(target, { touches: [{ clientX: 100, clientY: from }] });
+        fireEvent.touchEnd(target, { changedTouches: [{ clientX: 100, clientY: to }] });
+    };
+
+    it('closes on a downward swipe over the panel', () => {
+        const { close, onClose, panel } = withPanel();
+        drag(panel, 300, 420);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('ignores short drags and upward swipes', () => {
+        const { close, panel } = withPanel();
+        drag(panel, 300, 330);
+        drag(panel, 300, 200);
+        expect(close).not.toHaveBeenCalled();
+    });
+
+    it('closes only the panel, not the viewer, when swiping down on the photo', () => {
+        const { close, onClose } = withPanel();
+        drag(document.querySelector('.pt-viewer-stage')!, 200, 400);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(onClose).not.toHaveBeenCalled();
+    });
+});

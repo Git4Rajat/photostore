@@ -12,6 +12,8 @@ export const ZOOM_STEP = 0.5;
 export const TOOLS_HIDE_MS = 3000;
 /** How far down a one-finger swipe on the photo has to travel to close the viewer. */
 const SWIPE_CLOSE_PX = 90;
+/** How far down a swipe on the open info panel has to travel to close it. */
+const SWIPE_CLOSE_INFO_PX = 60;
 
 // Touches that start on these belong to the control, not to the stage's pan, tap and swipe gestures.
 const CONTROL_SELECTOR = 'button, input, a, select, textarea, .pt-viewer-tools, .pt-viewer-info, .pt-turned-video-bar';
@@ -178,6 +180,8 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     const swipeRef = useRef<{ x: number; y: number } | null>(null);
     // A swipe up that began at the bottom edge (see bottomSwipeUp). Tracked on the root so it also covers the action bar.
     const bottomSwipeRef = useRef<{ x: number; y: number; t: number } | null>(null);
+    // A swipe down that began on the open info panel (scrolled to its top) closes the panel.
+    const infoSwipeRef = useRef<{ x: number; y: number } | null>(null);
     // Zoom and pan are for photos; a video's stage never scales, so pinch and wheel leave it alone.
     const zoomableRef = useRef(!videoSrc);
     zoomableRef.current = !videoSrc;
@@ -529,19 +533,32 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
             aria-label="Photo viewer"
             onTouchStart={(e) => {
                 const t = e.touches[0];
+                const panel = e.target instanceof Element ? e.target.closest('.pt-viewer-info') : null;
+                infoSwipeRef.current = onDismissInfo && panel && e.touches.length === 1 && panel.scrollTop <= 0
+                    ? { x: t.clientX, y: t.clientY }
+                    : null;
                 bottomSwipeRef.current = onSwipeUpFromBottom && e.touches.length === 1 && !zoomed && !isControl(e.target)
                     && startsInBottomZone(t.clientY, window.innerHeight)
                     ? { x: t.clientX, y: t.clientY, t: e.timeStamp }
                     : null;
             }}
-            onTouchMove={(e) => { if (e.touches.length !== 1) bottomSwipeRef.current = null; }}
+            onTouchMove={(e) => {
+                if (e.touches.length !== 1) { bottomSwipeRef.current = null; infoSwipeRef.current = null; }
+            }}
             onTouchEnd={(e) => {
                 const start = bottomSwipeRef.current;
                 bottomSwipeRef.current = null;
                 const t = e.changedTouches[0];
+                const infoStart = infoSwipeRef.current;
+                infoSwipeRef.current = null;
+                if (infoStart && t) {
+                    const dx = t.clientX - infoStart.x;
+                    const dy = t.clientY - infoStart.y;
+                    if (dy >= SWIPE_CLOSE_INFO_PX && dy > Math.abs(dx) * 1.5) dismissInfo();
+                }
                 if (start && t && isOpenSwipe(t.clientX - start.x, t.clientY - start.y, e.timeStamp - start.t)) onSwipeUpFromBottom?.();
             }}
-            onTouchCancel={() => { bottomSwipeRef.current = null; }}
+            onTouchCancel={() => { bottomSwipeRef.current = null; infoSwipeRef.current = null; }}
         >
             <div className="pt-viewer-top">
                 <button type="button" className="pt-viewer-back" onClick={onClose} aria-label="Back" title="Back">
@@ -585,7 +602,7 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                         const dx = e.changedTouches[0].clientX - start.x;
                         const dy = e.changedTouches[0].clientY - start.y;
                         if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) onStep(dx < 0 ? 1 : -1);
-                        else if (dy > SWIPE_CLOSE_PX && dy > Math.abs(dx) * 1.5) onClose();
+                        else if (dy > SWIPE_CLOSE_PX && dy > Math.abs(dx) * 1.5) { if (!dismissInfo()) onClose(); } // with the panel open, the first swipe down only closes it
                     }}
                     onTouchCancel={() => { swipeRef.current = null; dragDown(0); }}
                 >
