@@ -1,5 +1,6 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import ViewerShell, { liveCorner, TOOLS_HIDE_MS, type ViewerShellProps } from './ViewerShell';
 
@@ -474,5 +475,54 @@ describe('ViewerShell swipe between photos', () => {
         render(<ViewerShell {...props({ index: 0, count: 2, peek: { prev: null, next: null } })} />);
         expect(document.querySelector('.pt-viewer-peek.prev')).toBeNull();
         expect(document.querySelector('.pt-viewer-peek.next')).not.toBeNull();
+    });
+});
+
+describe('ViewerShell double-tap heart feedback', () => {
+    const tapTwice = (photo: Element) => {
+        fireEvent.click(photo, { clientX: 100, clientY: 100 });
+        fireEvent.click(photo, { clientX: 101, clientY: 100 });
+    };
+
+    it('answers a like with a whole heart at the tap point', () => {
+        render(<ViewerShell {...props({ onDoubleTapLike: () => true })} />);
+        tapTwice(document.querySelector('.pt-viewer-photo')!);
+        const heart = screen.getByTestId('viewer-heart');
+        expect(heart.className).not.toContain('broken');
+        expect(heart.style.left).toBe('101px');
+        expect(heart.style.top).toBe('100px');
+    });
+
+    it('answers an un-like with a broken heart instead of nothing', () => {
+        render(<ViewerShell {...props({ onDoubleTapLike: () => false })} />);
+        tapTwice(document.querySelector('.pt-viewer-photo')!);
+        const heart = screen.getByTestId('viewer-heart');
+        expect(heart.className).toContain('broken');
+        expect(heart.querySelectorAll('.half').length).toBe(2);
+    });
+
+    it('draws it large, solid white and with a shadow so it reads on any photo (it was 28px at 38% white)', () => {
+        const css = readFileSync(`${__dirname}/../prototype.css`, 'utf8');
+        const rule = (sel: string) => css.split('\n').find((l) => l.startsWith(sel)) ?? '';
+        const box = rule('.pt-viewer-heart {');
+        const min = Number(/width: clamp\((\d+)px/.exec(box)?.[1]);
+        expect(min).toBeGreaterThanOrEqual(80);
+        const svg = rule('.pt-viewer-heart svg {');
+        expect(svg).toMatch(/fill: #fff;/);
+        expect(svg).toContain('drop-shadow');
+    });
+
+    it('stays visible under Reduce Motion: a fade that survives the global 0.001ms animation override', () => {
+        const css = readFileSync(`${__dirname}/../prototype.css`, 'utf8');
+        const global = readFileSync(`${__dirname}/../../../index.css`, 'utf8');
+        // The global rule that squashes every animation to ~0 (which would skip the heart to its hidden end state)...
+        expect(global).toMatch(/prefers-reduced-motion: reduce\) \{\s*\*,[\s\S]*?animation-duration: 0\.001ms !important/);
+        // ...so the heart must win back its duration with !important, and never be hidden or disabled itself.
+        const block = /@media \(prefers-reduced-motion: reduce\) \{\s*\.pt-viewer \.pt-viewer-heart \{([^}]*)\}/.exec(css)?.[1] ?? '';
+        expect(block).toMatch(/animation: pt-heart-fade 0\.9s linear forwards !important/);
+        expect(block).not.toMatch(/display: none|animation: none/);
+        const fade = /@keyframes pt-heart-fade \{([^\n]*)\}/.exec(css)?.[1] ?? '';
+        expect(fade).toContain('opacity: 1');
+        expect(fade).not.toMatch(/scale|translate\(-50%, calc/);
     });
 });
