@@ -851,6 +851,22 @@ figure.shot.md { width: 540px; }
 .alc .cost b { font: 600 14px var(--font-ui); display: inline; }
 .alc.stopped .av { opacity: .55; }
 .mbtn { width: 36px; height: 36px; border-radius: 50%; background: var(--surface-2); display: grid; place-items: center; }
+
+/* Viewer filmstrip: scrolls sideways, fades at both ends; on a phone it tucks into a thin strip */
+.film.scroll { justify-content: flex-start; overflow-x: auto; scrollbar-width: none; padding: 10px 24px 14px; align-items: center; -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.film.scroll::-webkit-scrollbar { display: none; }
+.film.scroll .t { width: 52px; height: 52px; }
+.film.tuck { padding: 6px 18px 8px; gap: 2px; align-items: center; }
+.film.tuck .t { width: 12px; height: 12px; border-radius: 2px; }
+.film.tuck .t.cur { width: 12px; height: 12px; box-shadow: 0 0 0 1.5px var(--v-accent); }
+.film.open { padding: 10px 18px 12px; gap: 3px; }
+.film.open .t { width: 40px; height: 40px; border-radius: 4px; }
+.film.open .t.cur { box-shadow: 0 0 0 2px var(--v-bg), 0 0 0 3.5px var(--v-accent); }
+.fpos { display: flex; justify-content: space-between; align-items: baseline; padding: 8px 24px 0; font-size: 12.5px; color: var(--v-muted); }
+.fpos b { color: var(--v-fg); font-weight: 600; font-size: 13px; }
+.fbar { height: 2px; margin: 6px 24px 0; background: var(--v-line); position: relative; border-radius: 2px; }
+.fbar i { position: absolute; top: 0; bottom: 0; width: 8%; background: var(--v-accent); border-radius: 2px; }
+.fhint { text-align: center; font-size: 11.5px; color: var(--v-muted); padding: 0 0 4px; }
 </style>
 </head>
 <body>
@@ -905,7 +921,7 @@ figure.shot.md { width: 540px; }
   <div class="wrap">
     <div class="brand"><span class="mark"><svg class="i"><use href="#i-keep"/></svg></span>Keepsake <small>redesign</small></div>
     <nav class="nav" aria-label="Sections">
-      <a href="#system">System</a><a href="#gallery">Gallery</a><a href="#filter">Filter</a><a href="#albums">Albums</a><a href="#people">People</a><a href="#notifications">Notifications</a><a href="#invites">Invites</a><a href="#delete-library">Delete library</a><a href="#login">Sign in</a><a href="#upload">Upload</a><a href="#processing">After upload</a><a href="#upload-actions">Cancel &amp; retry</a><a href="#upload-resume">Pause &amp; resume</a><a href="#upload-story">Upload in the bell</a><a href="#stacked-widgets">Stacked widgets</a><a href="#floating-buttons">Floating buttons</a><a href="#tools">Tools</a><a href="#stopped-library">Stopped library</a><a href="#all-libraries">All libraries</a><a href="#emails">Emails</a><a href="#shared-static">Shared · instant</a><a href="#shared-full">Shared · full</a><a href="#desktop">Desktop</a>
+      <a href="#system">System</a><a href="#gallery">Gallery</a><a href="#filter">Filter</a><a href="#albums">Albums</a><a href="#people">People</a><a href="#notifications">Notifications</a><a href="#invites">Invites</a><a href="#delete-library">Delete library</a><a href="#login">Sign in</a><a href="#upload">Upload</a><a href="#processing">After upload</a><a href="#upload-actions">Cancel &amp; retry</a><a href="#upload-resume">Pause &amp; resume</a><a href="#upload-story">Upload in the bell</a><a href="#stacked-widgets">Stacked widgets</a><a href="#floating-buttons">Floating buttons</a><a href="#tools">Tools</a><a href="#stopped-library">Stopped library</a><a href="#all-libraries">All libraries</a><a href="#filmstrip">Viewer filmstrip</a><a href="#emails">Emails</a><a href="#shared-static">Shared · instant</a><a href="#shared-full">Shared · full</a><a href="#desktop">Desktop</a>
     </nav>
     <button class="tbtn" id="theme" type="button"><svg class="i"><use href="#i-sun"/></svg><span>Light mode</span></button>
   </div>
@@ -3772,6 +3788,37 @@ figure.shot.md { width: 540px; }
     </div>
   </section>
 
+    <!-- ========== VIEWER FILMSTRIP ========== -->
+  <section class="sec" id="filmstrip">
+    <div class="sec-head">
+      <h2>Viewer filmstrip</h2>
+      <p class="lede">A strip of thumbnails along the bottom of the viewer lets you jump to a nearby photo without leaving it. It scrolls sideways, so it reaches every photo in the library, not just the next few. On desktop it is always there and shows where you are. On a phone it stays out of the way until you want it.</p>
+    </div>
+    <div class="frames">
+      <figure class="shot" style="width:100%;max-width:900px">
+        <div style="background:var(--surface);border-radius:18px;box-shadow:var(--shadow),0 0 0 1px var(--line);padding:22px 24px;font-size:13.5px;line-height:1.5;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:22px">
+          <div><b>Scrolls the whole library</b><br>Drag, swipe or use the wheel. The photo you are on stays centred and has a blue ring. Tapping any thumbnail opens it.</div>
+          <div><b>Desktop shows where you are</b><br>A month and “23 of 1,204” above the strip, with a thin position line. The month changes while you scroll, so a long way back is easy to judge.</div>
+          <div><b>Phone tucks away</b><br>At rest it is a thin line of tiny squares that leaves the photo as tall as it can be. A tap opens full thumbnails.</div>
+          <div><b>…and tucks back in by itself</b><br>After about three seconds with no touch it shrinks back. Touching or scrolling it again keeps it open. Picking a photo shrinks it right away, so the new photo is the first thing you see.</div>
+        </div>
+        <figcaption><b>Filmstrip: the rules</b>The strip always keeps the current photo in view, fades at both ends to show there is more, and never covers the photo or the action buttons.</figcaption>
+      </figure>
+      <figure class="shot xl"><div class="scrollx"><div class="browser app"><div class="bbar"><i></i><i></i><i></i><div class="url"><svg class="i"><use href="#i-lock"/></svg>…/photos/IMG_1073</div></div><div class="dv" style="grid-template-columns:minmax(0,1fr);height:520px"><div class="dv-stage"><div class="dv-top"><span class="ibtn"><svg class="i"><use href="#i-back"/></svg></span><div class="vt"><b>Malmö</b><span>Thursday, 10 October 2024 · 22:41</span></div><div class="dv-acts"><span class="ibtn"><svg class="i"><use href="#i-heart"/></svg></span><span class="ibtn"><svg class="i"><use href="#i-star"/></svg></span><span class="ibtn"><svg class="i"><use href="#i-addalbum"/></svg></span><span class="ibtn"><svg class="i"><use href="#i-download"/></svg></span><span class="ibtn"><svg class="i"><use href="#i-trash"/></svg></span><span class="ibtn"><svg class="i"><use href="#i-info"/></svg></span></div></div><div class="dv-photo"><span class="dv-arrow l"><svg class="i"><use href="#i-back"/></svg></span><div class="pic ph-aurora"></div><span class="dv-arrow r"><svg class="i"><use href="#i-chev"/></svg></span></div><div class="fpos"><b>October 2024</b><span>23 of 1,204</span></div><div class="fbar"><i style="left:38%"></i></div><div class="film scroll" data-tiles="forest field tunnel aurora*C shot notif portrait garden food snow fire wedding city memoji indoor notes rocks forest field tunnel aurora*C shot notif portrait garden food snow fire wedding city memoji indoor notes rocks"></div></div></div></div></div>
+        <figcaption><b>Desktop · viewer</b>The strip sits under the photo with the month and position above it. Photos near the current one are the same size, in the same order as the gallery. The arrow keys still move one photo at a time and the strip follows.</figcaption>
+      </figure>
+      <figure class="shot xl"><div class="scrollx"><div class="browser app"><div class="bbar"><i></i><i></i><i></i><div class="url"><svg class="i"><use href="#i-lock"/></svg>…/photos/IMG_1073</div></div><div class="dv" style="grid-template-columns:minmax(0,1fr);height:520px"><div class="dv-stage"><div class="dv-top"><span class="ibtn"><svg class="i"><use href="#i-back"/></svg></span><div class="vt"><b>Malmö</b><span>Thursday, 10 October 2024 · 22:41</span></div><div class="dv-acts"><span class="ibtn"><svg class="i"><use href="#i-heart"/></svg></span><span class="ibtn"><svg class="i"><use href="#i-star"/></svg></span><span class="ibtn"><svg class="i"><use href="#i-addalbum"/></svg></span><span class="ibtn"><svg class="i"><use href="#i-download"/></svg></span><span class="ibtn"><svg class="i"><use href="#i-trash"/></svg></span><span class="ibtn"><svg class="i"><use href="#i-info"/></svg></span></div></div><div class="dv-photo"><span class="dv-arrow l"><svg class="i"><use href="#i-back"/></svg></span><div class="pic ph-aurora"></div><span class="dv-arrow r"><svg class="i"><use href="#i-chev"/></svg></span></div><div class="fpos"><b>August 2024</b><span>9 of 1,204</span></div><div class="fbar"><i style="left:12%"></i></div><div class="film scroll" data-tiles="shot*C notif portrait garden food snow fire wedding city memoji indoor notes rocks forest field tunnel aurora"></div></div></div></div></div>
+        <figcaption><b>Desktop · scrolled back</b>Scrolling the strip away from the current photo moves the position line and changes the month, here August 2024. The photo above does not change until you pick a thumbnail.</figcaption>
+      </figure>
+      <figure class="shot"><div class="phone"><div class="scr vw"><div class="sb" data-sb></div><div class="vtop"><span class="ibtn ghost"><svg class="i"><use href="#i-back"/></svg></span><div class="vt"><b>Malmö</b><span>10 Oct 2024 · 22:41</span></div><span class="ibtn ghost"><svg class="i"><use href="#i-more"/></svg></span></div><div style="flex:1;min-height:0;display:flex;align-items:center"><div class="vphoto ph-aurora" style="width:100%"></div></div><div class="film tuck" data-tiles="forest field tunnel aurora*C shot notif portrait garden food snow fire wedding city memoji indoor notes rocks forest field tunnel aurora*C shot notif portrait garden food snow fire wedding city memoji indoor notes rocks forest field tunnel aurora*C shot notif portrait garden food snow fire wedding city memoji indoor notes rocks"></div><div class="fhint">Tap the strip to open it</div><div class="vbar seven"><span class="act"><svg class="i"><use href="#i-heart"/></svg></span><span class="act"><svg class="i"><use href="#i-star"/></svg></span><span class="act"><svg class="i"><use href="#i-info"/></svg></span><span class="act"><svg class="i"><use href="#i-addalbum"/></svg></span><span class="act"><svg class="i"><use href="#i-bench"/></svg></span><span class="act"><svg class="i"><use href="#i-more"/></svg></span><span class="act"><svg class="i"><use href="#i-trash"/></svg></span><i class="home"></i></div></div></div>
+        <figcaption><b>Phone · tucked</b>The resting state: a thin line of tiny squares, the current one outlined in blue. The photo keeps all the height it can, and the action buttons stay where they were.</figcaption>
+      </figure>
+      <figure class="shot"><div class="phone"><div class="scr vw"><div class="sb" data-sb></div><div class="vtop"><span class="ibtn ghost"><svg class="i"><use href="#i-back"/></svg></span><div class="vt"><b>Malmö</b><span>10 Oct 2024 · 22:41</span></div><span class="ibtn ghost"><svg class="i"><use href="#i-more"/></svg></span></div><div style="flex:1;min-height:0;display:flex;align-items:center"><div class="vphoto ph-aurora" style="width:100%"></div></div><div class="fpos" style="padding:6px 18px 0"><b>October 2024</b><span>23 of 1,204</span></div><div class="film open scroll" style="padding:8px 18px 10px;justify-content:flex-start" data-tiles="shot notif portrait garden food snow aurora*C fire wedding city memoji indoor"></div><div class="vbar seven"><span class="act"><svg class="i"><use href="#i-heart"/></svg></span><span class="act"><svg class="i"><use href="#i-star"/></svg></span><span class="act"><svg class="i"><use href="#i-info"/></svg></span><span class="act"><svg class="i"><use href="#i-addalbum"/></svg></span><span class="act"><svg class="i"><use href="#i-bench"/></svg></span><span class="act"><svg class="i"><use href="#i-more"/></svg></span><span class="act"><svg class="i"><use href="#i-trash"/></svg></span><i class="home"></i></div></div></div>
+        <figcaption><b>Phone · open</b>One tap opens full thumbnails with the month and position. It scrolls sideways. About three seconds after the last touch it tucks back in, and picking a photo closes it at once.</figcaption>
+      </figure>
+    </div>
+  </section>
+
     <!-- ========== EMAILS ========== -->
   <section class="sec" id="emails">
     <div class="sec-head">
@@ -4032,7 +4079,7 @@ figure.shot.md { width: 540px; }
                 <div class="pic ph-aurora"><span class="livechip"><svg class="i"><use href="#i-live"/></svg>LIVE</span></div>
                 <span class="dv-arrow r"><svg class="i"><use href="#i-chev"/></svg></span>
               </div>
-              <div class="film" data-tiles="forest field tunnel aurora*C shot notif portrait garden food snow fire"></div>
+              <div class="fpos"><b>October 2024</b><span>23 of 1,204</span></div><div class="fbar"><i style="left:38%"></i></div><div class="film scroll" data-tiles="forest field tunnel aurora*C shot notif portrait garden food snow fire wedding city memoji indoor notes rocks"></div>
             </div>
             <aside class="dv-info">
               <div class="irow"><b>Thursday, 10 October 2024</b><span>22:41 · IMG_1073.HEIC · 3.1 MB</span></div>
