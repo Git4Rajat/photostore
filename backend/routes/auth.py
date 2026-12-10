@@ -194,6 +194,7 @@ def auth_forgot():
 
 def _send_reset_link(email_in):
     if not app.email_utils.is_configured() or app.library_store is None:
+        app.app.logger.warning('Password reset requested but email is not configured; nothing sent.')
         return
     account = app.library_store.get_user_by_email(email_in)
     if not account and email_in == app.library_utils.normalize_email(app.OWNER_EMAIL):
@@ -201,11 +202,13 @@ def _send_reset_link(email_in):
         app.retry_owner_bootstrap()
         account = app.library_store.get_user_by_email(email_in)
     if not account:
+        app.app.logger.info('Password reset requested for an address with no account; nothing sent.')
         return
     account_id = str(account.get('RowKey'))
     # Throttle the unauthenticated send path (per account) so it can't be used to
     # email-bomb a user or burn ACS email quota.
     if not app.library_store.reset_email_allowed(account_id):
+        app.app.logger.info('Password reset email throttled for account %s; nothing sent.', account_id)
         return
     try:
         raw_token = app.library_store.create_reset_token(account_id, ttl_seconds=3600)
@@ -213,7 +216,7 @@ def _send_reset_link(email_in):
         reset_url = f'{base}/reset-password?token={raw_token}'
         app.email_utils.send_password_reset_email(str(account.get('email') or email_in), reset_url)
     except Exception as exc:
-        app.app.logger.warning('Password reset email failed: %s', exc)
+        app.app.logger.error('Password reset email failed: %s: %s', type(exc).__name__, exc)
 
 @auth_bp.route('/auth/reset', methods=['POST'])
 @auth_bp.route('/api/auth/reset', methods=['POST'])

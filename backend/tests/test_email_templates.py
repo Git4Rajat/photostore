@@ -139,3 +139,23 @@ def test_email_addresses_are_not_shown_as_addresses():
     assert '@' not in b['subject'] and '@' not in b['html'].split('</style>')[1] and '@' not in b['plainText']
     assert b['subject'] == 'Rajat verma57 invited you to Lib'
     assert eu._display_name('Rajat') == 'Rajat'
+
+
+def test_send_failure_is_logged_with_sender_and_reraised(monkeypatch, caplog):
+    import logging
+    import pytest
+    import email_utils
+
+    monkeypatch.setenv('ACS_CONNECTION_STRING', 'endpoint=https://x/;accesskey=k')
+    monkeypatch.setenv('ACS_SENDER_ADDRESS', 'DoNotReply@example.com')
+
+    class Boom:
+        def begin_send(self, message):
+            raise RuntimeError('SenderNotLinked')
+
+    monkeypatch.setattr(email_utils, '_build_client', lambda: Boom())
+    with caplog.at_level(logging.ERROR, logger='email_utils'):
+        with pytest.raises(RuntimeError):
+            email_utils.send_password_reset_email('a@b.com', 'https://x/reset')
+    assert 'DoNotReply@example.com' in caplog.text
+    assert 'SenderNotLinked' in caplog.text
