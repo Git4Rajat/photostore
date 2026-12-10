@@ -21,9 +21,9 @@ const heading = (job: TrackedJob): string => {
 
 const detail = (job: TrackedJob): string => {
     const view = job.view;
-    if (!view) return 'Queued. Waiting for other work.';
+    if (!view) return 'Waiting for other work.';
     if (isSettled(view.status)) return view.message || '';
-    return view.status === 'queued' ? 'Queued. Waiting for other work.' : '';
+    return view.status === 'queued' ? 'Waiting for other work.' : '';
 };
 
 const JobRow: React.FC<{ job: TrackedJob }> = ({ job }) => {

@@ -4382,11 +4382,15 @@ _JOB_ACTIVE_WORDING = {
 }
 
 
+_SMART_ALBUM_RULE_WORDING = {
+    'location': 'by location', 'recent': 'recent photos by place and clothing', 'recent-upload': 'by recent upload',
+    'person': 'by person', 'event-window': 'by event/time', 'tag-object': 'by tag/object',
+}
+
+
 def _job_active_text(job_type: str, status: str, row: Dict) -> str:
-    """Wording for a job that is not finished; empty once it ends."""
-    if status == job_contract.QUEUED:
-        return 'Queued. Waiting for other work.'
-    if status != job_contract.RUNNING:
+    """Wording for a job that is not finished (what it is, queued or running); empty once it ends."""
+    if status not in (job_contract.QUEUED, job_contract.RUNNING):
         return ''
     wording_key = str(row.get('queueType') or '') if job_type == 'clustering' else job_type
     verb, noun = _JOB_ACTIVE_WORDING.get(wording_key, ('', ''))
@@ -4395,6 +4399,10 @@ def _job_active_text(job_type: str, status: str, row: Dict) -> str:
     fields = job_contract.contract_fields(row)
     total = fields['totalItems']
     text = f"{verb} {total} {noun}{'' if total == 1 else 's'}…" if total and noun else f'{verb}…'
+    if job_type == 'smart_album_create' and _SMART_ALBUM_RULE_WORDING.get(str(row.get('rule') or '')):
+        text = f"{verb}: {_SMART_ALBUM_RULE_WORDING[str(row.get('rule'))]}…"
+    if status == job_contract.QUEUED:
+        return text
     return f"{text} {fields['percent']}%" if fields['percent'] is not None else text
 
 

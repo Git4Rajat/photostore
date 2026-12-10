@@ -55,8 +55,10 @@ def test_view_carries_contract_fields_and_active_text():
     assert view['failedItems'] == 0 and view['errorCode'] is None
 
 
-def test_queued_view_says_it_waits():
-    assert app._humanize_job(_row('j1', 'queued'))['activeText'] == 'Queued. Waiting for other work.'
+def test_queued_view_says_what_is_queued():
+    assert app._humanize_job(_row('j1', 'queued'))['activeText'] == 'Deleting…'
+    row = _row('smart_album_create', 'queued', rule='recent')
+    assert app._humanize_job(row)['activeText'] == 'Creating a smart album: recent photos by place and clothing…'
 
 
 def test_finished_view_has_no_active_text():

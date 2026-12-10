@@ -73,7 +73,7 @@ def test_clustering_row_without_queue_type_says_working():
 
 def test_clustering_job_that_waits_says_queued():
     view = app._humanize_job(_row('clustering', 'queued', queueType='people_recluster'))
-    assert view['activeText'] == 'Queued. Waiting for other work.'
+    assert view['activeText'] == 'Sorting faces again…'
 
 
 def test_clustering_jobs_store_their_queue_type(monkeypatch):
