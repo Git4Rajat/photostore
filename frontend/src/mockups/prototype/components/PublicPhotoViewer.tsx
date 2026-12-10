@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { DownloadGlyph as DownloadIcon } from './RedesignIcons';
-import ViewerShell from './ViewerShell';
+import ViewerShell, { type ViewerPeek } from './ViewerShell';
 import { isVideoFilename } from '../../../utils/photoDisplay';
 import { resolveApiUrl } from '../../../services/apiClient';
 import { showToast } from '../../../services/toast';
@@ -70,10 +70,22 @@ const PublicPhotoViewer: React.FC<{
         }
     }, [photo]);
 
+    // What slides in beside the photo during a swipe: the neighbour's preview, turned as it is turned.
+    const peek = useMemo(() => {
+        const of = (p?: PublicViewerPhoto): ViewerPeek | null => {
+            const src = p && resolveSrc(isVideoFilename(p.filename) ? p.thumbnailUrl : (p.previewUrl || p.thumbnailUrl || p.url));
+            if (!p || !src) return null;
+            const rot = (((p.rotation || 0) % 360) + 360) % 360;
+            return { src, style: rot ? { transform: `rotate(${rot}deg)` } : undefined };
+        };
+        return { prev: of(photos[index - 1]), next: of(photos[index + 1]) };
+    }, [photos, index]);
+
     if (!photo) return null;
 
     return (
         <ViewerShell
+            peek={peek}
             photoKey={photo.filename}
             filename={photo.filename}
             title={photo.filename}

@@ -16,7 +16,7 @@ import { confirmDeleteItems } from './confirmDelete';
 import ViewerShell from './ViewerShell';
 import { useStore, isVideoFilename } from '../store';
 import { useReadOnly } from '../readOnlyState';
-import { useMainMedia, useVideoSource, downloadPhoto, fetchPhotoMetadata, preloadMediaAccessUrls, useLiveClipSource, downloadLivePhoto } from '../media';
+import { useMainMedia, useVideoSource, usePhotoThumbnails, tileImage, downloadPhoto, fetchPhotoMetadata, preloadMediaAccessUrls, useLiveClipSource, downloadLivePhoto } from '../media';
 import type { PhotoMetadata } from '../media';
 import { captureWallClock } from '../../../utils/captureDate';
 import SetDateMenu from './SetDateMenu';
@@ -139,6 +139,15 @@ const PhotoViewer: React.FC = () => {
         return () => { active = false; };
     }, [photo, meta]);
 
+    // Neighbour thumbnails (already on screen in the grid) slide in beside the photo during a swipe.
+    const prevPhoto = live[index - 1];
+    const nextPhoto = live[index + 1];
+    const peekThumbs = usePhotoThumbnails([prevPhoto, nextPhoto].filter((p): p is NonNullable<typeof p> => Boolean(p)));
+    const peek = useMemo(() => {
+        const of = (p?: typeof prevPhoto) => (p ? tileImage(p, peekThumbs[p.filename]) : null);
+        return { prev: of(prevPhoto), next: of(nextPhoto) };
+    }, [prevPhoto, nextPhoto, peekThumbs]);
+
     const media = useMainMedia(photo && isVideoFilename(photo.filename) ? null : photo, fullRes);
     const video = useVideoSource(photo);
     const liveSrc = useLiveClipSource(photo && !isVideoFilename(photo.filename) ? photo.liveClip : undefined);
@@ -175,6 +184,7 @@ const PhotoViewer: React.FC = () => {
 
     return (
         <ViewerShell
+            peek={peek}
             photoKey={photo.id}
             filename={photo.filename}
             title={title}
