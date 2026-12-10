@@ -99,6 +99,9 @@ param writeBehindEnabled bool = true
 @description('Most photos one merged write-behind apply may hold (WRITE_BEHIND_COALESCE_MAX_NAMES). Quick edits of the same kind that wait behind a running one are applied together. 0 turns merging off. Keep it under 500, where a request goes to the job queue instead.')
 @minValue(0)
 param writeBehindCoalesceMaxNames int = 400
+@description('Seconds a library cleanup or purge-fence claim lasts without renewal (LIBRARY_CLAIM_LEASE_SECONDS). A running holder renews it. If a replica dies mid-cleanup, the next purge waits at most this long (it used to be a fixed 600).')
+@minValue(60)
+param libraryClaimLeaseSeconds int = 180
 @description('Minutes a QUEUED job may wait before it is shown as failed (QUEUED_JOB_STALE_MINUTES). A running job still fails after 15 minutes without progress.')
 @minValue(15)
 param queuedJobStaleMinutes int = 180
@@ -679,6 +682,7 @@ var backendEnv = [
   { name: 'WRITE_BEHIND_ENABLED', value: writeBehindEnabled ? 'true' : 'false' }
   { name: 'WRITE_BEHIND_COALESCE_MAX_NAMES', value: string(writeBehindCoalesceMaxNames) }
   { name: 'QUEUED_JOB_STALE_MINUTES', value: string(queuedJobStaleMinutes) }
+  { name: 'LIBRARY_CLAIM_LEASE_SECONDS', value: string(libraryClaimLeaseSeconds) }
   { name: 'CORE_LANE_ENABLED', value: coreLaneEnabled ? 'true' : 'false' }
   { name: 'WAVE_COALESCE_HOLD_SECONDS', value: string(waveCoalesceHoldSeconds) }
   { name: 'WAVE_COALESCE_MAX_FILES', value: string(waveCoalesceMaxFiles) }

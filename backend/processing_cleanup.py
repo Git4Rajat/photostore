@@ -8,6 +8,7 @@ retain shared artifacts and unfinished-wave inputs. Physical deletes are bounded
 and retryable through the existing library-operations queue.
 """
 import json
+import os
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -272,6 +273,24 @@ def _all_pages(store,prefix):
         after=rows[-1]['RowKey']
 
 
+# How long a library claim (policy gcOwner/gcUntil) lasts without being renewed. A holder renews it while
+# it works (check() below), so the lease only has to outlive a gap between two checks. A holder that dies
+# (replica scaled in, OOM kill) leaves the claim behind; with the old fixed 600 s lease the next purge
+# waited ten minutes for it.
+CLAIM_LEASE_SECONDS=float(os.getenv('LIBRARY_CLAIM_LEASE_SECONDS','180'))
+
+
+def _claim_held(store,owner,**commit_flags):
+    """True while ``owner`` still holds the library claim; pushes the lease out once less than half is left."""
+    def renew():
+        policy=store._required('policy')
+        if policy.get('gcOwner')!=owner or policy.get('gcUntil',0)<=store.clock():return False
+        if policy['gcUntil']-store.clock()<CLAIM_LEASE_SECONDS/2:
+            store._commit(store._get('control'),[store._change(policy,dict(policy,gcUntil=store.clock()+CLAIM_LEASE_SECONDS))],**commit_flags)
+        return True
+    return store._retry(renew)
+
+
 def fence_photo_deletion(table,metadata,library,filenames):
     """Keep a retryable metadata tombstone until strict face/blob deletion succeeds.
     Frozen assignment/index work must finish before deleting its live inputs.
@@ -284,11 +303,10 @@ def fence_photo_deletion(table,metadata,library,filenames):
         policy=store._required('policy');control=store._get('control')
         if policy.get('cleanupState') or policy.get('gcUntil',0)>store.clock():
             raise Conflict('Library cleanup is already claimed')
-        store._commit(control,[store._change(policy,dict(policy,gcOwner=owner,gcUntil=store.clock()+600))],maintenance=True)
+        store._commit(control,[store._change(policy,dict(policy,gcOwner=owner,gcUntil=store.clock()+CLAIM_LEASE_SECONDS))],maintenance=True)
     store._retry(acquire)
     def check():
-        policy=store._required('policy')
-        if policy.get('gcOwner')!=owner or policy.get('gcUntil',0)<=store.clock():
+        if not _claim_held(store,owner,maintenance=True):
             raise Conflict('Deletion preparation lease expired; retry')
     try:
         _fence_photo_deletion(store,metadata,filenames,check)
@@ -489,12 +507,11 @@ def collect_library_artifacts(table,storage,metadata,library,*,limit=50,purge=Fa
         policy=store._required('policy');control=store._get('control')
         if policy.get('gcUntil',0)>store.clock():raise Conflict('Artifact cleanup already claimed')
         requested[0]=policy.get('gcRequestId')
-        store._commit(control,[store._change(policy,dict(policy,gcOwner=owner,gcUntil=store.clock()+600))],advance=False,maintenance=True)
+        store._commit(control,[store._change(policy,dict(policy,gcOwner=owner,gcUntil=store.clock()+CLAIM_LEASE_SECONDS))],advance=False,maintenance=True)
     store._retry(acquire)
     def check():
         lease_check()
-        policy=store._required('policy')
-        if policy.get('gcOwner')!=owner or policy.get('gcUntil',0)<=store.clock():
+        if not _claim_held(store,owner,advance=False,maintenance=True):
             raise Conflict('Artifact cleanup ownership expired')
     try:
         query="PartitionKey eq '"+library.replace("'","''")+"'"
@@ -507,6 +524,7 @@ def collect_library_artifacts(table,storage,metadata,library,*,limit=50,purge=Fa
         from wave_settlement import verified
         for wave in _all_pages(store,'wave!'):
             if wave['state'] in ('complete','cancelled'):continue
+            check()
             for member in _all_pages(store,f'e!{wave["waveId"]}!m!'):
                 if _member_protects_source(store,member,verified):
                     protected_sources.add((member['photoId'],member['processingRevision']))
