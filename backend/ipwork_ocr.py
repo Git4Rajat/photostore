@@ -295,14 +295,14 @@ class _OcrPool:
 
 _POOL = _OcrPool(max(1, int(os.getenv('IPWORKER_CONCURRENCY', '1'))) + 2)
 
-def _downscaled_copy(image, max_side=None):
+def _downscaled_copy(image, max_side=None, resample=Image.Resampling.LANCZOS, reducing_gap=None):
     """Independent smaller copy, or None when the image is already small."""
     max_side = OCR_RETRY_MAX_SIDE if max_side is None else max_side
     try:
         longest = max(image.size)
         if max_side <= 0 or longest <= max_side: return None
         scale = max_side / longest
-        return image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.Resampling.LANCZOS)
+        return image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), resample, reducing_gap=reducing_gap)
     except Exception:
         return None  # The timed-out job may have released its image first.
 
@@ -388,7 +388,10 @@ def process_ocr(user_id: str, filename: str, image_bytes: bytes) -> Optional[Dic
     # shared with the native call, so closing it early cannot race a hang.
     first_image, first_close, first_side = image, close_image, None
     if OCR_DOWNSCALE_ENABLED:
-        capped = _downscaled_copy(image, OCR_FIRST_ATTEMPT_MAX_SIDE)
+        # BILINEAR with reducing_gap costs about half of LANCZOS for the same
+        # OCR recall in the local comparison (see the PR); the already-decoded
+        # image is resized in place, nothing is decoded a second time.
+        capped = _downscaled_copy(image, OCR_FIRST_ATTEMPT_MAX_SIDE, Image.Resampling.BILINEAR, 2.0)
         if capped is not None:
             first_image, first_close, first_side = capped, capped.close, max(capped.size)
             metrics.add(ocr_downscaled_inputs=1)
