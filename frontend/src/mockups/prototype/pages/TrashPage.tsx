@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Undo2 as ArrowUturnLeftIcon } from 'lucide-react';
 import { TrashGlyph as TrashIcon } from '../components/RedesignIcons';
 import { useStore } from '../store';
-import { tileImage, usePhotoThumbnails } from '../media';
+import { fallbackThumbnailSource, tileImage, usePhotoThumbnails } from '../media';
 import { TileThumbnail } from '../components/PhotoGrid';
 import { confirmDialog } from '../../../components/shared/dialogs';
 
@@ -94,7 +94,7 @@ const TrashPage: React.FC = () => {
                         return (
                         <div key={t.photo.id} className={`pt-tile pt-trash-tile mock-swatch ${t.photo.swatch}`}>
                             {image && (
-                                <TileThumbnail key={image.src} src={image.src} alt={t.photo.filename} style={image.style} />
+                                <TileThumbnail key={image.src} src={image.src} alt={t.photo.filename} style={image.style} fallbackSrc={fallbackThumbnailSource(t.photo)} />
                             )}
                             <div className="pt-trash-actions">
                                 <button type="button" title="Restore" aria-label="Restore" onClick={() => restorePhotos([t.photo.id])}><ArrowUturnLeftIcon /></button>

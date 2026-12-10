@@ -105,7 +105,7 @@ export function usePhotoThumbnails(photos: Photo[]): Record<string, string> {
 
 export type { TileImage } from '../../utils/tileImage';
 
-interface RecoveringImage { forSrc: string; forSrcSet?: string; src: string; srcSet?: string; retried: boolean; pending: boolean; broken: boolean }
+interface RecoveringImage { forSrc: string; forSrcSet?: string; src: string; srcSet?: string; retried: boolean; pending: boolean; broken: boolean; fellBack?: boolean }
 
 /**
  * A tile image that survives its media token expiring. On the first load error
@@ -114,25 +114,38 @@ interface RecoveringImage { forSrc: string; forSrcSet?: string; src: string; src
  * current signature (a thumbnail not made yet), is given up as broken. Hidden
  * while it retries so no broken-image icon flashes.
  */
-export function useRecoveringImage(src: string, srcSet?: string) {
+export function useRecoveringImage(src: string, srcSet?: string, fallbackSrc?: string) {
     const [state, setState] = useState<RecoveringImage>({ forSrc: src, forSrcSet: srcSet, src, srcSet, retried: false, pending: false, broken: false });
     // New inputs (another photo, or a URL that is ready now) start over.
     const current = state.forSrc === src && state.forSrcSet === srcSet
         ? state
         : { forSrc: src, forSrcSet: srcSet, src, srcSet, retried: false, pending: false, broken: false };
+    // The photo list's own thumbnail link is tried last. The sort index can name a legacy
+    // blob that was never written (a row built before the derivative existed), so a link
+    // built from it 404s even with a fresh token while this one works.
+    const canFallBack = (from: RecoveringImage) => Boolean(fallbackSrc) && !from.fellBack && fallbackSrc !== from.src;
+    const fallBack = (from: RecoveringImage): RecoveringImage => ({ ...from, src: fallbackSrc as string, srcSet: undefined, retried: true, pending: false, broken: false, fellBack: true });
     const onError = () => {
         if (current.retried) {
-            setState({ ...current, pending: false, broken: true });
+            setState(canFallBack(current) ? fallBack(current) : { ...current, pending: false, broken: true });
             return;
         }
         setState({ ...current, retried: true, pending: true });
         void resignMediaUrls(current.src, current.srcSet).then((next) => {
-            setState((prev) => (prev.forSrc !== current.forSrc || prev.forSrcSet !== current.forSrcSet ? prev
-                : next ? { ...prev, ...next, pending: false } : { ...prev, pending: false, broken: true }));
+            setState((prev) => {
+                if (prev.forSrc !== current.forSrc || prev.forSrcSet !== current.forSrcSet) return prev;
+                if (next) return { ...prev, ...next, pending: false };
+                return canFallBack(prev) ? fallBack(prev) : { ...prev, pending: false, broken: true };
+            });
         });
     };
     return { src: current.src, srcSet: current.srcSet, pending: current.pending, broken: current.broken, onError };
 }
+
+/** The photo list's own (per-photo signed) thumbnail link, used when the index-built link fails. */
+export const fallbackThumbnailSource = (photo: Photo): string | undefined => (
+    photo.thumbnailUrl && isHttpUrl(photo.thumbnailUrl) ? photo.thumbnailUrl : undefined
+);
 
 /** The tile image for an app photo: its thumbnail, turned as the user rotated it (see composeTileImage). */
 export const tileImage = (photo: Photo, thumbSrc: string | undefined): TileImage | null => composeTileImage(
