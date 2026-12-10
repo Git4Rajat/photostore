@@ -269,7 +269,7 @@ def _group_view(candidates):
     return {c['name']: sorted(c['filenames']) for c in candidates}
 
 
-@pytest.mark.parametrize('rule', ['recent-upload', 'event-window', 'location', 'person', 'tag-object'])
+@pytest.mark.parametrize('rule', ['recent-upload', 'recent', 'event-window', 'location', 'person', 'tag-object'])
 def test_smart_album_groups_from_the_database_match_the_table_scan(tmp_path, monkeypatch, rule):
     rows = [
         {'RowKey': 'a.jpg', 'locationCity': 'Paris', 'locationCountry': 'France', 'uploadDate': '2020-05-01T10:00:00+00:00',

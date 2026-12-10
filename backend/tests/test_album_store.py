@@ -269,3 +269,20 @@ def test_autocreate_restores_members_of_an_existing_album_that_opens_empty(monke
         albums.create_smart_album_now('u1', 'recent-upload')
     assert saved and album_store.members_intact(broken, names)
     assert album_store.page(broken, 0, 5)[0] == names[:5]
+
+
+def test_recent_smart_album_groups_newest_first_by_location_and_clothing(monkeypatch):
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(app, '_smart_album_recent_cutoff', lambda: now - timedelta(days=30))
+    day = lambda n: (now - timedelta(days=n)).isoformat()
+    rows = [
+        {'RowKey': 'old.jpg', 'uploadDate': day(90), 'locationCity': 'Paris', 'locationCountry': 'France', 'tags': '["jacket"]'},
+        {'RowKey': 'a.jpg', 'uploadDate': day(5), 'locationCity': 'Paris', 'locationCountry': 'France', 'tags': '["jacket", "dog"]'},
+        {'RowKey': 'b.jpg', 'uploadDate': day(2), 'locationCity': 'Paris', 'locationCountry': 'France', 'tags': '["jacket"]'},
+        {'RowKey': 'c.jpg', 'uploadDate': day(1), 'tags': '["dog"]'},       # no place, no clothing: in no group
+    ]
+    groups = {g['name'].split(' (')[0]: g for g in app._smart_album_candidates('u', 'recent', rows)}
+    assert set(groups) == {'Recent location: Paris, France', 'Recent clothing: Jacket'}
+    assert groups['Recent clothing: Jacket']['filenames'] == ['b.jpg', 'a.jpg']
+    assert groups['Recent location: Paris, France']['filenames'] == ['b.jpg', 'a.jpg']
