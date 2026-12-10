@@ -19,6 +19,7 @@ waits (bounded) for its queued work first, so a refresh right after an edit read
 """
 import atexit
 import collections
+import json
 import logging
 import os
 import threading
@@ -33,14 +34,42 @@ WORKERS = max(1, int(os.getenv('WRITE_BEHIND_WORKERS', '4')))
 PER_LIBRARY_CAP = max(1, int(os.getenv('WRITE_BEHIND_MAX_PENDING', '200')))
 BARRIER_SECONDS = max(0.0, float(os.getenv('WRITE_BEHIND_BARRIER_SECONDS', '1.5')))
 DRAIN_SECONDS = max(0.0, float(os.getenv('WRITE_BEHIND_DRAIN_SECONDS', '20')))
+# Waiting edits of one kind (same route, same rating or date) are merged into one apply, up to this many photos.
+# A fixed cost of 1-2 s paid once per edit made 45 quick deletes of 25 photos take 95 s; merged, they run as a few
+# larger applies. Kept under BULK_MUTATION_ASYNC_THRESHOLD (500), where a request goes to the job queue instead.
+COALESCE_MAX_NAMES = max(0, int(os.getenv('WRITE_BEHIND_COALESCE_MAX_NAMES', '400')))
 REPLAY_ENVIRON_KEY = 'photostore.write_behind_replay'
 _FAILURES_KEPT = 50
+# Edits that carry a photo list and whose order against each other does not matter while they wait.
+COALESCED_OPS = frozenset({'delete', 'rate', 'set-date'})
 # Status polls and housekeeping never read what an edit changes, so they never wait for one.
 _NO_BARRIER_PREFIXES = (
     '/api/library/mine', '/api/photos/index-status', '/api/processing', '/api/activity',
     '/api/upload-sessions', '/api/perf', '/api/system/perf', '/api/write-behind', '/api/index-events',
     '/api/tools/reconcile', '/api/auth',
 )
+
+
+class MergeableJob:
+    """A queued replay whose photo list can grow while it waits. ``merge_key`` names what must match (route and
+    every field except ``filenames``); ``names`` is the photo list the replay sends."""
+
+    def __init__(self, run: Callable[[bytes], None], data: dict, merge_key: str, names: List[str]):
+        self._run = run
+        self.data = data
+        self.merge_key = merge_key
+        self.names = list(dict.fromkeys(names))
+        self.merged = 1
+
+    def absorb(self, names: List[str]) -> None:
+        self.names = list(dict.fromkeys([*self.names, *names]))
+        self.merged += 1
+
+    def body(self) -> bytes:
+        return json.dumps({**self.data, 'filenames': self.names}).encode()
+
+    def __call__(self) -> None:
+        self._run(self.body(), self.merged)
 
 
 class WriteBehindQueue:
@@ -74,6 +103,14 @@ class WriteBehindQueue:
             if self._stopping:
                 return False
             queue = self._pending.setdefault(key, collections.deque())
+            last = queue[-1] if queue else None
+            merge_key = getattr(job, 'merge_key', None)
+            if (merge_key and COALESCE_MAX_NAMES and isinstance(last, MergeableJob) and last.merge_key == merge_key
+                    and len(set(last.names) | set(job.names)) <= COALESCE_MAX_NAMES):
+                # Only the newest waiting job can take it, so edits still apply in arrival order, and a job
+                # that has started was already taken off this line.
+                last.absorb(job.names)
+                return True
             if len(queue) >= PER_LIBRARY_CAP:
                 return False
             queue.append(job)
@@ -183,7 +220,8 @@ def _token_library(app_module) -> Optional[tuple]:
     return account, (str(payload.get('lib') or account).strip() or account)
 
 
-def _replay(app_module, key: str, label: str, method: str, path: str, body: bytes, headers: dict, environ: dict) -> None:
+def _replay(app_module, key: str, label: str, method: str, path: str, body: bytes, headers: dict, environ: dict,
+            merged: int = 1) -> None:
     started = time.perf_counter()
     try:
         with app_module.app.test_request_context(
@@ -198,8 +236,8 @@ def _replay(app_module, key: str, label: str, method: str, path: str, body: byte
         queue.record_failure(key, label, f'{type(exc).__name__}: {exc}')
         logger.exception('write-behind %s for %s crashed after acknowledgement', label, key)
         return
-    logger.info('write-behind applied op=%s library=%s ms=%d pending=%d', label, key,
-                round((time.perf_counter() - started) * 1000), queue.pending_count(key) - 1)
+    logger.info('write-behind applied op=%s library=%s ms=%d pending=%d merged=%d', label, key,
+                round((time.perf_counter() - started) * 1000), queue.pending_count(key) - 1, merged)
 
 
 def accept(app_module, label: str, response_body: dict, status: int = 200, environ: Optional[dict] = None):
@@ -216,7 +254,22 @@ def accept(app_module, label: str, response_body: dict, status: int = 200, envir
     headers = {'Authorization': request.headers.get('Authorization', ''),
                'Content-Type': request.headers.get('Content-Type', 'application/json')}
     path, method = request.path, request.method
-    if not queue.submit(key, lambda: _replay(app_module, key, label, method, path, body, headers, environ or {})):
+    job = None
+    if label in COALESCED_OPS:
+        try:
+            data = json.loads(body or b'{}')
+        except ValueError:
+            data = None
+        names = data.get('filenames') if isinstance(data, dict) else None
+        if isinstance(names, list) and names and all(isinstance(name, str) for name in names):
+            rest = {name: value for name, value in data.items() if name != 'filenames'}
+            job = MergeableJob(
+                lambda merged_body, merged: _replay(app_module, key, label, method, path, merged_body, headers,
+                                                    environ or {}, merged),
+                rest, json.dumps([label, path, rest], sort_keys=True), names)
+    if job is None:
+        job = lambda: _replay(app_module, key, label, method, path, body, headers, environ or {})
+    if not queue.submit(key, job):
         return None
     resp = app_module.jsonify({**response_body, 'queued': True})
     resp.status_code = status

@@ -188,3 +188,16 @@ def test_a_dead_job_failed_on_read_is_pushed(monkeypatch):
     row = {'PartitionKey': 'lib', 'RowKey': 'j', 'jobId': 'j', 'jobType': 'photo_soft_delete', 'status': 'running', 'updatedAt': old}
     assert app._expire_if_stale('lib', row) is True
     assert pushed == [('lib', 'j', 'failed')]
+
+
+def test_a_queued_job_waits_longer_than_a_running_job_before_it_counts_as_lost(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    calls = []
+    monkeypatch.setattr(app, '_upsert_job_status', lambda *a, **k: calls.append(a))
+    old = (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat()
+    queued = {'jobId': 'j1', 'status': 'queued', 'updatedAt': old, 'jobType': 'photo_hard_delete'}
+    running = dict(queued, jobId='j2', status='running')
+    assert app._expire_if_stale('lib', queued) is False
+    assert app._expire_if_stale('lib', running) is True
+    very_old = (datetime.now(timezone.utc) - timedelta(minutes=app.QUEUED_JOB_STALE_MINUTES + 5)).isoformat()
+    assert app._expire_if_stale('lib', dict(queued, updatedAt=very_old)) is True

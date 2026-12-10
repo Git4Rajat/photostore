@@ -451,6 +451,14 @@ def _intake_open(store):
     return bool(wave and wave.get('openSessions',0)>0)
 
 
+def _member_protects_source(store,member,verified):
+    """A wave member whose source must outlive cleanup: settled, or without a verifiable settlement proof.
+    A pending member has no proof, so it is protected without a storage read (a large unfinished wave used to
+    cost one read per member, thousands per cleanup, while the cleanup held the library claim)."""
+    if member['outcome'] in ('settled','pending'):return True
+    return not verified(store,member)
+
+
 def collect_library_artifacts(table,storage,metadata,library,*,limit=50,purge=False,lease_check=lambda:None):
     """Full reference survey, bounded physical deletion. Retain unfinished waves.
     Source claims are paused during this short GC; existing leases cause retry.
@@ -500,7 +508,7 @@ def collect_library_artifacts(table,storage,metadata,library,*,limit=50,purge=Fa
         for wave in _all_pages(store,'wave!'):
             if wave['state'] in ('complete','cancelled'):continue
             for member in _all_pages(store,f'e!{wave["waveId"]}!m!'):
-                if member['outcome']=='settled' or not verified(store,member):
+                if _member_protects_source(store,member,verified):
                     protected_sources.add((member['photoId'],member['processingRevision']))
         live={(row.get('anonymousImageId'),row.get('processingRevision')) for row in rows
               if row.get('processing_state')!='deleted'}

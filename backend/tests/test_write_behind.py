@@ -120,3 +120,85 @@ def test_label_acknowledged(client, monkeypatch):
     assert body['queued'] and body['name'] == 'Mum'
     assert write_behind.queue.wait_idle('lib1', 5)
     assert client.post('/api/persons/p1/label', json={'name': 5}, headers=H).status_code == 400
+
+
+def _mergeable(ran, rating, names):
+    data = {'rating': rating}
+    return write_behind.MergeableJob(lambda body, merged: ran.append((body, merged)), data,
+                                     'rate|' + str(rating), names)
+
+
+def test_waiting_edits_of_one_kind_merge_into_one_apply(monkeypatch):
+    monkeypatch.setattr(write_behind, 'COALESCE_MAX_NAMES', 400)
+    q = write_behind.WriteBehindQueue(workers=1)
+    gate, started, ran = threading.Event(), threading.Event(), []
+    assert q.submit('a', lambda: (started.set(), gate.wait(5)))
+    assert started.wait(5)                       # the line is now empty behind a running job
+    for i in range(3):
+        assert q.submit('a', _mergeable(ran, 4, [f'p{i}', 'shared']))
+    assert q.pending_count('a') == 2             # the running job and ONE merged job
+    gate.set()
+    assert q.wait_idle('a', 5)
+    assert len(ran) == 1
+    body, merged = ran[0]
+    assert merged == 3
+    import json
+    assert json.loads(body) == {'rating': 4, 'filenames': ['p0', 'shared', 'p1', 'p2']}
+
+
+def test_merge_keeps_arrival_order_and_respects_kind_and_cap(monkeypatch):
+    monkeypatch.setattr(write_behind, 'COALESCE_MAX_NAMES', 4)
+    q = write_behind.WriteBehindQueue(workers=1)
+    gate, started, ran = threading.Event(), threading.Event(), []
+    assert q.submit('a', lambda: (started.set(), gate.wait(5)))
+    assert started.wait(5)
+    assert q.submit('a', _mergeable(ran, 4, ['a1', 'a2']))
+    assert q.submit('a', _mergeable(ran, 0, ['b1']))          # another rating: its own job, after the first
+    assert q.submit('a', _mergeable(ran, 4, ['c1', 'c2']))    # last job is rating 0, so no merge across it
+    assert q.submit('a', _mergeable(ran, 4, ['c3', 'c4', 'c5']))  # would pass the cap of 4: separate job
+    assert q.pending_count('a') == 1 + 4
+    gate.set()
+    assert q.wait_idle('a', 5)
+    import json
+    assert [json.loads(b)['filenames'] for b, _ in ran] == [['a1', 'a2'], ['b1'], ['c1', 'c2'], ['c3', 'c4', 'c5']]
+
+
+def test_a_started_job_is_never_merged_into(monkeypatch):
+    monkeypatch.setattr(write_behind, 'COALESCE_MAX_NAMES', 400)
+    q = write_behind.WriteBehindQueue(workers=1)
+    gate, started, ran = threading.Event(), threading.Event(), []
+    first = write_behind.MergeableJob(lambda body, merged: (started.set(), gate.wait(5), ran.append((body, merged))),
+                                      {'rating': 4}, 'rate|4', ['x'])
+    assert q.submit('a', first)
+    assert started.wait(5)
+    assert q.submit('a', _mergeable(ran, 4, ['y']))           # first is running, so this waits separately
+    assert q.pending_count('a') == 2
+    gate.set()
+    assert q.wait_idle('a', 5)
+    assert [m for _, m in ran] == [1, 1]
+
+
+def test_quick_deletes_through_the_route_replay_as_one_merged_request(client, monkeypatch):
+    """Requests that arrive while a delete is applying wait as one job and replay with every name."""
+    seen = []
+    gate = threading.Event()
+
+    def soft_delete(user_id, names):
+        seen.append(list(names))
+        gate.wait(5)
+        return {'deleted': list(names), 'errors': []}
+
+    monkeypatch.setattr(app_module, '_require_user_id', lambda require_auth=False: ('lib1', None))
+    monkeypatch.setattr(app_module, '_soft_delete_photos_now', soft_delete)
+    first = client.post('/api/photos/delete', json={'filenames': ['a.jpg']}, headers=H)
+    assert first.status_code == 200
+    deadline = time.time() + 5
+    while not seen and time.time() < deadline:          # the first delete is now applying (held at the gate)
+        time.sleep(0.01)
+    for name in ('b.jpg', 'c.jpg', 'd.jpg'):
+        resp = client.post('/api/photos/delete', json={'filenames': [name]}, headers=H)
+        assert resp.status_code == 200 and resp.get_json()['queued'] is True
+        assert resp.get_json()['deleted'] == [name]       # each caller is told about its own photos
+    gate.set()
+    assert write_behind.queue.wait_idle('lib1', 5)
+    assert seen == [['a.jpg'], ['b.jpg', 'c.jpg', 'd.jpg']]

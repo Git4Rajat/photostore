@@ -4417,6 +4417,11 @@ def _expire_if_stale(user_id: str, row: Dict) -> bool:
     if job_type == INDEX_BUILD_JOB_TYPE:
         expirable = status == job_contract.RUNNING
         stale_minutes = INDEX_BUILD_STALE_MINUTES_BY_SCOPE.get(str(row.get('indexScope') or 'full'), 45)
+    if status == job_contract.QUEUED and job_type != INDEX_BUILD_JOB_TYPE:
+        # A queued job is waiting its turn, not stalled: 45 purges of 25 photos queued at once take a quarter of
+        # an hour, and the last ones were marked failed while still in line (then completed). Only a running
+        # job's row goes quiet when its worker dies.
+        stale_minutes = max(stale_minutes, QUEUED_JOB_STALE_MINUTES)
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=stale_minutes)).isoformat()
     if not (expirable and updated_at and updated_at < cutoff):
         return False
@@ -4639,6 +4644,7 @@ def _clustering_job_types() -> set:
 # enqueues. Without this, one orphaned job row would suppress all future
 # clustering for a user forever now that the de-dupe guard actually matches.
 CLUSTERING_ACTIVE_JOB_STALE_MINUTES = int(os.getenv('CLUSTERING_ACTIVE_JOB_STALE_MINUTES', '15'))
+QUEUED_JOB_STALE_MINUTES = int(os.getenv('QUEUED_JOB_STALE_MINUTES', '180'))
 
 # How often _handle_clustering_queue_payload refreshes a job row's updatedAt
 # while cluster_user_faces/_build_people_recluster_plan/etc. are still
@@ -17045,14 +17051,16 @@ def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bo
 
     _t0 = time.perf_counter()
     try:
-        known = storage_utils_module.get_face_ids_for_filenames(user_id, names, _load_rows)
+        known = storage_utils_module.get_face_ids_for_filenames(
+            user_id, names, lambda table, uid, keys: _load_rows(table, uid, keys, fast_table=FACE_BY_FILENAME_TABLE))
     except Exception:
         known = {}
     unknown = [name for name in names if known.get(name) is None]
     known.update(zip(unknown, _io_pool_map(_face_ids, unknown, workers=DELETE_IO_CONCURRENCY)))
     work = [(name, fid) for name in names for fid in known[name]]
     _t1 = time.perf_counter()
-    rows_by_id = {fid: row for fid, row, _ in _load_rows(face_table_client, user_id, [fid for _, fid in work])
+    rows_by_id = {fid: row for fid, row, _ in _load_rows(face_table_client, user_id, [fid for _, fid in work],
+                                                          fast_table=FACE_TABLE)
                   if row is not None}
     loaded = [(name, fid, str(rows_by_id[fid].get('personId') or '')) for name, fid in work
               if fid in rows_by_id and str(rows_by_id[fid].get('filename') or '') == name]

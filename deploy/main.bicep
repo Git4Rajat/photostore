@@ -86,6 +86,12 @@ param waveClusterBaselineShadowEnabled bool = true
 param waveClusterBaselineCarryForwardEnabled bool = true
 @description('Acknowledge merge, undo, delete, rate and set-date edits from memory and apply them in the background (WRITE_BEHIND_ENABLED; the code default stays off). Covers merge, undo, delete, rate, set-date, like and label. An edit accepted but not yet applied is lost if the replica is killed, and a failure after the acknowledgement is only logged. On by default in the template.')
 param writeBehindEnabled bool = true
+@description('Most photos one merged write-behind apply may hold (WRITE_BEHIND_COALESCE_MAX_NAMES). Quick edits of the same kind that wait behind a running one are applied together. 0 turns merging off. Keep it under 500, where a request goes to the job queue instead.')
+@minValue(0)
+param writeBehindCoalesceMaxNames int = 400
+@description('Minutes a QUEUED job may wait before it is shown as failed (QUEUED_JOB_STALE_MINUTES). A running job still fails after 15 minutes without progress.')
+@minValue(15)
+param queuedJobStaleMinutes int = 180
 @description('Send short queued jobs (restore, delete, rate, set-date, album add, within the 120 s job budget) to the core lane, a consumer thread inside core, instead of the cluster app (CORE_LANE_ENABLED; the code default stays off). On by default in the template. The consumer always runs and drains the queue, so switching this off strands nothing. See docs/job-size-policy.md.')
 param coreLaneEnabled bool = true
 @description('Seconds a closed upload intake stays open to the next selection of the chain, and how long Vision release waits for it (WAVE_COALESCE_HOLD_SECONDS). Several selections inside the hold share one wave, so cluster and index pay their per-wave setup once. 0 = one wave per closed intake. Default 90: matches the code default, so a template deploy changes nothing.')
@@ -217,6 +223,8 @@ module app 'resources.bicep' = {
     waveClusterBaselineShadowEnabled: waveClusterBaselineShadowEnabled
     waveClusterBaselineCarryForwardEnabled: waveClusterBaselineCarryForwardEnabled
     writeBehindEnabled: writeBehindEnabled
+    writeBehindCoalesceMaxNames: writeBehindCoalesceMaxNames
+    queuedJobStaleMinutes: queuedJobStaleMinutes
     coreLaneEnabled: coreLaneEnabled
     waveCoalesceHoldSeconds: waveCoalesceHoldSeconds
     waveCoalesceMaxFiles: waveCoalesceMaxFiles
