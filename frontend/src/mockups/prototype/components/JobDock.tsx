@@ -16,6 +16,8 @@ const isBad = (job: TrackedJob): boolean => job.view?.status === 'failed' || job
 const heading = (job: TrackedJob): string => {
     const view = job.view;
     if (view && isSettled(view.status)) return view.title || job.label;
+    // A queued job's activeText is only "Queued". The label names the work; the line under it says what is ahead.
+    if (view?.status === 'queued') return job.label && job.label !== view.activeText ? job.label : 'Queued';
     return view?.activeText || job.label;
 };
 
@@ -23,7 +25,7 @@ const detail = (job: TrackedJob): string => {
     const view = job.view;
     if (!view) return 'Queued. Waiting for other work.';
     if (isSettled(view.status)) return view.message || '';
-    return view.status === 'queued' ? 'Queued. Waiting for other work.' : '';
+    return view.status === 'queued' ? (view.waitingText || 'Queued. Waiting for other work.') : '';
 };
 
 const JobRow: React.FC<{ job: TrackedJob }> = ({ job }) => {
