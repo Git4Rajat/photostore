@@ -57,7 +57,7 @@ def test_view_carries_contract_fields_and_active_text():
 
 def test_queued_view_says_what_is_queued():
     assert app._humanize_job(_row('j1', 'queued'))['activeText'] == 'Deleting…'
-    row = _row('smart_album_create', 'queued', rule='recent')
+    row = _row('j2', 'queued', job_type='smart_album_create', rule='recent')
     assert app._humanize_job(row)['activeText'] == 'Creating a smart album: recent photos by place and clothing…'
 
 
