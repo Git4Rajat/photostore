@@ -152,8 +152,8 @@ param waveSourceCommit string = '3040bd747b19e1f84611ee40e5fe83ace9e95d67'
 param waveBootstrapPending bool = false
 @description('Have Vision encode a text vector of each photo description while processing (about 126 ms per photo). Off by default: search ranks on the image vector and the indexes rebuild any text vector they need.')
 param semanticTextEmbeddingEnabled bool = false
-@description('Serve gallery pages from each library database (tile rows) instead of one table read per photo. Off by default; settled photos only, and a photo changed on the serving replica in the last 10 minutes is read live. Libraries built before this release must rebuild their database first.')
-param galleryPagesFromDb bool = false
+@description('Serve gallery pages from each library database (tile rows) instead of one table read per photo. On by default; settled photos only, and a photo changed on the serving replica in the last 10 minutes is read live. Libraries built before this release must rebuild their database first.')
+param galleryPagesFromDb bool = true
 
 
 @description('Enable managed WebSocket index-ready notifications. Adds a Free-tier Web PubSub unit (20 concurrent connections, 20,000 messages/day); browsers beyond the cap, and any outage, fall back to polling.')
