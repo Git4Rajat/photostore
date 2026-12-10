@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RotateCcw as ArrowUturnLeftIcon, RotateCw as ArrowUturnRightIcon, ZoomOut as MagnifyingGlassMinusIcon, ZoomIn as MagnifyingGlassPlusIcon } from 'lucide-react';
+import { Heart, RotateCcw as ArrowUturnLeftIcon, RotateCw as ArrowUturnRightIcon, ZoomOut as MagnifyingGlassMinusIcon, ZoomIn as MagnifyingGlassPlusIcon } from 'lucide-react';
 import { BackGlyph as ChevronLeftIcon, ChevGlyph as ChevronRightIcon, DownloadGlyph as DownloadIcon } from './RedesignIcons';
 import { Spinner } from './bits';
 import { TurnedVideoControls } from './TurnedVideoControls';
@@ -62,8 +62,8 @@ export interface ViewerShellProps {
     onSwipeUpFromBottom?: () => void;
     /** Set while the info panel is open: a click or tap on the photo or video calls it instead of toggling the floating tools. */
     onDismissInfo?: () => void;
-    /** Double-tap (double-click) on an unzoomed photo calls this and shows a heart. While zoomed, double-tap still zooms out. */
-    onDoubleTapLike?: () => void;
+    /** Double-tap (double-click) on an unzoomed photo calls this and shows a heart, unless it returns false. While zoomed, double-tap still zooms out. */
+    onDoubleTapLike?: () => boolean | void;
     /** The bottom action bar's groups. */
     bar: React.ReactNode;
 }
@@ -551,7 +551,7 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
             {heart && (
                 // Over everything, at the tap, like Instagram's: pops in, holds a beat, floats up and fades.
                 <span key={heart.key} className="pt-viewer-heart" aria-hidden="true" style={{ left: heart.x, top: heart.y }}>
-                    <svg viewBox="0 0 24 24" width="110" height="110" fill="currentColor"><path d="M12 21s-7.5-4.6-9.6-9.2C1 8.6 2.9 5 6.4 5c2 0 3.5 1.1 4.3 2.4h2.6C14.1 6.1 15.6 5 17.6 5c3.5 0 5.4 3.6 4 6.8C19.5 16.4 12 21 12 21z"/></svg>
+                    <Heart size={110} fill="currentColor" strokeWidth={1.5} />
                 </span>
             )}
             <div className="pt-viewer-top">
@@ -621,8 +621,8 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                                 const last = lastClickRef.current;
                                 if (last && e.timeStamp - last.t < 350 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 40) {
                                     lastClickRef.current = null;
-                                    onDoubleTapLike();
-                                    setHeart((h) => ({ key: (h?.key ?? 0) + 1, x: e.clientX, y: e.clientY }));
+                                    // Returns false when it un-liked: no heart then, as on Instagram.
+                                    if (onDoubleTapLike() !== false) setHeart((h) => ({ key: (h?.key ?? 0) + 1, x: e.clientX, y: e.clientY }));
                                     return;
                                 }
                                 lastClickRef.current = { x: e.clientX, y: e.clientY, t: e.timeStamp };
