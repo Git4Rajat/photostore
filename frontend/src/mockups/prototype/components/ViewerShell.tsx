@@ -526,8 +526,9 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
 
     // Swipe sideways to step: the photo follows the finger (styled directly, like dragDown, so a
     // touchmove does not redraw the viewer). A committed swipe slides the photo off, steps, and the
-    // next photo slides in from the other side; a short one springs back. Not while zoomed, and with
-    // prefers-reduced-motion the photo does not move at all: a committed swipe just steps.
+    // next photo slides in from the other side; a short one springs back. Not while zoomed. With
+    // prefers-reduced-motion the photo still follows the finger (that is direct manipulation) but nothing
+    // animates: a committed swipe steps at once and a short one snaps back.
     const slideBusyRef = useRef(false);
     const slideEnterRef = useRef<{ dir: number; img: ViewerPeek | null } | null>(null);
     const peekRef = useRef(peek);
@@ -550,7 +551,8 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     const slideTo = (x: number, animate: boolean) => {
         const photo = photoRef.current;
         if (!photo) return;
-        const transition = animate ? `transform ${SLIDE_MS}ms ease-out` : 'none';
+        // Reduce Motion drops the animations (settling, sliding out and in), not the finger-following drag.
+        const transition = animate && !prefersReducedMotion() ? `transform ${SLIDE_MS}ms ease-out` : 'none';
         photo.style.transition = transition;
         photo.style.transform = x ? `translateX(${x}px)` : '';
         const w = stageWidth();
@@ -561,7 +563,7 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
         });
     };
     const commitStep = (dir: number) => {
-        if (prefersReducedMotion()) { onStepRef.current(dir); return; }
+        if (prefersReducedMotion()) { slideTo(0, false); onStepRef.current(dir); return; }
         const width = stageWidth();
         const img = (dir > 0 ? peekRef.current?.next : peekRef.current?.prev) ?? null;
         slideBusyRef.current = true;
@@ -700,7 +702,7 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                         const dy = e.touches[0].clientY - start.y;
                         start.axis = start.axis ?? lockAxis(dx, dy);
                         if (start.axis === 'x') {
-                            if (!prefersReducedMotion()) slideTo(dragOffset(dx, canStep(dx < 0 ? 1 : -1)), false);
+                            slideTo(dragOffset(dx, canStep(dx < 0 ? 1 : -1)), false);
                         } else if (start.axis === 'y') {
                             dragDown(dy > 0 ? dy : 0);
                         }

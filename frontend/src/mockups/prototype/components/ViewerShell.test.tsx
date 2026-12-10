@@ -430,15 +430,18 @@ describe('ViewerShell swipe between photos', () => {
         expect(onStep).not.toHaveBeenCalled();
     });
 
-    it('steps without moving the photo under prefers-reduced-motion', () => {
+    it('under prefers-reduced-motion still follows the finger and shows the neighbour, but never animates', () => {
         reduceMotion(true);
         const onStep = vi.fn();
-        render(<ViewerShell {...props({ onStep })} />);
+        render(<ViewerShell {...props({ index: 1, count: 3, onStep, peek: { prev: { src: 'https://x/p.jpg' }, next: { src: 'https://x/n.jpg' } } })} />);
         touch(stageEl(), 'touchStart', 300, 300);
         touch(stageEl(), 'touchMove', 200, 300);
-        expect(slide().style.transform).toBe('');
+        expect(slide().style.transform).toBe('translateX(-100px)');
+        expect(slide().style.transition).toBe('none');
+        expect(document.querySelector<HTMLElement>('.pt-viewer-peek.next')!.style.transform).toBe(`translateX(${-100 + window.innerWidth}px)`);
         touch(stageEl(), 'touchEnd', 100, 300);
-        expect(onStep).toHaveBeenCalledWith(1);
+        expect(onStep).toHaveBeenCalledWith(1); // at once, no slide-out timer
+        expect(slide().style.transform).toBe('');
     });
 
     it('draws the neighbours beside the photo while dragging, and keeps the one swiped in until the photo loads', async () => {
