@@ -157,3 +157,41 @@ def test_pending_members_are_protected_without_reading_a_settlement_proof():
     # a member with a real outcome still needs its proof, and keeps protection when the proof is missing
     assert _member_protects_source(store,dict(outcome='deleted',evidenceId='abc'),verified) is True
     assert reads==['settlement!abc']
+
+
+def test_a_claim_is_renewed_while_the_holder_works_and_lapses_when_it_dies():
+    import processing_cleanup
+    table,metadata,store,storage=world()
+    now=[1000.0];store.clock=lambda:now[0]
+    lease=processing_cleanup.CLAIM_LEASE_SECONDS
+    policy=store._required('policy')
+    store._commit(store._get('control'),[store._change(policy,dict(policy,gcOwner='me',gcUntil=now[0]+lease))],maintenance=True)
+    # Early in the lease nothing is written.
+    revision=store._required('policy').metadata['etag']
+    assert processing_cleanup._claim_held(store,'me',maintenance=True)
+    assert store._required('policy').metadata['etag']==revision
+    # Past half the lease the holder pushes it out again, so a long job keeps its claim.
+    now[0]+=lease*0.6
+    assert processing_cleanup._claim_held(store,'me',maintenance=True)
+    assert store._required('policy')['gcUntil']==now[0]+lease
+    # Another owner is never reported as holding it.
+    assert not processing_cleanup._claim_held(store,'someone-else',maintenance=True)
+    # A holder that stops renewing (replica killed) loses it after one lease, not ten minutes.
+    now[0]+=lease+1
+    assert not processing_cleanup._claim_held(store,'me',maintenance=True)
+    assert store._required('policy')['gcUntil']<=now[0]
+
+
+def test_the_fence_takes_a_short_lease_and_releases_it(monkeypatch):
+    import processing_cleanup
+    assert processing_cleanup.CLAIM_LEASE_SECONDS<=300
+    table,metadata,store,storage=world();source(metadata)
+    held=[]
+    real=processing_cleanup._fence_photo_deletion
+    def watch(store_,metadata_,filenames,check):
+        policy=store_._required('policy');held.append(policy['gcUntil']-store_.clock())
+        return real(store_,metadata_,filenames,check)
+    monkeypatch.setattr(processing_cleanup,'_fence_photo_deletion',watch)
+    fence_photo_deletion(table,metadata,'u',['photo.jpg'])
+    assert 0<held[0]<=processing_cleanup.CLAIM_LEASE_SECONDS
+    assert not store._required('policy').get('gcUntil')
