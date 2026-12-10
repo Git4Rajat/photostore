@@ -587,3 +587,10 @@ export async function downloadPhoto(photo: Photo): Promise<void> {
     }
     saveFromUrl(objectUrl, photo.filename, 5000);
 }
+
+/** Downloads a Live Photo as one zip holding the still and its motion clip under matching names. */
+export async function downloadLivePhoto(photo: Photo): Promise<void> {
+    const objectUrl = await fetchProtectedBlobUrl(`/api/photos/live-download/${encodeURIComponent(photo.filename)}`);
+    const stem = photo.filename.includes('.') ? photo.filename.slice(0, photo.filename.lastIndexOf('.')) : photo.filename;
+    saveFromUrl(objectUrl, `${stem}.zip`, 5000);
+}

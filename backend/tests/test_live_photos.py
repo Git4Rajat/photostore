@@ -119,3 +119,30 @@ def test_a_browser_read_photo_without_apples_identifier_is_not_a_clips_still():
     assert lp.choose_pairs(rows) == []
     rows[1]['processing_metadata'] = '{}'           # server EXIF never carries the identifier: time still decides
     assert lp.choose_pairs(rows) == [('IMG_5.MOV', 'IMG_5.HEIC')]
+
+
+def test_download_entries_share_the_stills_name():
+    assert lp.download_entry_names('IMG_1234.HEIC', 'IMG_1234 (2).MOV') == ('IMG_1234.HEIC', 'IMG_1234.MOV')
+    assert lp.download_entry_names('IMG_1234-1a2b3c4d.HEIC', 'IMG_1234.mp4') == ('IMG_1234-1a2b3c4d.HEIC', 'IMG_1234-1a2b3c4d.mp4')
+
+
+def test_live_photo_download_route_zips_still_and_clip(monkeypatch):
+    import io
+    import zipfile
+    import app
+
+    rows = {'IMG_1.HEIC': {'livePhotoClip': 'IMG_1.MOV'}, 'IMG_1.MOV': {'livePhotoOf': 'IMG_1.HEIC'}, 'plain.jpg': {}}
+    monkeypatch.setattr(app, '_require_user_id', lambda: ('u1', None))
+    monkeypatch.setattr(app, '_validate_media_filename', lambda n: n)
+    monkeypatch.setattr(app, '_get_metadata_entity', lambda user, name: rows.get(name))
+    monkeypatch.setattr(app, '_resolve_media_blob_name', lambda user, name, meta=None: 'blob-' + name)
+    monkeypatch.setattr(app, 'blob_service_client', object())
+    monkeypatch.setattr(app, 'download_media_bytes', lambda kind, blob: blob.encode())
+    client = app.app.test_client()
+
+    response = client.get('/api/photos/live-download/IMG_1.HEIC')
+    assert response.status_code == 200
+    assert 'IMG_1.zip' in response.headers['Content-Disposition']
+    archive = zipfile.ZipFile(io.BytesIO(response.data))
+    assert {n: archive.read(n) for n in archive.namelist()} == {'IMG_1.HEIC': b'blob-IMG_1.HEIC', 'IMG_1.MOV': b'blob-IMG_1.MOV'}
+    assert client.get('/api/photos/live-download/plain.jpg').status_code == 404

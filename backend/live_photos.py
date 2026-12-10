@@ -205,3 +205,11 @@ def choose_pairs(rows: Iterable[Dict]) -> List[Tuple[str, str]]:
         used_photos.add(photo_name)
         pairs.append((clip_name, photo_name))
     return pairs
+
+
+def download_entry_names(still: str, clip: str) -> Tuple[str, str]:
+    """Archive entry names for a Live Photo's two files: both take the still's name without its extension
+    (an upload collision suffix kept, so they match what the user sees) so a phone or computer pairs them."""
+    stem = still.rsplit('.', 1)[0] if '.' in still else still
+    clip_ext = clip.rsplit('.', 1)[-1] if '.' in clip else 'mov'
+    return still, f'{stem}.{clip_ext}'

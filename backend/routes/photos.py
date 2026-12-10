@@ -366,6 +366,49 @@ def proxy_image(filename: str):
         print(f"Unexpected error serving image for {safe_name}: {str(e)}", flush=True)
         return app.jsonify({'error': 'Failed to retrieve image'}), 503
 
+@photos_bp.route('/api/photos/live-download/<path:filename>', methods=['GET'])
+def download_live_photo(filename: str):
+    """A Live Photo as one zip: the still plus its motion clip under matching names. Same access rule as the
+    plain original download (the caller's own library; blocked while the library is stopped)."""
+    import io
+    import zipfile
+    import live_photos
+
+    user_id, error = app._require_user_id()
+    if error:
+        return error
+    safe_name = app._validate_media_filename(filename)
+    if not safe_name:
+        return app.jsonify({'error': 'Invalid filename'}), 400
+    metadata_entity = app._get_metadata_entity(user_id, safe_name)
+    if not metadata_entity:
+        return app.jsonify({'error': 'Not found'}), 404
+    clip_name = str(metadata_entity.get(live_photos.PHOTO_CLIP) or '')
+    if not clip_name:
+        return app.jsonify({'error': 'Not a Live Photo'}), 404
+    clip_entity = app._get_metadata_entity(user_id, clip_name)
+    if not clip_entity or not app.blob_service_client:
+        return app.jsonify({'error': 'Live Photo clip not found'}), 404
+
+    still_entry, clip_entry = live_photos.download_entry_names(safe_name, clip_name)
+    try:
+        buffer = io.BytesIO()
+        # Stored, not deflated: both files are already compressed. A clip is a few MB, so building it in memory is fine.
+        with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr(still_entry, app.download_media_bytes('image', app._resolve_media_blob_name(user_id, safe_name, metadata_entity)))
+            archive.writestr(clip_entry, app.download_media_bytes('image', app._resolve_media_blob_name(user_id, clip_name, clip_entity)))
+    except Exception as exc:
+        if app._is_missing_media_error(exc):
+            return app.jsonify({'error': 'File not found in storage'}), 404
+        app.app.logger.exception('Failed to build Live Photo download for %s', safe_name)
+        return app.jsonify({'error': 'Failed to retrieve Live Photo'}), 503
+    resp = app.Response(buffer.getvalue(), mimetype='application/zip')
+    stem = still_entry.rsplit('.', 1)[0]
+    resp.headers['Content-Disposition'] = f"attachment; filename*=UTF-8''{app._urlquote(stem + '.zip')}"
+    resp.headers['Cache-Control'] = 'private, no-store'
+    return resp
+
+
 @photos_bp.route('/api/photos/raw-full-preview/<path:filename>', methods=['GET'])
 def proxy_raw_full_preview(filename: str):
     """Serve the largest embedded RAW preview at native size for the lightbox's
