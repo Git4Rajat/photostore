@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { DownloadGlyph as DownloadIcon } from './RedesignIcons';
 import ViewerShell, { type ViewerPeek } from './ViewerShell';
+import type { ViewerStrip } from './ViewerFilmstrip';
 import { isVideoFilename } from '../../../utils/photoDisplay';
 import { resolveApiUrl } from '../../../services/apiClient';
 import { showToast } from '../../../services/toast';
@@ -81,11 +82,23 @@ const PublicPhotoViewer: React.FC<{
         return { prev: of(photos[index - 1]), next: of(photos[index + 1]) };
     }, [photos, index]);
 
+    // The filmstrip's tiles: the shared album's own thumbnails, turned as the photos are turned.
+    const strip = useMemo<ViewerStrip>(() => ({
+        thumb: (i) => {
+            const p = photos[i];
+            const src = p && resolveSrc(p.thumbnailUrl || (isVideoFilename(p.filename) ? '' : (p.previewUrl || p.url)));
+            if (!p || !src) return null;
+            const rot = (((p.rotation || 0) % 360) + 360) % 360;
+            return { src, style: rot ? { transform: `rotate(${rot}deg)` } : undefined };
+        },
+    }), [photos]);
+
     if (!photo) return null;
 
     return (
         <ViewerShell
             peek={peek}
+            strip={strip}
             photoKey={photo.filename}
             filename={photo.filename}
             title={photo.filename}
