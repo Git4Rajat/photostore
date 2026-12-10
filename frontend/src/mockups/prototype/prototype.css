@@ -1914,3 +1914,4 @@
 .pt-viewer-film.tucked .pt-film-tile { border-radius: 3px; opacity: 0.6; }
 .pt-viewer-film.tucked .pt-film-tile.cur { opacity: 1; box-shadow: 0 0 0 1.5px var(--viewer-accent); }
 @media (prefers-reduced-motion: reduce) { .pt-film-tile { transition: none; } }
+.pt-viewer-peek-blank { width: 100%; height: 100%; background: rgba(255,255,255,0.06); }

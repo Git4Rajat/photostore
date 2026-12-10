@@ -205,7 +205,7 @@ _JS = """
   function canStep(d) { return shown[shown.indexOf(current) + d] !== undefined; }
   function slide(x, ms) {
     var img = $('lbImg');
-    img.style.transition = ms ? 'translate ' + ms + 'ms ease-out' : 'none';
+    img.style.transition = ms && !calm ? 'translate ' + ms + 'ms ease-out' : 'none';
     img.style.translate = x ? x + 'px' : '';
   }
   $('lb').addEventListener('touchstart', function (e) {
@@ -217,7 +217,7 @@ _JS = """
     if (e.touches.length !== 1) { if (sw.a === 'x') slide(0, 200); sw = null; return; }
     var dx = e.touches[0].clientX - sw.x, dy = e.touches[0].clientY - sw.y;
     if (!sw.a && Math.max(Math.abs(dx), Math.abs(dy)) > 8) sw.a = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
-    if (sw.a === 'x' && !calm) slide(canStep(dx < 0 ? 1 : -1) ? dx : dx * 0.3, 0);
+    if (sw.a === 'x') slide(canStep(dx < 0 ? 1 : -1) ? dx : dx * 0.3, 0);
   }, { passive: true });
   function end(e) {
     var s = sw;

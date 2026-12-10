@@ -145,7 +145,9 @@ const PhotoViewer: React.FC = () => {
     // Neighbour thumbnails (already on screen in the grid) slide in beside the photo during a swipe.
     const prevPhoto = live[index - 1];
     const nextPhoto = live[index + 1];
-    const peekThumbs = usePhotoThumbnails([prevPhoto, nextPhoto].filter((p): p is NonNullable<typeof p> => Boolean(p)));
+    // Two each way are resolved ahead, so by the time a swipe starts the next neighbour's thumbnail is minted too.
+    const aheadPhotos = [live[index - 2], prevPhoto, nextPhoto, live[index + 2]].filter((p): p is NonNullable<typeof p> => Boolean(p));
+    const peekThumbs = usePhotoThumbnails(aheadPhotos);
     const peek = useMemo(() => {
         const of = (p?: typeof prevPhoto) => (p ? tileImage(p, peekThumbs[p.filename]) : null);
         return { prev: of(prevPhoto), next: of(nextPhoto) };
