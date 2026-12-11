@@ -12,11 +12,14 @@ from wave_policy import ROLES, PROTOCOL, CAPABILITIES, certify, capability_id
 from upload_waves import digest
 
 
-def deployment_contract(core, vision):
-    for image in (core, vision):
+def deployment_contract(core, vision, core_role=''):
+    """Role -> image. ``core`` is the backend image every non-Vision role shares; ``core_role`` is the optional
+    separate image for the core role alone (it defaults to ``core``, which keeps older releases' contracts)."""
+    core_role = core_role or core
+    for image in (core, vision, core_role):
         if not re.fullmatch(r'ghcr\.io/[a-z0-9_./-]+@sha256:[a-f0-9]{64}', image):
             raise ValueError('Wave bootstrap requires immutable GHCR image digests')
-    return {role: vision if role == 'vision' else core for role in ROLES}
+    return {role: vision if role == 'vision' else core_role if role == 'core' else core for role in ROLES}
 
 
 def seed(service, deployments, expected, allow_empty_libraries=False):
@@ -54,7 +57,8 @@ def auto_seed(service, env=os.environ):
     explicit UPLOAD_WAVE_CAPABILITY_ID must still match the images."""
     if env.get('UPLOAD_WAVE_AUTO_BOOTSTRAP') != 'true':
         return ''
-    deployments = deployment_contract(env.get('UPLOAD_WAVE_CORE_IMAGE', ''), env.get('UPLOAD_WAVE_VISION_IMAGE', ''))
+    deployments = deployment_contract(env.get('UPLOAD_WAVE_CORE_IMAGE', ''), env.get('UPLOAD_WAVE_VISION_IMAGE', ''),
+                                      env.get('UPLOAD_WAVE_CORE_ROLE_IMAGE', ''))
     expected = digest([PROTOCOL, deployments])
     if env.get('UPLOAD_WAVE_CAPABILITY_ID') not in (None, '', expected):
         raise ValueError('Template capability ID does not match its pinned images')
@@ -122,8 +126,10 @@ def main():
         raise RuntimeError('Bootstrap is only allowed in the explicit fresh-install job phase')
     if os.getenv('UPLOAD_WAVE_EXECUTION_ENABLED') != 'false' or os.getenv('UPLOAD_WAVE_NEW_LIBRARIES_ENABLED') != 'false':
         raise RuntimeError('Bootstrap requires execution and enrollment to remain disabled')
+    # The wave-recovery job runs the shared backend image, so its own identity is the backend image.
     core = os.environ['UPLOAD_WAVE_DEPLOYMENT_ID']
-    deployments = deployment_contract(core, os.environ['UPLOAD_WAVE_BOOTSTRAP_VISION_IMAGE'])
+    deployments = deployment_contract(core, os.environ['UPLOAD_WAVE_BOOTSTRAP_VISION_IMAGE'],
+                                      os.environ.get('UPLOAD_WAVE_BOOTSTRAP_CORE_ROLE_IMAGE', ''))
     service = TableServiceClient('https://' + os.environ['STORAGE_ACCOUNT_NAME'] + '.table.core.windows.net',
                                  credential=ManagedIdentityCredential())
     # Storage grants can propagate after the ARM role assignment finishes.

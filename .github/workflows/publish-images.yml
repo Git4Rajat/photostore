@@ -5,8 +5,9 @@ name: Publish public container images
 # the "Deploy to Azure" button / ARM + Bicep templates pull from, so a deployer
 # never has to build anything themselves.
 #
-# The cluster worker reuses the core image (it only differs by APP_ROLE=cluster),
-# so that's still just photostore-backend. The vision role (server-side OCR/face/
+# The cluster worker reuses the backend image (it only differs by APP_ROLE=cluster),
+# so that's still just photostore-backend. The core role alone runs photostore-core, a
+# slimmer image without the media binaries and clustering libraries (backend/Dockerfile.core). The vision role (server-side OCR/face/
 # vision/geo -- see backend/ipwork_*.py) gets its own image,
 # photostore-ipworker, because it needs torch/open_clip/onnxruntime/opencv/
 # mediapipe/tesseract -- multiple GB that would slow every core/cluster
@@ -64,6 +65,12 @@ jobs:
           - name: backend
             context: backend
             dockerfile: backend/Dockerfile
+            lfs: false
+          # The core role's own slim image (no ffmpeg/ExifTool/faiss/scikit-learn); every other
+          # backend role keeps photostore-backend. See backend/Dockerfile.core.
+          - name: core
+            context: backend
+            dockerfile: backend/Dockerfile.core
             lfs: false
           - name: frontend
             context: frontend
@@ -197,6 +204,17 @@ jobs:
             -v "$PWD/backend/scripts:/app/scripts:ro" \
             -v "$PWD/deploy:/deploy:ro" \
             "$BACKEND_IMAGE" -c 'pip install --user -q pytest==9.2.0 && python -m pytest tests/test_wave*.py tests/test_upload_wave*.py tests/test_fresh_wave*.py tests/test_execution_lease.py tests/test_processing_artifacts.py tests/test_processing_failure_capsules.py tests/test_clustering_checkpoint.py tests/test_queue_scale_patch.py tests/test_apply_client_processing_recovery.py tests/test_maintenance_efficiency.py tests/test_person_label_indexes.py tests/test_periodic_index_artifact_recovery.py tests/test_index_maintenance_worker.py tests/test_people_index.py tests/test_summary_database_integration.py tests/test_metadata_write_concurrency.py tests/test_search_db*.py tests/test_index_source_reads.py tests/test_lexical_incremental.py tests/test_people_embedding_incremental.py -q'
+      # The core image must start with its role's imports and pass the tests that do not need the packages it leaves out.
+      - name: Qualify the core role in the exact core image
+        run: |
+          CORE_IMAGE=$(python3 -c "import json; print(json.load(open('release-images/core.json'))['image'])")
+          docker pull "$CORE_IMAGE"
+          docker run --rm --entrypoint sh \
+            -v "$PWD/backend/tests:/app/tests:ro" \
+            -v "$PWD/backend/scripts:/app/scripts:ro" \
+            -v "$PWD/deploy:/deploy:ro" \
+            -e APP_ROLE=core -e AUTH_MODE=entra \
+            "$CORE_IMAGE" -c 'pip install --user -q pytest==9.2.0 && python -c "import app; assert len(app.app.blueprints) >= 11" && python -m pytest tests/test_wave*.py tests/test_upload_wave*.py tests/test_fresh_wave*.py tests/test_execution_lease.py tests/test_core_requirements.py tests/test_search_db*.py -q'
       # Same as above: requirements.txt no longer ships pytest into this image.
       - name: Qualify Vision queue ownership and OCR in the exact Vision image
         run: |
@@ -216,7 +234,7 @@ jobs:
       - name: Deployment instructions
         run: |
           echo "Download wave-release.json and follow deploy/fresh-wave.md for a new sandbox." >> "$GITHUB_STEP_SUMMARY"
-          echo "The artifact binds all three immutable images and the exact wave capability ID." >> "$GITHUB_STEP_SUMMARY"
+          echo "The artifact binds all four immutable images and the exact wave capability ID." >> "$GITHUB_STEP_SUMMARY"
           echo "For an existing same-protocol library, follow deploy/upgrade-wave.md; no cleanup or re-upload is required." >> "$GITHUB_STEP_SUMMARY"
 
   # Point the one-click "Deploy to Azure" defaults at this release's immutable

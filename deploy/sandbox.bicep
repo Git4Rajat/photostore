@@ -18,6 +18,7 @@ param adminPassword string
 
 // Require immutable images for a branch deployment rather than updating latest.
 param coreImage string
+param coreRoleImage string = ''
 param webImage string
 param visionImage string
 
@@ -60,6 +61,7 @@ module app 'resources.bicep' = {
     waveBootstrapPending: waveBootstrapPending
     waveCapabilityId: waveCapabilityId
     coreImage: coreImage
+    coreRoleImage: coreRoleImage
     webImage: webImage
     visionImage: visionImage
     logAnalyticsWorkspaceName: logs.outputs.workspaceName

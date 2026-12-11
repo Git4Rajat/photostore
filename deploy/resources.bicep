@@ -55,6 +55,9 @@ param browserUploadPreparation bool = true
 @description('Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest.')
 param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:80e84cd63a8041c9887312b3594aa2a69a9756cc456751667433d3da60f50b7c'
 
+@description('Optional separate image for the core role alone (photostore-core: no ffmpeg, ExifTool, faiss or scikit-learn, so it pulls and boots faster). Empty means core shares coreImage like every other backend role. Pinned to an immutable @sha256 digest by the publish workflow.')
+param coreRoleImage string = ''
+
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
 param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:aaff8f4858d20c306021916c5897648f3948d9ae9c44cbe7a35b21b84f4590b6'
 
@@ -687,6 +690,9 @@ resource indexPush 'Microsoft.SignalRService/webPubSub@2024-03-01' = if (enableI
 }
 
 // Shared backend/worker environment variables.
+// The image the core app runs: its own slimmer image when one is set, else the shared backend image.
+var coreAppImage = empty(coreRoleImage) ? coreImage : coreRoleImage
+
 var backendEnv = [
   { name: 'WAVE_CLUSTER_LIVE_FACE_PREFETCH_ENABLED', value: waveClusterLiveFacePrefetchEnabled ? 'true' : 'false' }
   { name: 'WAVE_CLUSTER_EMBEDDING_PREFETCH_ENABLED', value: waveClusterEmbeddingPrefetchEnabled ? 'true' : 'false' }
@@ -718,6 +724,7 @@ var backendEnv = [
   // One-click deployments: a brand-new library has nothing to protect, so the first boot on never-used
   // storage seeds the certificate for these two images (see backend/wave_bootstrap.py auto_seed).
   { name: 'UPLOAD_WAVE_CORE_IMAGE', value: coreImage }
+  { name: 'UPLOAD_WAVE_CORE_ROLE_IMAGE', value: coreRoleImage }
   { name: 'UPLOAD_WAVE_VISION_IMAGE', value: visionImage }
   { name: 'UPLOAD_WAVE_AUTO_BOOTSTRAP', value: (enableNewWaveLibraries && !waveBootstrapPending) ? 'true' : 'false' }
 
@@ -1027,7 +1034,7 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
       containers: [
         {
           name: 'core'
-          image: coreImage
+          image: coreAppImage
           volumeMounts: [
             { volumeName: 'index-cache', mountPath: '/mnt/photostore/shared' }
             // Ephemeral (replica-local) disk for the SQLite search database -- SQLite needs a
@@ -1107,7 +1114,7 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
           }
           env: concat(backendEnv, originAuthEnv, [
             { name: 'APP_ROLE', value: 'core' }
-            { name: 'UPLOAD_WAVE_DEPLOYMENT_ID', value: coreImage }
+            { name: 'UPLOAD_WAVE_DEPLOYMENT_ID', value: coreAppImage }
             // Shared Azure Files volume: index blobs are cached here by ETag so a
             // restart/scale-out re-reads from disk instead of re-downloading them.
             { name: 'INDEX_DISK_CACHE_DIR', value: '/mnt/photostore/shared/index-cache' }

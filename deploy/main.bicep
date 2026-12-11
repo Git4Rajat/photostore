@@ -43,6 +43,9 @@ param emailDataLocation string = 'Europe'
 @description('Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest.')
 param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:80e84cd63a8041c9887312b3594aa2a69a9756cc456751667433d3da60f50b7c'
 
+@description('Optional separate image for the core role alone (photostore-core: no ffmpeg, ExifTool, faiss or scikit-learn, so it pulls and boots faster). Empty means core shares coreImage like every other backend role. Pinned to an immutable @sha256 digest by the publish workflow.')
+param coreRoleImage string = ''
+
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
 param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:aaff8f4858d20c306021916c5897648f3948d9ae9c44cbe7a35b21b84f4590b6'
 
@@ -212,6 +215,7 @@ module app 'resources.bicep' = {
     adminPassword: adminPassword
     emailDataLocation: upgradeExisting ? any(existing!.outputs.emailDataLocation) : emailDataLocation
     coreImage: coreImage
+    coreRoleImage: coreRoleImage
     webImage: webImage
     visionImage: visionImage
     clusterFileShareQuotaGiB: clusterFileShareQuotaGiB

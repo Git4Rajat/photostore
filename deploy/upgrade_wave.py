@@ -41,6 +41,8 @@ def target_template(resource, release, pending, *, suffix=''):
     template['revisionSuffix'] = suffix
     for container in template['containers']:
         image = release['images']['frontend' if role == 'web' else 'ipworker' if role == 'vision' else 'backend']
+        if role == 'core':
+            image = release['images'].get('core', image)
         container['image'] = image
         if role == 'web':
             set_env(container, dict(APP_CONFIG_UPLOAD_WAVE_EXECUTION_ENABLED=str(not pending).lower()))
