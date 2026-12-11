@@ -564,6 +564,8 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
             el.style.transform = `translateX(${x + rest}px)`;
         });
     };
+    // The step a slide-out is still waiting to make, so a new swipe can make it at once instead of being dropped.
+    const pendingStepRef = useRef<{ dir: number; img: ViewerPeek | null } | null>(null);
     const commitStep = (dir: number) => {
         if (prefersReducedMotion()) { slideTo(0, false); fadeEnterRef.current = true; onStepRef.current(dir); return; }
         const width = stageWidth();
@@ -572,9 +574,13 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
         const side = dir > 0 ? peekRef.current?.next : peekRef.current?.prev;
         const img: ViewerPeek | null = side ?? (peekRef.current ? { src: '' } : null);
         slideBusyRef.current = true;
+        pendingStepRef.current = { dir, img };
         slideTo(-dir * width, true);
         slideTimersRef.current.push(window.setTimeout(() => {
-            slideEnterRef.current = { dir, img };
+            const pending = pendingStepRef.current;
+            pendingStepRef.current = null;
+            if (!pending) return;
+            slideEnterRef.current = pending;
             onStepRef.current(dir);
             // The caller did not move to another photo: put this one back rather than leave it off screen.
             slideTimersRef.current.push(window.setTimeout(() => {
@@ -584,6 +590,20 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                 slideTo(0, true);
             }, 150));
         }, SLIDE_MS));
+    };
+    // A new touch while a slide is still settling must not be dropped, whatever the animation has left to do:
+    // make the step it was waiting for right now, snap everything to rest, and let the new swipe start.
+    const settleSlide = () => {
+        slideTimersRef.current.forEach((id) => window.clearTimeout(id));
+        slideTimersRef.current = [];
+        const pending = pendingStepRef.current;
+        pendingStepRef.current = null;
+        if (pending) {
+            slideEnterRef.current = pending;
+            onStepRef.current(pending.dir);
+        }
+        slideBusyRef.current = false;
+        if (!pending) slideTo(0, false);
     };
     useLayoutEffect(() => {
         const enter = slideEnterRef.current;
@@ -707,8 +727,9 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                     ref={stageRef}
                     className="pt-viewer-stage"
                     onTouchStart={(e) => {
-                        // A second finger makes it a pinch, never a swipe; a slide still settling is left alone.
-                        swipeRef.current = e.touches.length === 1 && !zoomed && !isControl(e.target) && !slideBusyRef.current
+                        // A second finger makes it a pinch, never a swipe. A slide still settling is cut short, not waited for.
+                        if (e.touches.length === 1 && !zoomed && !isControl(e.target) && slideBusyRef.current) settleSlide();
+                        swipeRef.current = e.touches.length === 1 && !zoomed && !isControl(e.target)
                             ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: e.timeStamp, axis: null }
                             : null;
                         if (!swipeRef.current) dragDown(0);

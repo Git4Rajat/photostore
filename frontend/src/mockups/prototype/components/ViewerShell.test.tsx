@@ -1,6 +1,7 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { useState } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import ViewerShell, { liveCorner, TOOLS_HIDE_MS, type ViewerShellProps } from './ViewerShell';
 import { PAGE_GAP_PX, SLIDE_MS } from './swipeNavigate';
@@ -463,6 +464,36 @@ describe('ViewerShell swipe between photos', () => {
         } finally {
             delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate;
         }
+    });
+
+    it('never drops a swipe made while the last one is still sliding: each lands on its own photo', () => {
+        vi.useFakeTimers();
+        const seen: number[] = [];
+        const Harness = () => {
+            const [i, setI] = useState(2);
+            return (
+                <>
+                    <ViewerShell {...props({
+                        index: i, count: 10, photoKey: `P${i}`, filename: `P${i}.jpg`, title: `P${i}`,
+                        onStep: (d) => { seen.push(d); setI((n) => Math.min(9, Math.max(0, n + d))); },
+                    })} />
+                    <output data-testid="at">{i}</output>
+                </>
+            );
+        };
+        render(<Harness />);
+        const swipe = (from: number, to: number) => { touch(stageEl(), 'touchStart', from, 300); touch(stageEl(), 'touchMove', (from + to) / 2, 300); touch(stageEl(), 'touchEnd', to, 300); };
+        // Three left swipes and a right one, each begun well inside the previous one's slide.
+        swipe(300, 100);
+        act(() => { vi.advanceTimersByTime(60); });
+        swipe(300, 100);
+        act(() => { vi.advanceTimersByTime(60); });
+        swipe(300, 100);
+        act(() => { vi.advanceTimersByTime(60); });
+        swipe(100, 300);
+        act(() => { vi.advanceTimersByTime(SLIDE_MS * 3); });
+        expect(seen).toEqual([1, 1, 1, -1]);
+        expect(screen.getByTestId('at').textContent).toBe('4'); // 2 + 1 + 1 + 1 - 1
     });
 
     it('draws the neighbours beside the photo while dragging, and keeps the one swiped in until the photo loads', async () => {
