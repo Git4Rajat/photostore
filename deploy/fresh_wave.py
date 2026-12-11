@@ -42,7 +42,8 @@ def parameters(args,release,password,pending):
         appName=args.app_name,resourceGroupName=args.resource_group,location=args.location,
         adminEmail=args.admin_email,adminPassword=password,
         coreImage=release['images']['backend'],webImage=release['images']['frontend'],
-        visionImage=release['images']['ipworker'],waveCapabilityId=release['capabilityId'],
+        visionImage=release['images']['ipworker'],coreRoleImage=release['images'].get('core',''),
+        waveCapabilityId=release['capabilityId'],
         waveBootstrapPending=pending,enableWaveExecution=not pending,enableNewWaveLibraries=not pending,
         browserUploadPreparation=True).items()}}
 
@@ -114,6 +115,7 @@ def verify_inventory(apps,release,pending):
         for c in props['template']['containers']:
             env={e['name']:e.get('value') for e in c.get('env',[])}
             expected=release['images']['frontend' if role=='web' else 'ipworker' if role=='vision' else 'backend']
+            if role=='core':expected=release['images'].get('core',expected)
             if c['image']!=expected:raise RuntimeError('Wrong image: '+app['name'])
             if role=='web':
                 if env.get('APP_CONFIG_UPLOAD_WAVE_EXECUTION_ENABLED')!=str(not pending).lower():
@@ -218,6 +220,7 @@ def main():
                     UPLOAD_WAVE_EXECUTION_ENABLED='false',UPLOAD_WAVE_NEW_LIBRARIES_ENABLED='false',
                     UPLOAD_WAVE_DEPLOYMENT_ID=release['images']['backend'],
                     UPLOAD_WAVE_BOOTSTRAP_VISION_IMAGE=release['images']['ipworker'],
+                    UPLOAD_WAVE_BOOTSTRAP_CORE_ROLE_IMAGE=release['images'].get('core',''),
                     UPLOAD_WAVE_CAPABILITY_ID=release['capabilityId'],
                     STORAGE_ACCOUNT_NAME=storage_account,USE_MANAGED_IDENTITY='true'))
         except (RuntimeError,TimeoutError) as error:

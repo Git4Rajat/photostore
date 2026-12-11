@@ -1,0 +1,36 @@
+# Core-role image: serves the API and library actions only. Compared with Dockerfile it has no apt layer
+# (no ffmpeg, libraw-bin, ExifTool/perl, libgomp, compilers) and leaves out faiss, scikit-learn/scipy and the
+# offline geocoder; those belong to the upload, cluster and vision roles. requirements-core.txt is derived
+# from requirements.txt by scripts/derive-core-requirements.py (a test keeps them in step).
+# Measured 2026-12-11 (linux/amd64): 150 MB compressed vs 524 MB for Dockerfile.
+FROM mirror.gcr.io/library/python:3.13-slim@sha256:09a17cad02668ae61ece136b4fd36ac3849e14f670ebedb637ea3e15580525bc
+
+ENV PIP_ROOT_USER_ACTION=ignore \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /app
+
+COPY requirements-core.txt ./requirements.txt
+RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements.txt
+
+COPY *.py ./
+COPY routes/ ./routes/
+COPY scripts/backfill_invitation_index.py ./scripts/backfill_invitation_index.py
+COPY data/ ./data/
+COPY entrypoint.sh ./
+RUN chmod +x /app/entrypoint.sh
+
+RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin photostore \
+    && chown -R photostore:photostore /app
+ENV HOME=/home/photostore
+USER 10001
+
+EXPOSE 5000
+EXPOSE 5001
+
+ENV FLASK_APP=app.py
+ENV FLASK_RUN_HOST=0.0.0.0
+ENV GUNICORN_WORKERS=1
+ENV GUNICORN_THREADS=2
+
+CMD ["/app/entrypoint.sh"]

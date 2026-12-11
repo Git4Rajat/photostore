@@ -26,10 +26,13 @@ def validate_contract(deployments, expected):
     # wave_policy._supported_certificate_roles); deployment_contract() only
     # ever builds the current role set, so compare per-role values directly
     # instead of requiring an exact dict match.
-    core = deployments.get('core', '')
+    # Every non-Vision role shares the backend image, except that the core role may run its own image (any
+    # value). Certificates from before the split have core == backend, which still passes.
+    backend = deployments.get('upload', '')
     vision = deployments.get('vision', '')
     if (not _supported_certificate_roles(deployments)
-            or any(value != (vision if role == 'vision' else core) for role, value in deployments.items())
+            or any(value != (vision if role == 'vision' else backend)
+                   for role, value in deployments.items() if role != 'core')
             or digest([PROTOCOL, deployments]) != expected):
         raise ValueError('Upgrade requires an exact, same-protocol immutable release contract')
 

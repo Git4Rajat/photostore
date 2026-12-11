@@ -8,7 +8,10 @@ from pathlib import Path
 
 DEPLOY = Path(__file__).parent
 TARGETS = ('main.bicep', 'resources.bicep', 'azuredeploy.json')
-REF = re.compile(r'ghcr\.io/[a-z0-9_./-]+/photostore-(backend|frontend|ipworker)(?::[A-Za-z0-9_.-]+|@sha256:[a-f0-9]{64})')
+REF = re.compile(r'ghcr\.io/[a-z0-9_./-]+/photostore-(backend|frontend|ipworker|core)(?::[A-Za-z0-9_.-]+|@sha256:[a-f0-9]{64})')
+# The core role's own image is an optional parameter (empty = share the backend image); pinning sets it.
+CORE_BICEP = re.compile(r"(param coreRoleImage string = ')[^']*(')")
+CORE_JSON = re.compile(r'("coreRoleImage": \{\s*"type": "string",\s*(?:"metadata": \{.*?\},\s*)?"defaultValue": ")[^"]*(")', re.S)
 
 
 # The capability ID is the digest of the pinned images, so it moves with them. Bicep sources carry it as a
@@ -49,7 +52,10 @@ def pin(text, images, capability_id=None, source_commit=None, upgradable=False, 
     """``compatible`` is the predecessor list to write. Callers pinning several templates must compute it
     once from a single source so every template carries the identical list; when omitted it is derived from
     this text alone, which is only correct for the Bicep sources."""
-    text = REF.sub(lambda m: images[m.group(1)], text)
+    text = REF.sub(lambda m: images.get(m.group(1), m.group(0)), text)
+    if 'core' in images:
+        text = CORE_BICEP.sub(lambda m: m.group(1) + images['core'] + m.group(2), text)
+        text = CORE_JSON.sub(lambda m: m.group(1) + images['core'] + m.group(2), text)
     if capability_id and upgradable:
         if compatible is None:
             compatible = compatible_capabilities(text, capability_id)

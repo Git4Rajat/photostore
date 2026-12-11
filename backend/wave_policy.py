@@ -104,7 +104,9 @@ def capability_id(env=os.environ):
     if explicit or env.get('UPLOAD_WAVE_AUTO_BOOTSTRAP')!='true':return explicit
     core,vision=env.get('UPLOAD_WAVE_CORE_IMAGE',''),env.get('UPLOAD_WAVE_VISION_IMAGE','')
     if not (core and vision):return ''
-    return digest([PROTOCOL,{role:vision if role=='vision' else core for role in ROLES}])
+    # The core role may run its own slimmer image; without one it shares the backend image like every other role.
+    core_role=env.get('UPLOAD_WAVE_CORE_ROLE_IMAGE','') or core
+    return digest([PROTOCOL,{role:vision if role=='vision' else core_role if role=='core' else core for role in ROLES}])
 
 
 def certify(table, deployments):
