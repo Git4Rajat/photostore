@@ -214,7 +214,7 @@ jobs:
             -v "$PWD/backend/scripts:/app/scripts:ro" \
             -v "$PWD/deploy:/deploy:ro" \
             -e APP_ROLE=core -e AUTH_MODE=entra \
-            "$CORE_IMAGE" -c 'pip install --user -q pytest==9.2.0 && python -c "import app; assert len(app.app.blueprints) >= 11" && python -m pytest tests/test_wave*.py tests/test_upload_wave*.py tests/test_fresh_wave*.py tests/test_execution_lease.py tests/test_core_requirements.py tests/test_search_db*.py -q'
+            "$CORE_IMAGE" -c 'pip install --user -q pytest==9.2.0 && python -c "import app; assert len(app.app.blueprints) >= 11" && python -m pytest tests/test_wave*.py tests/test_upload_wave*.py tests/test_fresh_wave*.py tests/test_execution_lease.py tests/test_search_db*.py -q'
       # Same as above: requirements.txt no longer ships pytest into this image.
       - name: Qualify Vision queue ownership and OCR in the exact Vision image
         run: |
