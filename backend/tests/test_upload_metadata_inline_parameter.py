@@ -1,4 +1,4 @@
-"""The inline-packet kill switch is a deployment parameter, off by default, in both bicep and the template."""
+"""The inline-packet kill switch is a deployment parameter, on by default, in both bicep and the template."""
 import json
 from pathlib import Path
 

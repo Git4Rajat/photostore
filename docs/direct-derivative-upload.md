@@ -1,6 +1,6 @@
 # Direct derivative upload: the browser writes the final name once
 
-Status: implemented behind `IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED` (default **off**), 2026-12-05.
+Status: implemented behind `IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED` (default **on** since 2026-12-11; set `false` to turn it off), 2026-12-05.
 Motivation and numbers: `docs/blob-write-ops-analysis.md` (branch `docs/blob-write-ops-analysis`): 2.0 of the 7.79 blob write operations per photo are the server re-uploading the browser's thumbnail and preview.
 
 ## Before

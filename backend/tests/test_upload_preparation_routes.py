@@ -167,8 +167,8 @@ def init_targets(context, monkeypatch):
 
 
 @pytest.mark.parametrize('batch', [False, True])
-def test_direct_derivatives_are_off_by_default_and_change_nothing(init_targets, monkeypatch, batch):
-    monkeypatch.delenv('IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED', raising=False)
+def test_direct_derivatives_switched_off_change_nothing(init_targets, monkeypatch, batch):
+    monkeypatch.setenv('IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED', 'false')
     value = _init(batch, {'filename': 'photo.jpg', 'totalSize': 100, 'directToBlob': True, 'includePreview': True})
     assert value['derivativeId'] is None
     assert value['thumbnailBlobUrl'] == 'staging-physical' and value['previewBlobUrl'] == 'staging-preview/physical.jpg'

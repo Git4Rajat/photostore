@@ -25,7 +25,7 @@ def upload_response_enabled():
 
 def direct_upload_enabled():
     """Kill switch: the browser writes the final derivative name itself (create-only SAS)."""
-    return os.getenv('IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED', 'false').lower() in ('1', 'true', 'yes')
+    return os.getenv('IPWORK_DIRECT_DERIVATIVE_UPLOAD_ENABLED', 'true').lower() in ('1', 'true', 'yes')
 
 
 def direct_id(library, photo):
