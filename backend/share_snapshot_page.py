@@ -200,7 +200,7 @@ _JS = """
   });
   // Swipe: the photo follows the finger, a release past a quarter width (or a quick flick) slides it
   // off and the next one in; otherwise it springs back. `translate` leaves the rotation transform alone.
-  var sw = null, busy = false;
+  var sw = null, busy = false, pendingDir = 0, timers = [], seq = 0;
   var calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
   function canStep(d) { return shown[shown.indexOf(current) + d] !== undefined; }
   function slide(x, ms) {
@@ -210,7 +210,8 @@ _JS = """
   }
   $('lb').addEventListener('touchstart', function (e) {
     var t = e.touches[0];
-    sw = e.touches.length === 1 && !busy ? { x: t.clientX, y: t.clientY, t: e.timeStamp, a: '' } : null;
+    if (e.touches.length === 1 && busy) settle();
+    sw = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, t: e.timeStamp, a: '' } : null;
   }, { passive: true });
   $('lb').addEventListener('touchmove', function (e) {
     if (!sw) return;
@@ -219,6 +220,15 @@ _JS = """
     if (!sw.a && Math.max(Math.abs(dx), Math.abs(dy)) > 8) sw.a = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
     if (sw.a === 'x') slide(canStep(dx < 0 ? 1 : -1) ? dx : dx * 0.3, 0);
   }, { passive: true });
+  // A touch while a slide is still settling is not dropped: make the step it was waiting for now, snap to rest.
+  function settle() {
+    seq += 1;
+    timers.forEach(clearTimeout);
+    timers = [];
+    if (pendingDir) { var d = pendingDir; pendingDir = 0; step(d); }
+    slide(0, 0);
+    busy = false;
+  }
   function end(e) {
     var s = sw;
     sw = null;
@@ -229,17 +239,21 @@ _JS = """
     if (!canStep(d) || !(dist >= Math.min(w / 4, 100) || (dist >= 30 && dt > 0 && dist / dt >= 0.4))) { slide(0, 200); return; }
     if (calm) { step(d); return; }
     busy = true;
+    pendingDir = d;
+    var mine = ++seq;
     slide(-d * w, 200);
-    setTimeout(function () {
+    timers.push(setTimeout(function () {
+      pendingDir = 0;
       step(d);
       var img = $('lbImg');
       slide(d * w, 0);
       (img.decode ? img.decode() : Promise.resolve()).catch(function () {}).then(function () {
+        if (mine !== seq) return;
         void img.offsetWidth;
         slide(0, 480);
-        setTimeout(function () { busy = false; }, 480);
+        timers.push(setTimeout(function () { busy = false; }, 480));
       });
-    }, 200);
+    }, 200));
   }
   $('lb').addEventListener('touchend', end);
   $('lb').addEventListener('touchcancel', function () { if (sw && sw.a === 'x') slide(0, 200); sw = null; });
