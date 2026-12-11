@@ -1809,7 +1809,8 @@
 .wpill .pbar2 { position: absolute; left: 18px; right: 18px; bottom: 3px; height: 2px; background: var(--surface-2, var(--lg-surface-wash)); border-radius: 2px; overflow: hidden; }
 .wpill .pbar2 i { display: block; height: 100%; background: var(--accent); }
 .wc-fw { position: relative; display: flex; flex-direction: column; }
-.wc-fw > .wfold { position: absolute; top: -9px; left: -5px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2, var(--lg-surface-strong)); color: var(--text); cursor: pointer; z-index: 3; box-shadow: 0 0 0 2px var(--bg-1, var(--bg)); }
+.wc-fw > .up-dock { padding-right: 46px; }
+.wc-fw > .wfold { position: absolute; top: 10px; right: 8px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2, var(--lg-surface-wash)); color: var(--text); cursor: pointer; z-index: 3; }
 .wc-fw > .wfold svg { width: 15px; height: 15px; }
 @media (max-width: 805px) {
   .wstk-scrim { display: block; position: fixed; inset: 0; z-index: 69; background: rgba(0, 0, 0, 0.4); }
