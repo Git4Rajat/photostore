@@ -7,7 +7,7 @@ const today = (): string => {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 };
 
-const DateForm: React.FC<{ ids: string[]; initial?: string; close: () => void; onSaved?: () => void }> = ({ ids, initial, close, onSaved }) => {
+export const DateForm: React.FC<{ ids: string[]; initial?: string; close: () => void; onSaved?: () => void }> = ({ ids, initial, close, onSaved }) => {
     const { setPhotoDate, toast } = useStore();
     const [value, setValue] = useState(initial || '');
     const save = () => {

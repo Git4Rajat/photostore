@@ -6,7 +6,7 @@ import { StackWidget, WidgetStackProvider } from './WidgetStack';
 afterEach(cleanup);
 
 const Card: React.FC<{ id: string; title: string; finished?: boolean; onDismiss?: () => void; onAction?: () => void }> = ({ id, title, finished, onDismiss, onAction }) => (
-    <StackWidget id={id} finished={finished} onDismiss={onDismiss}>
+    <StackWidget id={id} finished={finished} onDismiss={onDismiss} title={title} percent={40}>
         <div className="up-dock">
             <b>{title}</b>
             <button type="button" onClick={onAction}>{`Act ${id}`}</button>
@@ -104,5 +104,63 @@ describe('WidgetStack', () => {
         render(<><Demo /><div className="pt-toasts"><div className="pt-toast">Skipped</div></div></>);
         expect(document.querySelector('.wcnt')?.textContent).toBe('4');
         expect(document.querySelector('.wstk')?.contains(screen.getByText('Skipped'))).toBe(false);
+    });
+});
+
+describe('WidgetStack folding', () => {
+    const one = (selecting: boolean) => (
+        <WidgetStackProvider selecting={selecting}><Card id="a" title="Uploading" /></WidgetStackProvider>
+    );
+
+    it('a card has a fold control; folding it leaves one line with title and percentage, and tapping reopens', () => {
+        render(one(false));
+        expect(screen.getByText('Act a')).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: 'Fold Uploading' }));
+        expect(screen.queryByText('Act a')).toBeNull();
+        const pill = document.querySelector('.wpill')!;
+        expect(pill.textContent).toContain('Uploading');
+        expect(pill.textContent).toContain('40%');
+        fireEvent.click(pill);
+        expect(screen.getByText('Act a')).toBeTruthy();
+    });
+
+    it('a manual fold is remembered until the activity finishes', () => {
+        const view = (finished: boolean) => <WidgetStackProvider><Card id="a" title="Uploading" finished={finished} /></WidgetStackProvider>;
+        const { rerender } = render(view(false));
+        fireEvent.click(screen.getByRole('button', { name: 'Fold Uploading' }));
+        rerender(view(false));
+        expect(document.querySelector('.wpill')).toBeTruthy();
+        rerender(view(true));
+        expect(document.querySelector('.wpill')).toBeNull();
+        expect(screen.getByText('Act a')).toBeTruthy();
+    });
+
+    it('folds by itself while selecting, opens on a tap with the photos dimmed, and goes back afterwards', () => {
+        const { rerender } = render(one(false));
+        expect(screen.getByText('Act a')).toBeTruthy();
+        rerender(one(true));
+        expect(document.querySelector('.wpill')).toBeTruthy();
+        expect(document.querySelector('.wstk.sel')).toBeTruthy();
+        expect(document.querySelector('.wstk-scrim.sel')).toBeNull();
+        fireEvent.click(document.querySelector('.wpill')!);
+        expect(screen.getByText('Act a')).toBeTruthy();
+        expect(document.querySelector('.wstk-scrim.sel')).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: 'Fold Uploading' }));
+        expect(document.querySelector('.wstk-scrim.sel')).toBeNull();
+        fireEvent.click(document.querySelector('.wpill')!);
+        rerender(one(false));
+        expect(screen.getByText('Act a')).toBeTruthy();
+        expect(document.querySelector('.wstk-scrim.sel')).toBeNull();
+    });
+
+    it('several folded widgets read as one "N running" line', () => {
+        render(<WidgetStackProvider selecting><Card id="a" title="Uploading" /><Card id="b" title="Getting ready" /></WidgetStackProvider>);
+        const pills = document.querySelectorAll('.wpill');
+        expect(pills).toHaveLength(1);
+        expect(pills[0].textContent).toContain('2 running');
+        expect(document.querySelector('.wcnt')).toBeNull();
+        fireEvent.click(pills[0]);
+        expect(screen.getByText('Act a')).toBeTruthy();
+        expect(screen.getByText('Act b')).toBeTruthy();
     });
 });

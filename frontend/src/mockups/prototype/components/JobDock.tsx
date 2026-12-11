@@ -62,7 +62,7 @@ const JobDock: React.FC = () => {
     const finished = jobs.every((job) => job.settledAt);
     const hidden = jobs.length - SHOWN;
     return (
-        <StackWidget id="jobs" finished={finished} onDismiss={dismissSettledJobs}>
+        <StackWidget id="jobs" finished={finished} onDismiss={dismissSettledJobs} title={jobs.length === 1 ? 'Activity' : `${jobs.length} activities`}>
             <div className="up-dock up-bar pd-bar" role="region" aria-label="Activity">
                 <ul className="jd-list">
                     {jobs.slice(0, SHOWN).map((job) => <JobRow key={job.jobId} job={job} />)}

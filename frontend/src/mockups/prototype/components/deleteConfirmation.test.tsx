@@ -122,7 +122,7 @@ describe('selection menu inside an album', () => {
         const buttons = Array.from(document.querySelectorAll('.pt-action-bar > button'));
         const remove = buttons.find((b) => b.textContent?.includes('Remove'));
         expect(remove).toBeTruthy();
-        expect(buttons.indexOf(remove!)).toBeLessThan(buttons.findIndex((b) => b.textContent?.includes('Add to album')));
+        expect(buttons.indexOf(remove!)).toBeLessThan(buttons.findIndex((b) => b.textContent?.includes('Like')));
         await act(async () => { fireEvent.click(remove!); });
         expect(mocks.post).toHaveBeenCalledWith('/albums/a2/photos/remove', { filenames: ['a.jpg'] });
         expect(mocks.post).not.toHaveBeenCalledWith('/photos/delete', expect.anything());
@@ -154,5 +154,29 @@ describe('selection menu inside an album', () => {
         await act(async () => { store.navigate('gallery', {}); });
         await act(async () => { store.selectMany(['a.jpg']); });
         expect(screen.queryByRole('button', { name: /Remove/ })).toBeNull();
+    });
+});
+
+describe('selection bar', () => {
+    beforeEach(() => {
+        mocks.get.mockReset().mockResolvedValue({});
+        mocks.post.mockReset().mockResolvedValue({});
+        vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    });
+    afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+    it('is five actions, Delete last and red, and More holds the rest under an "N selected" header', async () => {
+        render(<StoreProvider><Probe /><CommandBar /></StoreProvider>);
+        await act(async () => { store.navigate('gallery', {}); });
+        await act(async () => { store.selectMany(['a.jpg', 'b.mp4']); });
+        const labels = Array.from(document.querySelectorAll('.pt-action-bar button')).map((b) => b.textContent?.trim());
+        expect(labels.filter((l) => !/selected/.test(l ?? ''))).toEqual(['Like', 'Rate', 'Workbench', 'More', 'Delete']);
+        expect(Array.from(document.querySelectorAll('.pt-action-bar button')).pop()?.className).toContain('danger');
+        expect(screen.queryByText('Set date')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'More' }));
+        expect(screen.getByText('2 selected', { selector: '*:not(.pt-ab-count *)' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Add to album' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Set date' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Download originals' })).toBeTruthy();
     });
 });
