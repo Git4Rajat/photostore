@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.37.4.10188",
-      "templateHash": "2486389188364009940"
+      "templateHash": "11949366885944155767"
     }
   },
   "parameters": {
@@ -649,7 +649,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.37.4.10188",
-              "templateHash": "10928952778734509448"
+              "templateHash": "9743374209127587613"
             }
           },
           "parameters": {
@@ -1513,6 +1513,30 @@
                 },
                 "retentionInDays": 30
               }
+            },
+            {
+              "condition": "[or(variables('createLogWorkspace'), not(empty(parameters('logAnalyticsWorkspaceName'))))]",
+              "type": "Microsoft.Insights/diagnosticSettings",
+              "apiVersion": "2021-05-01-preview",
+              "scope": "[format('Microsoft.Communication/communicationServices/{0}', parameters('communicationServiceName'))]",
+              "name": "email-delivery",
+              "properties": {
+                "workspaceId": "[if(empty(parameters('logAnalyticsWorkspaceName')), resourceId('Microsoft.OperationalInsights/workspaces', format('{0}-logs', parameters('appName'))), resourceId('Microsoft.OperationalInsights/workspaces', parameters('logAnalyticsWorkspaceName')))]",
+                "logs": [
+                  {
+                    "category": "EmailSendMailOperational",
+                    "enabled": true
+                  },
+                  {
+                    "category": "EmailStatusUpdateOperational",
+                    "enabled": true
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Communication/communicationServices', parameters('communicationServiceName'))]",
+                "[resourceId('Microsoft.OperationalInsights/workspaces', format('{0}-logs', parameters('appName')))]"
+              ]
             },
             {
               "type": "Microsoft.App/managedEnvironments",

@@ -147,6 +147,15 @@ domains must be verified before they can be used, so it takes two deployments:
 Keep a DMARC record for the domain (for example `p=quarantine` while testing,
 then `p=reject`). A DKIM-signed message from this domain passes it.
 
+**Do not publish a null MX (`0 .`) on the sender domain.** Some "this domain sends no
+mail" presets add one. iCloud/Apple mail servers then reject every message with
+`550 5.7.27 Sender address rejected: Domain does not accept mail (nullMX)` (ACS reports
+`SenderAddressHasNullMx`), while Gmail still accepts it, so only some recipients
+(typically invites to iCloud/me.com/Hide-My-Email addresses) silently never arrive.
+Remove the null MX, or point the domain at a real mailbox host (for example Cloudflare
+Email Routing). Delivery results, including bounces like this, are in the
+`ACSEmailStatusUpdateOperational` table of the Log Analytics workspace.
+
 ## Origin lockdown (optional)
 
 Without it, anyone who learns an app's `*.azurecontainerapps.io` address can skip
