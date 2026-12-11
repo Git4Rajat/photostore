@@ -5,7 +5,7 @@ import { Spinner } from './bits';
 import { TurnedVideoControls } from './TurnedVideoControls';
 import { isOpenSwipe, startsInBottomZone } from './bottomSwipeUp';
 import ViewerFilmstrip, { type ViewerStrip } from './ViewerFilmstrip';
-import { PAGE_GAP_PX, SLIDE_EASE, SLIDE_MS, commitsSwipe, dragOffset, lockAxis } from './swipeNavigate';
+import { FADE_MS, PAGE_GAP_PX, SLIDE_EASE, SLIDE_MS, commitsSwipe, dragOffset, lockAxis } from './swipeNavigate';
 
 export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 4;
@@ -531,6 +531,8 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     // animates: a committed swipe steps at once and a short one snaps back.
     const slideBusyRef = useRef(false);
     const slideEnterRef = useRef<{ dir: number; img: ViewerPeek | null } | null>(null);
+    // Reduce Motion: no slide, but the next photo fades in rather than cutting.
+    const fadeEnterRef = useRef(false);
     const peekRef = useRef(peek);
     peekRef.current = peek;
     const peekPrevRef = useRef<HTMLDivElement>(null);
@@ -563,7 +565,7 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
         });
     };
     const commitStep = (dir: number) => {
-        if (prefersReducedMotion()) { slideTo(0, false); onStepRef.current(dir); return; }
+        if (prefersReducedMotion()) { slideTo(0, false); fadeEnterRef.current = true; onStepRef.current(dir); return; }
         const width = stageWidth();
         // With peeks on, a neighbour without a thumbnail was dragged in as a blank tile: hold that (empty
         // src), never a gap. Without peeks there is nothing on screen to hold, so the new photo slides in.
@@ -586,7 +588,15 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     useLayoutEffect(() => {
         const enter = slideEnterRef.current;
         slideEnterRef.current = null;
-        if (!enter) { slideTo(0, false); slideBusyRef.current = false; return; }
+        const fade = fadeEnterRef.current;
+        fadeEnterRef.current = false;
+        if (!enter) {
+            slideTo(0, false);
+            slideBusyRef.current = false;
+            // Web Animations, not a CSS transition: Reduce Motion zeroes every CSS transition duration.
+            if (fade) photoRef.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: 'ease-out' });
+            return;
+        }
         if (enter.img) {
             // The neighbour is already on screen where the photo belongs: no second slide, just hold it.
             slideTo(0, false);
