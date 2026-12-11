@@ -695,7 +695,7 @@ const ToolsPage: React.FC = () => {
             ) : current && views[current]}
 
             {running && runningDef && (
-                <StackWidget id="tools-repair">
+                <StackWidget id="tools-repair" title={runningDef.title}>
                     <div className="up-dock up-bar" role="region" aria-label={`${runningDef.title} running`}>
                         <div className="up-t"><b>{runningDef.title}</b><span>{running.progress}</span></div>
                         <div className="up-prog ind"><i /></div>

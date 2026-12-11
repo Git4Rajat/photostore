@@ -304,6 +304,13 @@ const DataRefreshBridge: React.FC = () => {
     return null;
 };
 
+// Running widgets fold by themselves while the selection bar is up.
+const SelectingWidgetStack: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+    const { selection, selectMode, route } = useStore();
+    const selecting = selection.length > 0 || (selectMode && (route.page === 'gallery' || route.page === 'albums'));
+    return <WidgetStackProvider selecting={selecting}>{children}</WidgetStackProvider>;
+};
+
 const Shell: React.FC<{ onSignOut: () => void }> = ({ onSignOut }) => {
     const [theme, setTheme] = useState<Theme>(loadTheme);
     useEffect(() => applyTheme(theme), [theme]);
@@ -327,12 +334,12 @@ const Shell: React.FC<{ onSignOut: () => void }> = ({ onSignOut }) => {
                             <Page />
                         </div>
                         <MobileTabbar />
-                        <WidgetStackProvider>
+                        <SelectingWidgetStack>
                             <PickerWaitCard />
                             <UploadDock />
                             <ProcessingDock />
                             <JobDock />
-                        </WidgetStackProvider>
+                        </SelectingWidgetStack>
                         <ScrollToTopButton />
                         <StoreFloatingSelectButton />
                     </div>

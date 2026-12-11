@@ -119,7 +119,7 @@ const UploadingElsewhere: React.FC<{ wave: ProcessingWave }> = ({ wave }) => {
     const pct = total ? Math.round((done / total) * 100) : 0;
     const paused = wave.state === 'paused';
     return (
-        <StackWidget id="uploading-elsewhere">
+        <StackWidget id="uploading-elsewhere" title={paused ? 'Upload paused on another device' : 'Uploading from another device'} percent={total ? pct : null}>
             <div className="up-dock up-bar pd-bar" role="region" aria-label="Upload from another device">
                 <div className="pd-row">
                     <span className="up-head">
@@ -248,7 +248,7 @@ export const ProcessingDock: React.FC = () => {
     return (
         <>
             {elsewhere ? <UploadingElsewhere wave={elsewhere} /> : null}
-            <StackWidget id="processing" finished={finished} onDismiss={() => dismissWaves(finishedWaves)}>
+            <StackWidget id="processing" finished={finished} onDismiss={() => dismissWaves(finishedWaves)} title={title} percent={finished || wave.problem ? null : pct}>
             <div className={`up-dock up-bar pd-bar`} role="region" aria-label="Photo processing">
                 <div className="pd-row">
                     <button type="button" className="up-head" onClick={() => setOpen(true)} aria-label={`${title}. ${sub}. ${more ?? ''} Show details`}>

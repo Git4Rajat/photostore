@@ -686,6 +686,7 @@
 /* ---- selection action bar: replaces the tab bar on phones, docks at the bottom on desktop ---- */
 .pt-action-bar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 60; display: flex; align-items: stretch; justify-content: center; gap: 4px; padding: 6px 10px; border: 1px solid var(--lg-edge); border-radius: var(--r-lg, 22px); background: var(--lg-surface-strong); backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate)); -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate)); box-shadow: 0 14px 44px rgba(0,0,0,0.28); }
 .pt-ab-btn { appearance: none; border: 0; background: none; color: var(--text); font: inherit; font-size: 0.72rem; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 64px; min-height: 52px; padding: 4px 8px; border-radius: 12px; cursor: pointer; }
+.pt-ab-btn span { white-space: nowrap; }
 .pt-ab-btn svg { width: 22px; height: 22px; }
 .pt-ab-btn:hover:not(:disabled) { background: var(--lg-surface-wash); }
 .pt-ab-btn:disabled { opacity: 0.4; cursor: default; }
@@ -1798,7 +1799,24 @@
 .wstk .wh .btn-icon { width: 30px; height: 30px; min-height: 0; padding: 0; }
 .wstk .wh .btn-icon svg { width: 16px; height: 16px; }
 .wstk-scrim { display: none; }
-@media (max-width: 805px) { .wstk-scrim { display: block; position: fixed; inset: 0; z-index: 69; background: rgba(0, 0, 0, 0.4); } }
+/* Folded widget: one 42px line (mock-up .wpill). Opened card gets a small fold chevron (.wfold). */
+.wpill { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; padding: 0 8px 0 12px; height: 42px; border: 0; border-radius: 21px; background: var(--surface, var(--bg-1)); color: var(--text); font: inherit; text-align: left; cursor: pointer; box-shadow: var(--lg-shadow-floating), 0 0 0 1px var(--lg-edge); }
+.wpill .ui { width: 24px; height: 24px; display: grid; place-items: center; flex: none; }
+.wpill b { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wpill em { font-style: normal; font-size: 12.5px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wpill .wf { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2, var(--lg-surface-wash)); flex: none; }
+.wpill .wf .i, .wpill .wf svg { width: 15px; height: 15px; }
+.wpill .pbar2 { position: absolute; left: 18px; right: 18px; bottom: 3px; height: 2px; background: var(--surface-2, var(--lg-surface-wash)); border-radius: 2px; overflow: hidden; }
+.wpill .pbar2 i { display: block; height: 100%; background: var(--accent); }
+.wc-fw { position: relative; display: flex; flex-direction: column; }
+.wc-fw > .wfold { position: absolute; top: -9px; left: -5px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2, var(--lg-surface-strong)); color: var(--text); cursor: pointer; z-index: 3; box-shadow: 0 0 0 2px var(--bg-1, var(--bg)); }
+.wc-fw > .wfold svg { width: 15px; height: 15px; }
+@media (max-width: 805px) {
+  .wstk-scrim { display: block; position: fixed; inset: 0; z-index: 69; background: rgba(0, 0, 0, 0.4); }
+  /* Selecting: the widget (folded or open) sits above the action bar, and the dimming stops at the bar's top edge. */
+  .wstk.sel { bottom: calc(var(--pt-selbar-h, calc(60px + env(safe-area-inset-bottom))) + 8px); }
+  .wstk-scrim.sel { bottom: var(--pt-selbar-h, calc(60px + env(safe-area-inset-bottom))); }
+}
 /* Toasts show alone, above the stack. */
 @media (max-width: 805px) { .pt-toasts { bottom: max(100px, calc(76px + env(safe-area-inset-bottom) + var(--pt-stack-h, 0px) + 12px)); } }
 

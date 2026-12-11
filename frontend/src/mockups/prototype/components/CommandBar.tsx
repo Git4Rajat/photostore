@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Wrench as WrenchScrewdriverIcon } from 'lucide-react';
 import {
     AddToAlbumGlyph as AddToAlbumIcon,
@@ -11,7 +11,8 @@ import {
     TrashGlyph as TrashIcon, CloseGlyph as XMarkIcon } from './RedesignIcons';
 import { Menu, Stars } from './bits';
 import { AddToAlbumSheet } from './AddToAlbumMenu';
-import SetDateMenu from './SetDateMenu';
+import { DateForm } from './SetDateMenu';
+import BottomSheet from './BottomSheet';
 import { confirmDeleteItems } from './confirmDelete';
 import { shownAlbum, useStore } from '../store';
 import { downloadPhoto } from '../media';
@@ -30,6 +31,20 @@ const CommandBar: React.FC = () => {
     // first album without putting its id in the URL.
     const openAlbumId = shownAlbum(route, albums)?.id;
     const [albumOpen, setAlbumOpen] = useState(false);
+    const [moreOpen, setMoreOpen] = useState(false);
+    const [moreMode, setMoreMode] = useState<'list' | 'date'>('list');
+    const [bar, setBar] = useState<HTMLDivElement | null>(null);
+    const showing = selection.length > 0 || (selectMode && (route.page === 'gallery' || route.page === 'albums'));
+    // Running widgets sit above this bar, so they read its height from the page.
+    useEffect(() => {
+        const root = document.documentElement;
+        if (!bar) return undefined;
+        const publish = () => root.style.setProperty('--pt-selbar-h', `${Math.round(bar.getBoundingClientRect().height)}px`);
+        publish();
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(publish);
+        observer?.observe(bar);
+        return () => { observer?.disconnect(); root.style.removeProperty('--pt-selbar-h'); };
+    }, [bar, showing]);
     // Photos and an open album show Cancel and the count in their own header.
     const inGallerySelect = selectMode && (route.page === 'gallery' || (route.page === 'albums' && Boolean(openAlbumId)));
     if (!selection.length && !inGallerySelect) return null;
@@ -60,7 +75,7 @@ const CommandBar: React.FC = () => {
     };
 
     return (
-        <div className="pt-action-bar" role="toolbar" aria-label="Selection actions">
+        <div className="pt-action-bar" ref={setBar} role="toolbar" aria-label="Selection actions">
             {!inGallerySelect && (
                 <button type="button" className="pt-ab-btn pt-ab-count" onClick={() => { clearSelection(); setSelectMode(false); }} aria-label="Clear selection">
                     <XMarkIcon /> <span>{selection.length} selected</span>
@@ -73,9 +88,6 @@ const CommandBar: React.FC = () => {
                     <MinusCircleIcon /> <span>Remove</span>
                 </button>
             )}
-            <button type="button" className="pt-ab-btn" disabled={none} onClick={() => setAlbumOpen(true)}>
-                <AddToAlbumIcon /> <span>Add to album</span>
-            </button>
             <button type="button" className={`pt-ab-btn${allLiked ? ' on' : ''}`} disabled={none} aria-pressed={allLiked} onClick={likeSelection}>
                 <HeartIcon fill={allLiked ? 'currentColor' : 'none'} /> <span>Like</span>
             </button>
@@ -96,34 +108,12 @@ const CommandBar: React.FC = () => {
                     </div>
                 )}
             </Menu>
-            <SetDateMenu
-                ids={selection}
-                onSaved={clearSelection}
-                renderTrigger={(toggle) => (
-                    <button type="button" className="pt-ab-btn" disabled={none} onClick={toggle}>
-                        <CalendarIcon /> <span>Set date</span>
-                    </button>
-                )}
-            />
             <button type="button" className="pt-ab-btn" disabled={none} onClick={() => navigate('tools', { filenames: selection.slice(0, 50).join(',') })}>
                 <WrenchScrewdriverIcon /> <span>Workbench</span>
             </button>
-            <Menu
-                align="right"
-                renderTrigger={(toggle) => (
-                    <button type="button" className="pt-ab-btn" disabled={none} onClick={toggle}>
-                        <MoreIcon /> <span>More</span>
-                    </button>
-                )}
-            >
-                {(close) => (
-                    <div className="pt-fm-menu">
-                        <button type="button" className="pt-fm-item" onClick={() => { close(); void downloadSelection(); }}>
-                            <DownloadIcon /> Download
-                        </button>
-                    </div>
-                )}
-            </Menu>
+            <button type="button" className="pt-ab-btn" disabled={none} aria-haspopup="dialog" onClick={() => { setMoreMode('list'); setMoreOpen(true); }}>
+                <MoreIcon /> <span>More</span>
+            </button>
             <button type="button" className="pt-ab-btn danger" disabled={none} onClick={() => void confirmDelete()}>
                 <TrashIcon /> <span>Delete</span>
             </button>
@@ -131,6 +121,23 @@ const CommandBar: React.FC = () => {
             {/* Rendered outside the More menu so the sheet survives that menu
                 closing (it's portalled to <body>; a click inside it reads as an
                 outside-click to the popover). */}
+            <BottomSheet open={moreOpen} onClose={() => setMoreOpen(false)} title={`${selection.length} selected`}>
+                {moreMode === 'date' ? (
+                    <DateForm ids={selection} close={() => setMoreOpen(false)} onSaved={clearSelection} />
+                ) : (
+                    <div className="pt-fm-menu pt-more-sheet">
+                        <button type="button" className="pt-fm-item" onClick={() => { setMoreOpen(false); setAlbumOpen(true); }}>
+                            <AddToAlbumIcon /> Add to album
+                        </button>
+                        <button type="button" className="pt-fm-item" onClick={() => setMoreMode('date')}>
+                            <CalendarIcon /> Set date
+                        </button>
+                        <button type="button" className="pt-fm-item" onClick={() => { setMoreOpen(false); void downloadSelection(); }}>
+                            <DownloadIcon /> Download originals
+                        </button>
+                    </div>
+                )}
+            </BottomSheet>
             <AddToAlbumSheet open={albumOpen} onClose={() => setAlbumOpen(false)} photoIds={selection} onAdded={clearSelection} />
         </div>
     );

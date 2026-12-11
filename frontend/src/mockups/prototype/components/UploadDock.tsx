@@ -54,7 +54,7 @@ const ResultBar: React.FC<{
     onDismiss?: () => void;
     finished?: boolean;
 }> = ({ narrow, bad, title, sub, action, onDismiss, finished }) => (
-    <StackWidget id="upload-result" finished={finished} onDismiss={onDismiss}>
+    <StackWidget id="upload-result" finished={finished} onDismiss={onDismiss} title={title}>
     <div className={`up-dock up-result ${narrow ? 'up-bar' : 'up-tray'}`} role="status" aria-live="polite">
         <div className="up-rr">
             <span className={`up-ico${bad ? ' bad' : ''}`}>{bad ? <CircleAlert aria-hidden="true" /> : <CheckGlyph aria-hidden="true" />}</span>
@@ -72,7 +72,7 @@ export const PickerWaitCard: React.FC = () => {
     const narrow = useNarrow();
     if (!pickerWaitNotice) return null;
     return (
-        <StackWidget id="picker-wait">
+        <StackWidget id="picker-wait" title="Preparing your photos…">
             <div className={`up-dock up-result ${narrow ? 'up-bar' : 'up-tray'}`} role="status" aria-live="polite">
                 <div className="up-rr">
                     <span className="up-ico"><CloudUpload aria-hidden="true" /></span>
@@ -362,7 +362,7 @@ export const UploadDock: React.FC = () => {
         if (narrow) {
             return (
                 <>
-                    <StackWidget id="upload">
+                    <StackWidget id="upload" title={heading} percent={uploadActive && !cancelling && !resuming ? pct : null}>
                     <div className="up-dock up-bar">
                         <button type="button" className="up-head" onClick={() => setSheetOpen(true)} aria-label={`${title}. ${sub}. Show details`}>
                             {icon}
@@ -405,7 +405,7 @@ export const UploadDock: React.FC = () => {
 
         // A tray at the bottom right on desktop, collapsible to one line.
         return (
-            <StackWidget id="upload">
+            <StackWidget id="upload" title={heading} percent={uploadActive && !cancelling && !resuming ? pct : null}>
             <div className="up-dock up-tray" role="region" aria-label="Upload progress">
                 <div className="up-uh">
                     {icon}
