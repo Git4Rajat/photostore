@@ -16,7 +16,8 @@ if [ "${ROLE}" = "archive" ] && [ -n "${SPA_BASE_URL:-}" ]; then
     python -c "import sys, urllib.request as u; u.urlopen(sys.argv[1].rstrip('/') + '/health', timeout=30).read()" "${SPA_BASE_URL}" >/dev/null 2>&1 &
 fi
 
-echo "EXIF runtime version=$(exiftool -ver)"
+# The core image has no ExifTool (core never extracts EXIF), so only report it where it is installed.
+if command -v exiftool >/dev/null 2>&1; then echo "EXIF runtime version=$(exiftool -ver)"; fi
 
 if [ "${ROLE}" = "wave-recovery" ]; then
     exec python -u -m wave_recovery
