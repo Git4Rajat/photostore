@@ -167,6 +167,9 @@ param semanticTextEmbeddingEnabled bool = false
 @description('Serve gallery pages from each library database (tile rows) instead of one table read per photo. On by default; settled photos only, and a photo changed on the serving replica in the last 10 minutes is read live. Libraries built before this release must rebuild their database first.')
 param galleryPagesFromDb bool = true
 
+@description('Libraries with more photos than this are paged from the server instead of downloading the whole-library sort index first (about 190 B per photo compressed, which a slow connection waits for before the first photo shows). Applies to the core role. 0 turns it off, which keeps the download for every library below the built-in 200,000-row limit.')
+param sortIndexClientMaxRows int = 10000
+
 
 @description('Enable managed WebSocket index-ready notifications. Adds a Free-tier Web PubSub unit (20 concurrent connections, 20,000 messages/day); browsers beyond the cap, and any outage, fall back to polling.')
 param enableIndexPush bool = true
@@ -1122,6 +1125,7 @@ resource core 'Microsoft.App/containerApps@2025-01-01' = {
             // Must fit the replica's ephemeral storage (0.5 vCPU -> ~2GiB); oldest files evicted.
             { name: 'SEARCH_DB_MAX_CACHE_MB', value: '1200' }
             { name: 'GALLERY_PAGES_FROM_DB', value: galleryPagesFromDb ? 'true' : 'false' }
+            { name: 'SORT_INDEX_CLIENT_MAX_ROWS', value: string(sortIndexClientMaxRows) }
             // Gunicorn workers are separate processes and the app is imported
             // AFTER fork (no --preload), so every worker loads its own copy of
             // numpy/scipy/scikit-learn/Pillow + the Azure SDKs (~250-350 MB

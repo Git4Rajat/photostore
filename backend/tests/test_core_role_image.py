@@ -83,8 +83,9 @@ def test_pinning_a_four_image_release_sets_core_in_every_template_and_leaves_old
         pinned = pin_images.pin(text, FOUR)
         assert FOUR['core'] in pinned, name
         assert f"'{FOUR['core']}'" in pinned or f'"{FOUR["core"]}"' in pinned, name
-        # A release without a core image leaves the (empty) parameter default alone.
-        assert re.search(r"coreRoleImage string = ''|\"coreRoleImage\": \{\s*\"type\": \"string\",\s*\"defaultValue\": \"\"", pin_images.pin(text, IMAGES)), name
+        # A release without a core image leaves whatever the parameter currently holds alone.
+        assert pin_images.pin(text, IMAGES).count('coreRoleImage') == text.count('coreRoleImage'), name
+        assert re.findall(r"coreRoleImage string = '[^']*'", pin_images.pin(text, IMAGES)) == re.findall(r"coreRoleImage string = '[^']*'", text), name
 
 
 def test_compiled_template_runs_core_on_the_core_image_and_gives_it_that_identity():
