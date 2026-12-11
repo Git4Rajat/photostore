@@ -5,7 +5,7 @@ import { Spinner } from './bits';
 import { TurnedVideoControls } from './TurnedVideoControls';
 import { isOpenSwipe, startsInBottomZone } from './bottomSwipeUp';
 import ViewerFilmstrip, { type ViewerStrip } from './ViewerFilmstrip';
-import { SLIDE_EASE, SLIDE_MS, commitsSwipe, dragOffset, lockAxis } from './swipeNavigate';
+import { PAGE_GAP_PX, SLIDE_EASE, SLIDE_MS, commitsSwipe, dragOffset, lockAxis } from './swipeNavigate';
 
 export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 4;
@@ -537,7 +537,7 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     const peekNextRef = useRef<HTMLDivElement>(null);
     // The neighbour that was dragged in stays up, in place, until the real photo has loaded behind it.
     const [heldPeek, setHeldPeek] = useState<ViewerPeek | null>(null);
-    const stageWidth = () => stageRef.current?.clientWidth || window.innerWidth;
+    const stageWidth = () => (stageRef.current?.clientWidth || window.innerWidth) + PAGE_GAP_PX;
     const slideTimersRef = useRef<number[]>([]);
     const onStepRef = useRef(onStep);
     onStepRef.current = onStep;
