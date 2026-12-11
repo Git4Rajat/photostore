@@ -409,7 +409,17 @@ export const PersonDetailPage: React.FC = () => {
                 <div className="pt-merge-list">
                     {mergeMatches.length === 0 && <p className="pt-grid-empty">No one matches.</p>}
                     {mergeMatches.map((o) => (
-                        <button key={o.id} type="button" className="pt-merge-option" onClick={() => { mergePeople(o.id, person.id); setMergeOpen(false); }}>
+                        <button key={o.id} type="button" className="pt-merge-option" onClick={() => {
+                            setMergeOpen(false);
+                            // The survivor keeps its id and name. Picking a named person from an unnamed
+                            // cluster's page must not delete the named one: fold this cluster into them instead.
+                            if (o.name && !person.name) {
+                                mergePeople(person.id, o.id);
+                                navigate('person', { personId: o.id });
+                            } else {
+                                mergePeople(o.id, person.id);
+                            }
+                        }}>
                             <MergeFace person={o} />
                             <span><b>{o.name ?? 'Not named yet'}</b><small>{plural(o.faceCount ?? 0, 'photo')}</small></span>
                         </button>
