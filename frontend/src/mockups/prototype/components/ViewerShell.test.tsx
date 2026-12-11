@@ -470,6 +470,21 @@ describe('ViewerShell swipe between photos', () => {
         expect(prev.style.transform).toBe(`translateX(${-50 - window.innerWidth}px)`);
     });
 
+    it('holds the blank tile after a swipe to a photo with no thumbnail, so there is no black flash', async () => {
+        const { rerender } = render(<ViewerShell {...props({ index: 1, count: 3, peek: { prev: { src: 'https://x/p.jpg' }, next: null } })} />);
+        touch(stageEl(), 'touchStart', 300, 300);
+        touch(stageEl(), 'touchMove', 200, 300);
+        touch(stageEl(), 'touchEnd', 100, 300);
+        await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+        rerender(<ViewerShell {...props({ index: 2, count: 3, photoKey: 'IMG_2.HEIC', filename: 'IMG_2.HEIC', peek: { prev: { src: 'https://x/1.jpg' }, next: null } })} />);
+        const held = document.querySelector<HTMLElement>('.pt-viewer-peek.held');
+        expect(held?.querySelector('.pt-viewer-peek-blank')).not.toBeNull();
+        expect(slide().style.transform).toBe(''); // not re-sliding in from the side
+        expect(slide().style.transition).toBe('none');
+        fireEvent.load(screen.getByAltText('IMG_2.HEIC'));
+        expect(document.querySelector('.pt-viewer-peek.held')).toBeNull();
+    });
+
     it('has no tile past the first or last photo', () => {
         render(<ViewerShell {...props({ index: 0, count: 2, peek: { prev: null, next: null } })} />);
         expect(document.querySelector('.pt-viewer-peek.prev')).toBeNull();

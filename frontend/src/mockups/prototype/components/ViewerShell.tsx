@@ -565,7 +565,10 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     const commitStep = (dir: number) => {
         if (prefersReducedMotion()) { slideTo(0, false); onStepRef.current(dir); return; }
         const width = stageWidth();
-        const img = (dir > 0 ? peekRef.current?.next : peekRef.current?.prev) ?? null;
+        // With peeks on, a neighbour without a thumbnail was dragged in as a blank tile: hold that (empty
+        // src), never a gap. Without peeks there is nothing on screen to hold, so the new photo slides in.
+        const side = dir > 0 ? peekRef.current?.next : peekRef.current?.prev;
+        const img: ViewerPeek | null = side ?? (peekRef.current ? { src: '' } : null);
         slideBusyRef.current = true;
         slideTo(-dir * width, true);
         slideTimersRef.current.push(window.setTimeout(() => {
@@ -740,7 +743,7 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                     {/* A neighbour with no thumbnail yet still slides in, as a blank tile, rather than leaving a gap. */}
                     {peek && index > 0 && <div ref={peekPrevRef} className="pt-viewer-peek prev" aria-hidden="true">{peek.prev ? <img src={peek.prev.src} alt="" draggable={false} style={peek.prev.style} /> : <div className="pt-viewer-peek-blank" />}</div>}
                     {peek && index < count - 1 && <div ref={peekNextRef} className="pt-viewer-peek next" aria-hidden="true">{peek.next ? <img src={peek.next.src} alt="" draggable={false} style={peek.next.style} /> : <div className="pt-viewer-peek-blank" />}</div>}
-                    {heldPeek && <div className="pt-viewer-peek held" aria-hidden="true"><img src={heldPeek.src} alt="" draggable={false} style={heldPeek.style} /></div>}
+                    {heldPeek && <div className="pt-viewer-peek held" aria-hidden="true">{heldPeek.src ? <img src={heldPeek.src} alt="" draggable={false} style={heldPeek.style} /> : <div className="pt-viewer-peek-blank" />}</div>}
                     <div
                         ref={photoRef}
                         className="pt-viewer-photo"
