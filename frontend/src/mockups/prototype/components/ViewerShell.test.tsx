@@ -446,6 +446,25 @@ describe('ViewerShell swipe between photos', () => {
         expect(slide().style.transform).toBe('');
     });
 
+    it('under prefers-reduced-motion the next photo fades in (Web Animations) instead of cutting', () => {
+        reduceMotion(true);
+        const animate = vi.fn();
+        (HTMLElement.prototype as unknown as { animate: unknown }).animate = animate;
+        try {
+            const onStep = vi.fn();
+            const { rerender } = render(<ViewerShell {...props({ index: 1, count: 3, onStep })} />);
+            touch(stageEl(), 'touchStart', 300, 300);
+            touch(stageEl(), 'touchEnd', 100, 300);
+            expect(animate).not.toHaveBeenCalled();
+            rerender(<ViewerShell {...props({ index: 2, count: 3, photoKey: 'IMG_2.HEIC', filename: 'IMG_2.HEIC', onStep })} />);
+            expect(animate).toHaveBeenCalledTimes(1);
+            expect(animate.mock.calls[0][0]).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+            expect(slide().style.transition).toBe('none');
+        } finally {
+            delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate;
+        }
+    });
+
     it('draws the neighbours beside the photo while dragging, and keeps the one swiped in until the photo loads', async () => {
         const peek = { prev: { src: 'https://x/prev.jpg' }, next: { src: 'https://x/next.jpg' } };
         const { rerender } = render(<ViewerShell {...props({ index: 1, count: 3, peek })} />);

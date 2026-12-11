@@ -34,3 +34,6 @@ export const commitsSwipe = (dx: number, dt: number, width: number, canStep: boo
     if (dist >= Math.min(width * COMMIT_FRACTION, COMMIT_MAX_PX)) return true;
     return dist >= FLICK_MIN_PX && dt > 0 && dist / dt >= FLICK_VELOCITY;
 };
+
+/** Under Reduce Motion the next photo fades in over this long instead of sliding. */
+export const FADE_MS = 260;
