@@ -53,13 +53,13 @@ param emailDataLocation string = 'Europe'
 param browserUploadPreparation bool = true
 
 @description('Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest.')
-param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:1a352aac97635ca750840d1144700951ae8552c47ba246bb6227e2cf2d3c459c'
+param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:80e84cd63a8041c9887312b3594aa2a69a9756cc456751667433d3da60f50b7c'
 
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
-param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:a3a4ce67723874ca914fc28ec28e57e233ce7b4e6e02ca4da814075dd195812d'
+param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:aaff8f4858d20c306021916c5897648f3948d9ae9c44cbe7a35b21b84f4590b6'
 
 @description('Public vision (server-side image processing) image. Separate from coreImage (unlike the clustering `cluster` role, which reuses it) because vision needs torch/open_clip/onnxruntime/opencv/mediapipe/tesseract -- multiple GB of extra weight that would slow every core/cluster cold start if bundled into their shared image. Same digest-pinning guidance as coreImage applies.')
-param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:a2d81160b429c469df2c5b2234bb66acdf7212791d661c18f82fb2b576720b52'
+param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:18f99e0f24c4d80397329899652164d944db5e80cf299b3467c519f1b685be82'
 
 @description('Quota in GiB for the dedicated clustering FAISS checkpoint SMB share. Local SQLite/work files remain on ephemeral storage.')
 @minValue(1)
@@ -151,12 +151,12 @@ param enableWaveExecution bool = true
 @description('Enroll newly created empty libraries only. Existing libraries never change ownership.')
 param enableNewWaveLibraries bool = true
 @description('Exact-image capability ID. Fresh wave activation requires the seeded release certificate; never leave empty.')
-param waveCapabilityId string = '91667b560711ecdd301cbad80767fdc0d1ed5322bb1a808339df383b8b1e6580'
+param waveCapabilityId string = 'b61d1e1d0054d9713e04c5791ae1646973bef0f01fc4ddb7b476e8ec8b0b4a66'
 
 @description('Earlier release certificates this release may replace in place (set by the release pin job).')
-param waveCompatibleCapabilities string = '53f37475f4b656b3589f77262f1ec9c723902f7e6f7311ebeae73feefc571a49,65b89576a7365357056e946e39c46824bd0856a7a94af3305f1aaf40bf715ccc,e88aae04f407c53f51d517d63045956b7e3eb344be3964c552de3e60ed22cbfc,c9a75bd51ffdcb9b8bb50e37ae6642ec66f8e763db2e8520ce6681ff519b8ae1,ea736fb931b079c4beb7a9247cf85b02a724a5b28bf022d52affc7069fc1ff7b,f315fe9711cd212ebe8c3a0b40a8148c4f58e7e5cc7db022aa5815a52dca34bc,8ae1e2b4c5051d02f5151ef9ea0fa716f4ae3ab82d25765a69f0b6578ab0b304,25b3f4c9e6b34162f267f4b37fda996c3fe1f19d3e8c5841137255546d7c185c'
+param waveCompatibleCapabilities string = '91667b560711ecdd301cbad80767fdc0d1ed5322bb1a808339df383b8b1e6580,53f37475f4b656b3589f77262f1ec9c723902f7e6f7311ebeae73feefc571a49,65b89576a7365357056e946e39c46824bd0856a7a94af3305f1aaf40bf715ccc,e88aae04f407c53f51d517d63045956b7e3eb344be3964c552de3e60ed22cbfc,c9a75bd51ffdcb9b8bb50e37ae6642ec66f8e763db2e8520ce6681ff519b8ae1,ea736fb931b079c4beb7a9247cf85b02a724a5b28bf022d52affc7069fc1ff7b,f315fe9711cd212ebe8c3a0b40a8148c4f58e7e5cc7db022aa5815a52dca34bc,8ae1e2b4c5051d02f5151ef9ea0fa716f4ae3ab82d25765a69f0b6578ab0b304'
 @description('Source commit of the pinned release (set by the release pin job).')
-param waveSourceCommit string = 'c16934f3aa112e43fbff0617a4b28e5a1dbf41b3'
+param waveSourceCommit string = '607e748aa509dbd475e2716d81295b69ddfe77e1'
 @description('Fresh-install preparation only: block upload intake and run certificate seeding as a manual recovery job. Activate only after that job succeeds.')
 param waveBootstrapPending bool = false
 @description('Have Vision encode a text vector of each photo description while processing (about 126 ms per photo). Off by default: search ranks on the image vector and the indexes rebuild any text vector they need.')
