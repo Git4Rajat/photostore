@@ -600,8 +600,10 @@ def test_inline_packet_refused_when_switch_off_or_for_video(monkeypatch, setting
 
 
 def test_inline_offer_follows_the_switch(monkeypatch):
-    monkeypatch.delenv('UPLOAD_METADATA_INLINE_ENABLED', raising=False)
+    monkeypatch.setenv('UPLOAD_METADATA_INLINE_ENABLED', 'false')
     assert transport.inline_max_bytes('photo.jpg') == 0
+    monkeypatch.delenv('UPLOAD_METADATA_INLINE_ENABLED', raising=False)
+    assert transport.inline_max_bytes('photo.jpg') == transport.INLINE_MAX_BYTES
     monkeypatch.setenv('UPLOAD_METADATA_INLINE_ENABLED', 'true')
     assert transport.inline_max_bytes('photo.jpg') == transport.INLINE_MAX_BYTES
     assert transport.inline_max_bytes('clip.mov') == 0

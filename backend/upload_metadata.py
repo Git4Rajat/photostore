@@ -372,7 +372,7 @@ def qualified_family(filename):
 
 
 def inline_enabled():
-    return os.getenv('UPLOAD_METADATA_INLINE_ENABLED', 'false').lower() == 'true'
+    return os.getenv('UPLOAD_METADATA_INLINE_ENABLED', 'true').lower() == 'true'
 
 
 def inline_max_bytes(filename=''):
