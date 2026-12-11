@@ -154,6 +154,9 @@ param semanticTextEmbeddingEnabled bool = false
 @description('Serve gallery pages from each library database (tile rows) instead of one table read per photo. On by default; settled photos only, and a photo changed on the serving replica in the last 10 minutes is read live. Libraries built before this release must rebuild their database first.')
 param galleryPagesFromDb bool = true
 
+@description('Skip the startup table/queue/container "create if not exists" calls on boots of an image that already ran them (recorded in the config table per image). Turn off to run them on every boot, for example after deleting a table by hand.')
+param startupProvisioningMarker bool = true
+
 @description('Libraries with more photos than this are paged from the server instead of downloading the whole-library sort index first (about 190 B per photo compressed, which a slow connection waits for before the first photo shows). Applies to the core role. 0 turns it off, which keeps the download for every library below the built-in 200,000-row limit.')
 param sortIndexClientMaxRows int = 10000
 
@@ -256,6 +259,7 @@ module app 'resources.bicep' = {
     waveBootstrapPending: waveBootstrapPending
     semanticTextEmbeddingEnabled: semanticTextEmbeddingEnabled
     galleryPagesFromDb: galleryPagesFromDb
+    startupProvisioningMarker: startupProvisioningMarker
     sortIndexClientMaxRows: sortIndexClientMaxRows
     logAnalyticsWorkspaceName: logAnalyticsWorkspaceName
     enableLogAnalytics: enableLogAnalytics

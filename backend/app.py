@@ -274,6 +274,53 @@ import storage_utils as storage_utils_module
 perf_instrumentation.install(app)
 placeholder_bytes = create_placeholder_thumbnail()
 
+# Boot stage timings: logged once as a single line when the module finishes importing, so a cold start can be
+# broken down from the logs alone (the worker serves nothing until this import completes).
+_BOOT_START = time.monotonic()
+_BOOT_MARKS: List[Tuple[str, int]] = []
+
+
+def _boot_mark(label: str) -> None:
+    _BOOT_MARKS.append((label, int((time.monotonic() - _BOOT_START) * 1000)))
+
+
+# Startup provisioning marker. Every table, queue and container "create if not exists" below answers "already
+# exists" on every boot after the first, yet a cold core replica waited on ~60 of them (two sequential fan-outs on a
+# half-vCPU) before serving anything. The set of things to create only changes with the code, so a successful run is
+# recorded per image (UPLOAD_WAVE_DEPLOYMENT_ID is the running image reference) and later boots of the same image
+# skip them. A new image, a fresh install (no config table or row yet), or a failed read runs them exactly as before.
+_STARTUP_ENSURES_SKIPPED = False
+_STARTUP_MARKER_PARTITION = 'startup-provisioned'
+
+
+def _startup_marker_key() -> str:
+    image = os.getenv('UPLOAD_WAVE_DEPLOYMENT_ID', '').strip()
+    # Roles create different sets (only core/upload create the upload-sessions table), so each role keeps its own.
+    role = os.getenv('APP_ROLE', 'core').strip().lower() or 'core'
+    return hashlib.sha256(f'{role}|{image}'.encode()).hexdigest()[:40] if image else ''
+
+
+def _startup_ensures_already_done(config_table) -> bool:
+    key = _startup_marker_key()
+    if not key or config_table is None or os.getenv('STARTUP_PROVISIONING_MARKER', 'true').lower() not in ('1', 'true', 'yes'):
+        return False
+    try:
+        config_table.get_entity(_STARTUP_MARKER_PARTITION, key)
+        return True
+    except Exception:
+        return False
+
+
+def _record_startup_ensures_done(config_table) -> None:
+    key = _startup_marker_key()
+    if not key or config_table is None:
+        return
+    try:
+        config_table.upsert_entity({'PartitionKey': _STARTUP_MARKER_PARTITION, 'RowKey': key,
+                                    'recordedAt': datetime.now(timezone.utc).isoformat()})
+    except Exception as exc:
+        app.logger.debug('Startup provisioning marker not recorded: %s', exc)
+
 # Face embeddings are unit-normalized before clustering. Browser-generated
 # embeddings are the clustering source of truth now, so version gating must stay
 # strict and avoid comparing mixed embedding sources.
@@ -1786,6 +1833,10 @@ def _init_storage_clients():
     # connection" warnings seen under concurrent enqueue load). Local/Azurite
     # (STORAGE_CONNECTION_STRING branch, above) doesn't set this at all, so it
     # logs the urllib3 default there instead.
+    global _STARTUP_ENSURES_SKIPPED
+    _boot_mark('storage_clients_built')
+    _STARTUP_ENSURES_SKIPPED = _startup_ensures_already_done(config_table_client_local)
+    _boot_mark('provisioning_marker_checked')
     app.logger.info(
         'Storage connection pools: maxsize=%s (blob/table/queue) managed_identity=%s',
         STORAGE_CONNECTION_POOL_MAXSIZE if not STORAGE_CONNECTION_STRING else 'default(10)',
@@ -1840,8 +1891,12 @@ def _init_storage_clients():
         threading.Thread(target=_run_ensure, args=(_ensure_fns,), name='storage-ensure', daemon=True).start()
     else:
         _ensure_blocking_fns.extend(_ensure_fns)
+    if _STARTUP_ENSURES_SKIPPED:
+        # Created by an earlier boot of this same image (see the marker above).
+        _ensure_blocking_fns = []
     if _ensure_blocking_fns:
         _run_ensure(_ensure_blocking_fns)
+    _boot_mark('ensures_1_done')
 
     library_store = library_utils.LibraryStore(
         users_table=users_table_client,
@@ -1904,6 +1959,7 @@ def _init_storage_clients():
         source_policy_check=lambda uid: __import__('processing_cleanup').check_source_policy(jobs_table_client,uid),
         wave_owned=lambda uid: _library_cut_over_to_waves(uid),
     )
+    _boot_mark('owner_and_storage_configured')
     _prime_vector_indexes_on_startup()
 
 
@@ -21330,8 +21386,12 @@ def _run_optional_startup_helper(fn_name):
 
 
 _OPTIONAL_STARTUP_HELPERS = ('create_blob_containers', 'create_metadata_table', 'create_embeddings_table', 'create_face_embeddings_table', 'create_search_index_dirty_table', 'create_albums_table', 'create_album_token_index_table', 'create_face_table', 'create_person_table', 'create_merge_table', 'create_jobs_table', 'create_workbench_actions_table', 'create_image_names_table', 'create_hash_index_table', 'create_filename_owners_table', 'create_trash_index_table', 'create_people_dirty_set_table', 'create_albums_dirty_set_table')
-with ThreadPoolExecutor(max_workers=len(_OPTIONAL_STARTUP_HELPERS), thread_name_prefix='startup-ensure') as _startup_pool:
-    list(_startup_pool.map(_run_optional_startup_helper, _OPTIONAL_STARTUP_HELPERS))
+if not _STARTUP_ENSURES_SKIPPED:
+    with ThreadPoolExecutor(max_workers=len(_OPTIONAL_STARTUP_HELPERS), thread_name_prefix='startup-ensure') as _startup_pool:
+        list(_startup_pool.map(_run_optional_startup_helper, _OPTIONAL_STARTUP_HELPERS))
+    # Both fan-outs have now run for this image; later boots of it skip them. Off the boot path.
+    threading.Thread(target=_record_startup_ensures_done, args=(config_table_client,), name='startup-marker', daemon=True).start()
+_boot_mark('ensures_2_done')
 
 
 # --- Blueprints -------------------------------------------------------
@@ -21413,3 +21473,8 @@ if not any(rule.rule == '/health' for rule in app.url_map.iter_rules()):
     @app.route('/health', methods=['GET'])
     def _role_health():
         return jsonify({'status': 'healthy', 'role': _app_role})
+
+_boot_mark('blueprints_registered')
+app.logger.info('Boot stages (ms since app import began, ensures %s): %s',
+                'skipped' if _STARTUP_ENSURES_SKIPPED else 'run',
+                ', '.join(f'{label}={ms}' for label, ms in _BOOT_MARKS))
