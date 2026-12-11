@@ -5,7 +5,7 @@ import { Spinner } from './bits';
 import { TurnedVideoControls } from './TurnedVideoControls';
 import { isOpenSwipe, startsInBottomZone } from './bottomSwipeUp';
 import ViewerFilmstrip, { type ViewerStrip } from './ViewerFilmstrip';
-import { SLIDE_MS, commitsSwipe, dragOffset, lockAxis } from './swipeNavigate';
+import { SLIDE_EASE, SLIDE_MS, commitsSwipe, dragOffset, lockAxis } from './swipeNavigate';
 
 export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 4;
@@ -552,7 +552,7 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
         const photo = photoRef.current;
         if (!photo) return;
         // Reduce Motion drops the animations (settling, sliding out and in), not the finger-following drag.
-        const transition = animate && !prefersReducedMotion() ? `transform ${SLIDE_MS}ms ease-out` : 'none';
+        const transition = animate && !prefersReducedMotion() ? `transform ${SLIDE_MS}ms ${SLIDE_EASE}` : 'none';
         photo.style.transition = transition;
         photo.style.transform = x ? `translateX(${x}px)` : '';
         const w = stageWidth();

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import ViewerShell, { liveCorner, TOOLS_HIDE_MS, type ViewerShellProps } from './ViewerShell';
+import { SLIDE_MS } from './swipeNavigate';
 
 const props = (overrides: Partial<ViewerShellProps> = {}): ViewerShellProps => ({
     photoKey: 'IMG_1.HEIC', filename: 'IMG_1.HEIC', title: 'IMG_1.HEIC', index: 0, count: 2,
@@ -227,7 +228,7 @@ describe('ViewerShell floating panel', () => {
         const stage = document.querySelector('.pt-viewer-stage')!;
         touch(stage, 'touchStart', 300, 300);
         touch(stage, 'touchEnd', 150, 300);
-        await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+        await act(async () => { await new Promise((r) => setTimeout(r, SLIDE_MS + 80)); });
         expect(onStep).toHaveBeenCalledWith(1);
     });
 });
@@ -254,7 +255,7 @@ describe('ViewerShell swipe down to close', () => {
         touch(stage, 'touchEnd', 200, 150);
         touch(stage, 'touchStart', 300, 100);
         touch(stage, 'touchEnd', 150, 160);
-        await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+        await act(async () => { await new Promise((r) => setTimeout(r, SLIDE_MS + 80)); });
         expect(onClose).not.toHaveBeenCalled();
         expect(onStep).toHaveBeenCalledWith(1);
     });
@@ -393,7 +394,7 @@ describe('ViewerShell swipe between photos', () => {
         touch(stageEl(), 'touchEnd', 100, 300);
         expect(onStep).not.toHaveBeenCalled();
         expect(slide().style.transform).toMatch(/translateX\(-\d+px\)/);
-        act(() => { vi.advanceTimersByTime(250); });
+        act(() => { vi.advanceTimersByTime(SLIDE_MS + 30); });
         expect(onStep).toHaveBeenCalledWith(1);
         rerender(<ViewerShell {...props({ index: 2, count: 3, photoKey: 'IMG_2.HEIC', filename: 'IMG_2.HEIC', onStep })} />);
         expect(slide().style.transform).toBe('');
@@ -405,7 +406,7 @@ describe('ViewerShell swipe between photos', () => {
         render(<ViewerShell {...props({ index: 1, count: 3 })} />);
         touch(stageEl(), 'touchStart', 300, 300);
         touch(stageEl(), 'touchEnd', 100, 300);
-        act(() => { vi.advanceTimersByTime(500); });
+        act(() => { vi.advanceTimersByTime(SLIDE_MS + 300); });
         expect(slide().style.transform).toBe('');
     });
 
@@ -455,7 +456,7 @@ describe('ViewerShell swipe between photos', () => {
         expect(peekEl('next').style.transform).toBe(`translateX(${-50 + window.innerWidth}px)`);
         expect(peekEl('prev').style.transform).toBe(`translateX(${-50 - window.innerWidth}px)`);
         touch(stageEl(), 'touchEnd', 100, 300);
-        await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+        await act(async () => { await new Promise((r) => setTimeout(r, SLIDE_MS + 80)); });
         rerender(<ViewerShell {...props({ index: 2, count: 3, photoKey: 'IMG_2.HEIC', filename: 'IMG_2.HEIC', peek: { prev: { src: 'https://x/1.jpg' }, next: null } })} />);
         expect(document.querySelector('.pt-viewer-peek.held img')?.getAttribute('src')).toBe('https://x/next.jpg');
         fireEvent.load(screen.getByAltText('IMG_2.HEIC'));
@@ -476,7 +477,7 @@ describe('ViewerShell swipe between photos', () => {
         touch(stageEl(), 'touchStart', 300, 300);
         touch(stageEl(), 'touchMove', 200, 300);
         touch(stageEl(), 'touchEnd', 100, 300);
-        await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+        await act(async () => { await new Promise((r) => setTimeout(r, SLIDE_MS + 80)); });
         rerender(<ViewerShell {...props({ index: 2, count: 3, photoKey: 'IMG_2.HEIC', filename: 'IMG_2.HEIC', peek: { prev: { src: 'https://x/1.jpg' }, next: null } })} />);
         const held = document.querySelector<HTMLElement>('.pt-viewer-peek.held');
         expect(held?.querySelector('.pt-viewer-peek-blank')).not.toBeNull();
