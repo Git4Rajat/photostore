@@ -867,6 +867,21 @@ figure.shot.md { width: 540px; }
 .fbar { height: 2px; margin: 6px 24px 0; background: var(--v-line); position: relative; border-radius: 2px; }
 .fbar i { position: absolute; top: 0; bottom: 0; width: 8%; background: var(--v-accent); border-radius: 2px; }
 .fhint { text-align: center; font-size: 11.5px; color: var(--v-muted); padding: 0 0 4px; }
+
+/* Selection bar with five actions, and a widget that folds to one line */
+.actbar.five .act { min-width: 0; flex: 1; font-size: 11px; }
+.wpill { display: flex; align-items: center; gap: 10px; padding: 0 8px 0 12px; height: 42px; border-radius: 21px; background: var(--surface); box-shadow: var(--shadow), 0 0 0 1px var(--line); }
+.wpill .ui { width: 24px; height: 24px; }
+.wpill b { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wpill em { font-style: normal; font-size: 12.5px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wpill .wf { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); flex: none; }
+.wpill .wf .i { width: 15px; height: 15px; }
+.wpill .pbar2 { position: absolute; left: 18px; right: 18px; bottom: 3px; height: 2px; background: var(--surface-2); border-radius: 2px; overflow: hidden; }
+.wpill .pbar2 i { display: block; height: 100%; background: var(--accent); }
+.wthumbs { display: flex; gap: 6px; }
+.wthumbs .t { width: 40px; height: 40px; border-radius: 7px; flex: none; opacity: 1; }
+.wc .wfold { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--surface-2); }
+.wc .wfold .i { width: 15px; height: 15px; }
 </style>
 </head>
 <body>
@@ -921,7 +936,7 @@ figure.shot.md { width: 540px; }
   <div class="wrap">
     <div class="brand"><span class="mark"><svg class="i"><use href="#i-keep"/></svg></span>Keepsake <small>redesign</small></div>
     <nav class="nav" aria-label="Sections">
-      <a href="#system">System</a><a href="#gallery">Gallery</a><a href="#filter">Filter</a><a href="#albums">Albums</a><a href="#people">People</a><a href="#notifications">Notifications</a><a href="#invites">Invites</a><a href="#delete-library">Delete library</a><a href="#login">Sign in</a><a href="#upload">Upload</a><a href="#processing">After upload</a><a href="#upload-actions">Cancel &amp; retry</a><a href="#upload-resume">Pause &amp; resume</a><a href="#upload-story">Upload in the bell</a><a href="#stacked-widgets">Stacked widgets</a><a href="#floating-buttons">Floating buttons</a><a href="#tools">Tools</a><a href="#stopped-library">Stopped library</a><a href="#all-libraries">All libraries</a><a href="#filmstrip">Viewer filmstrip</a><a href="#emails">Emails</a><a href="#shared-static">Shared · instant</a><a href="#shared-full">Shared · full</a><a href="#desktop">Desktop</a>
+      <a href="#system">System</a><a href="#gallery">Gallery</a><a href="#filter">Filter</a><a href="#albums">Albums</a><a href="#people">People</a><a href="#notifications">Notifications</a><a href="#invites">Invites</a><a href="#delete-library">Delete library</a><a href="#login">Sign in</a><a href="#upload">Upload</a><a href="#processing">After upload</a><a href="#upload-actions">Cancel &amp; retry</a><a href="#upload-resume">Pause &amp; resume</a><a href="#upload-story">Upload in the bell</a><a href="#stacked-widgets">Stacked widgets</a><a href="#floating-buttons">Floating buttons</a><a href="#tools">Tools</a><a href="#stopped-library">Stopped library</a><a href="#all-libraries">All libraries</a><a href="#filmstrip">Viewer filmstrip</a><a href="#selection-bar">Selection bar</a><a href="#emails">Emails</a><a href="#shared-static">Shared · instant</a><a href="#shared-full">Shared · full</a><a href="#desktop">Desktop</a>
     </nav>
     <button class="tbtn" id="theme" type="button"><svg class="i"><use href="#i-sun"/></svg><span>Light mode</span></button>
   </div>
@@ -1030,8 +1045,7 @@ figure.shot.md { width: 540px; }
             <div class="day"><b>27 January 2024</b><span>Malmö</span></div>
             <div class="g c4" data-tiles="food*L*s snow*L*s"></div>
           </div>
-          <div class="actbar six">
-            <span class="act"><svg class="i"><use href="#i-addalbum"/></svg>Album</span>
+          <div class="actbar five">
             <span class="act"><svg class="i"><use href="#i-heart"/></svg>Like</span>
             <span class="act"><svg class="i"><use href="#i-star"/></svg>Rate</span>
             <span class="act"><svg class="i"><use href="#i-bench"/></svg>Workbench</span>
@@ -1040,7 +1054,7 @@ figure.shot.md { width: 540px; }
             <i class="home"></i>
           </div>
         </div></div>
-        <figcaption><b>Selecting</b>Selected photos get a filled check and an outline. Actions replace the tab bar instead of sitting on top of it: Album, Like, Rate, Workbench, More (which holds Download) and Delete. There is no per-photo Share, because sharing is done from an album.<span class="refs">Fixes #1 #8</span></figcaption>
+        <figcaption><b>Selecting</b>Selected photos get a filled check and an outline. Actions replace the tab bar instead of sitting on top of it: Like, Rate, Workbench, More and Delete. Add to album, Set date and Download live in More, so five labels fit without touching. There is no per-photo Share, because sharing is done from an album.<span class="refs">Fixes #1 #8</span></figcaption>
       </figure>
 
       <figure class="shot">
@@ -1053,8 +1067,7 @@ figure.shot.md { width: 540px; }
             <div class="day"><b>27 January 2024</b><span>Malmö</span></div>
             <div class="g c4" data-tiles="food*L*s snow*L*s"></div>
           </div>
-          <div class="actbar six">
-            <span class="act"><svg class="i"><use href="#i-addalbum"/></svg>Album</span>
+          <div class="actbar five">
             <span class="act"><svg class="i"><use href="#i-heart"/></svg>Like</span>
             <span class="act"><svg class="i"><use href="#i-star"/></svg>Rate</span>
             <span class="act"><svg class="i"><use href="#i-bench"/></svg>Workbench</span>
@@ -1346,7 +1359,7 @@ figure.shot.md { width: 540px; }
             <div class="g c3" data-tiles="aurora*s food*L*S fire*L*s snow*L*s"></div>
           </div>
           <div class="toast"><span>Removed 1 item from Malmö nights. It's still in Photos.</span><b>Undo</b></div>
-          <div class="actbar six">
+          <div class="actbar five">
             <span class="act pri"><svg class="i"><use href="#i-rmalbum"/></svg>Remove</span>
             <span class="act"><svg class="i"><use href="#i-heart"/></svg>Like</span>
             <span class="act"><svg class="i"><use href="#i-star"/></svg>Rate</span>
@@ -3419,8 +3432,7 @@ figure.shot.md { width: 540px; }
             <div class="day"><b>27 January 2024</b><span>Malmö</span></div>
             <div class="g c4" data-tiles="food*L*s snow*L*s"></div>
           </div>
-          <div class="actbar six">
-            <span class="act"><svg class="i"><use href="#i-addalbum"/></svg>Album</span>
+          <div class="actbar five">
             <span class="act"><svg class="i"><use href="#i-heart"/></svg>Like</span>
             <span class="act"><svg class="i"><use href="#i-star"/></svg>Rate</span>
             <span class="act"><svg class="i"><use href="#i-bench"/></svg>Workbench</span>
@@ -3815,6 +3827,40 @@ figure.shot.md { width: 540px; }
       </figure>
       <figure class="shot"><div class="phone"><div class="scr vw"><div class="sb" data-sb></div><div class="vtop"><span class="ibtn ghost"><svg class="i"><use href="#i-back"/></svg></span><div class="vt"><b>Malmö</b><span>10 Oct 2024 · 22:41</span></div><span class="ibtn ghost"><svg class="i"><use href="#i-more"/></svg></span></div><div style="flex:1;min-height:0;display:flex;align-items:center"><div class="vphoto ph-aurora" style="width:100%"></div></div><div class="fpos" style="padding:6px 18px 0"><b>October 2024</b><span>23 of 1,204</span></div><div class="film open scroll" style="padding:8px 18px 10px;justify-content:flex-start" data-tiles="shot notif portrait garden food snow aurora*C fire wedding city memoji indoor"></div><div class="vbar seven"><span class="act"><svg class="i"><use href="#i-heart"/></svg></span><span class="act"><svg class="i"><use href="#i-star"/></svg></span><span class="act"><svg class="i"><use href="#i-info"/></svg></span><span class="act"><svg class="i"><use href="#i-addalbum"/></svg></span><span class="act"><svg class="i"><use href="#i-bench"/></svg></span><span class="act"><svg class="i"><use href="#i-more"/></svg></span><span class="act"><svg class="i"><use href="#i-trash"/></svg></span><i class="home"></i></div></div></div>
         <figcaption><b>Phone · open</b>One tap opens full thumbnails with the month and position. It scrolls sideways. About three seconds after the last touch it tucks back in, and picking a photo closes it at once.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+    <!-- ========== SELECTION BAR ========== -->
+  <section class="sec" id="selection-bar">
+    <div class="sec-head">
+      <h2>Selecting while something runs</h2>
+      <p class="lede">On a phone the action bar and a running upload were fighting for the same strip of screen, and seven labels ran into each other (“RateSet date”). The bar is now five actions, and a widget folds to a single line that never covers it.</p>
+    </div>
+    <div class="frames">
+      <figure class="shot" style="width:100%;max-width:900px">
+        <div style="background:var(--surface);border-radius:18px;box-shadow:var(--shadow),0 0 0 1px var(--line);padding:22px 24px;font-size:13.5px;line-height:1.5;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:22px">
+          <div><b>Five actions, not seven</b><br>Like, Rate, Workbench, More, Delete. Add to album and Set date move into More with Download, so every label fits and Delete stays alone at the edge.</div>
+          <div><b>Widgets can fold</b><br>Every widget card has a small chevron. Folded, it is one line: the title, the percentage, a thin progress line. Tap it to open the full card again.</div>
+          <div><b>Folds by itself while you select</b><br>The moment you start selecting, a running widget folds, so the bar and the photos have the room. It opens again when you tap it, and stays as you left it afterwards.</div>
+          <div><b>Never on top of the bar</b><br>The widget or its folded line always sits above the action bar, with the photos scrolling underneath. Several widgets fold into one line that says “2 running”.</div>
+        </div>
+        <figcaption><b>Selection bar: the rules</b>This replaces the seven-item bar. It matches the mock-up’s Selecting frame, which had Album, Like, Rate, Workbench, More and Delete; Album now moves into More as well.</figcaption>
+      </figure>
+      <figure class="shot"><div class="phone"><div class="scr"><div class="sb" data-sb></div><div class="selhdr"><span class="link">Cancel</span><b>15 selected</b><span class="link">Select all</span></div><div class="content"><div class="day"><b>31 December 2026</b></div><div class="g c4" data-tiles="food*S snow*S fire*S road*S aurora*S forest*s field*s tunnel*s shot*s notif*s portrait garden food snow fire road"></div></div><div class="actbar five"><span class="act"><svg class="i"><use href="#i-heart"/></svg>Like</span><span class="act"><svg class="i"><use href="#i-star"/></svg>Rate</span><span class="act"><svg class="i"><use href="#i-bench"/></svg>Workbench</span><span class="act"><svg class="i"><use href="#i-more"/></svg>More</span><span class="act dan"><svg class="i"><use href="#i-trash"/></svg>Delete</span><i class="home"></i></div></div></div>
+        <figcaption><b>Selecting · nothing running</b>Five equal actions with room for their labels. Delete is the only red one.</figcaption>
+      </figure>
+      <figure class="shot"><div class="phone"><div class="scr"><div class="sb" data-sb></div><div class="selhdr"><span class="link">Cancel</span><b>15 selected</b><span class="link">Select all</span></div><div class="content"><div class="day"><b>31 December 2026</b></div><div class="g c4" data-tiles="food*S snow*S fire*S road*S aurora*S forest*s field*s tunnel*s shot*s notif*s portrait garden food snow fire road"></div></div><div class="wstk" style="bottom:86px"><div class="wpill" style="position:relative"><span class="ui"><svg class="i"><use href="#i-upload"/></svg></span><b>Uploading from another device</b><em>72%</em><span class="wf"><svg class="i" style="transform:rotate(-90deg)"><use href="#i-chev"/></svg></span><div class="pbar2"><i style="width:72%"></i></div></div></div><div class="actbar five"><span class="act"><svg class="i"><use href="#i-heart"/></svg>Like</span><span class="act"><svg class="i"><use href="#i-star"/></svg>Rate</span><span class="act"><svg class="i"><use href="#i-bench"/></svg>Workbench</span><span class="act"><svg class="i"><use href="#i-more"/></svg>More</span><span class="act dan"><svg class="i"><use href="#i-trash"/></svg>Delete</span><i class="home"></i></div></div></div>
+        <figcaption><b>Selecting · upload folded</b>The upload is one slim line above the bar, with the percentage and a thin progress line. The photos you are choosing keep almost all of the screen.</figcaption>
+      </figure>
+      <figure class="shot"><div class="phone"><div class="scr"><div class="sb" data-sb></div><div class="selhdr"><span class="link">Cancel</span><b>15 selected</b><span class="link">Select all</span></div><div class="content"><div class="day"><b>31 December 2026</b></div><div class="g c4" data-tiles="food*S snow*S fire*S road*S aurora*S forest*s field*s tunnel*s shot*s notif*s portrait garden food snow fire road"></div></div><div class="scrim" style="bottom:0"></div><div class="wstk" style="bottom:86px"><div class="wc"><div class="wc-prog"><div class="r"><span class="ui"><svg class="i"><use href="#i-upload"/></svg></span><div class="wt"><b>Uploading from another device</b><span>1,773 of 2,474 photos · 72%</span></div><span class="wfold"><svg class="i" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></span></div><div class="wthumbs film" style="padding:0;justify-content:flex-start" data-tiles="shot notif portrait garden food snow fire"></div><div class="prog lg"><i style="width:72%"></i></div></div></div></div><div class="actbar five"><span class="act"><svg class="i"><use href="#i-heart"/></svg>Like</span><span class="act"><svg class="i"><use href="#i-star"/></svg>Rate</span><span class="act"><svg class="i"><use href="#i-bench"/></svg>Workbench</span><span class="act"><svg class="i"><use href="#i-more"/></svg>More</span><span class="act dan"><svg class="i"><use href="#i-trash"/></svg>Delete</span><i class="home"></i></div></div></div>
+        <figcaption><b>Selecting · upload opened</b>Tapping the line opens the full card with its thumbnails and progress. The photos dim behind it, and the action bar stays fully visible below. The chevron folds it again.</figcaption>
+      </figure>
+      <figure class="shot"><div class="phone"><div class="scr"><div class="sb" data-sb></div><div class="selhdr"><span class="link">Cancel</span><b>15 selected</b><span class="link">Select all</span></div><div class="content"><div class="day"><b>31 December 2026</b></div><div class="g c4" data-tiles="food*S snow*S fire*S road*S aurora*S forest*s field*s tunnel*s shot*s notif*s portrait garden food snow fire road"></div></div><div class="scrim"></div><div class="sheet" style="gap:0;padding-top:14px"><div class="grab"></div><h4 style="padding:4px 4px 8px">15 selected</h4><div class="mrow"><svg class="i"><use href="#i-addalbum"/></svg>Add to album</div><div class="mrow"><svg class="i"><use href="#i-calendar"/></svg>Set date</div><div class="mrow"><svg class="i"><use href="#i-download"/></svg>Download originals</div><span class="btn wide" style="margin-top:10px">Cancel</span></div></div></div>
+        <figcaption><b>More</b>Add to album, Set date and Download originals. The sheet says how many photos it applies to.</figcaption>
+      </figure>
+      <figure class="shot"><div class="phone"><div class="scr"><div class="sb" data-sb></div><div class="hdr"><h3 class="ttl">Photos</h3></div><div class="content"><div class="day"><b>31 December 2026</b></div><div class="g c4" data-tiles="food snow fire road aurora forest field tunnel shot notif portrait garden"></div></div><div class="wstk" style="bottom:88px"><div class="wc"><div class="wc-prog"><div class="r"><span class="ui"><svg class="i"><use href="#i-upload"/></svg></span><div class="wt"><b>Uploading from another device</b><span>1,773 of 2,474 photos · 72%</span></div><span class="wfold"><svg class="i" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></span></div><div class="wthumbs film" style="padding:0;justify-content:flex-start" data-tiles="shot notif portrait garden food snow fire"></div><div class="prog lg"><i style="width:72%"></i></div></div></div></div><div class="tabs" data-tabs="photos"></div></div></div>
+        <figcaption><b>Not selecting · full card</b>Outside selection the widget shows as the full card, now with a fold control in its corner. Folding it by hand is remembered until the upload finishes.</figcaption>
       </figure>
     </div>
   </section>
