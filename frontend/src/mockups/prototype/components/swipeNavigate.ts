@@ -12,8 +12,11 @@ export const FLICK_MIN_PX = 30;
 /** Past the first or last photo the drag resists: the photo moves this share of the finger. */
 export const EDGE_RESISTANCE = 0.3;
 /** Long enough to read as a glide, with an easing that decelerates gently into place. */
-export const SLIDE_MS = 380;
-export const SLIDE_EASE = 'cubic-bezier(0.22, 0.7, 0.2, 1)';
+export const SLIDE_MS = 480;
+/** Fast off the finger, then a long soft tail: the photo is cushioned into place. */
+export const SLIDE_EASE = 'cubic-bezier(0.16, 1, 0.3, 1)';
+/** A strip of black between neighbouring photos, as in the phone's own gallery. */
+export const PAGE_GAP_PX = 24;
 
 /** 'x' for a sideways drag, 'y' for a vertical one, null while the finger has barely moved. */
 export const lockAxis = (dx: number, dy: number): 'x' | 'y' | null => {

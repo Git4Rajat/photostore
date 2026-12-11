@@ -205,7 +205,7 @@ _JS = """
   function canStep(d) { return shown[shown.indexOf(current) + d] !== undefined; }
   function slide(x, ms) {
     var img = $('lbImg');
-    img.style.transition = ms && !calm ? 'translate ' + ms + 'ms cubic-bezier(0.22, 0.7, 0.2, 1)' : 'none';
+    img.style.transition = ms && !calm ? 'translate ' + ms + 'ms cubic-bezier(0.16, 1, 0.3, 1)' : 'none';
     img.style.translate = x ? x + 'px' : '';
   }
   $('lb').addEventListener('touchstart', function (e) {
@@ -236,8 +236,8 @@ _JS = """
       slide(d * w, 0);
       (img.decode ? img.decode() : Promise.resolve()).catch(function () {}).then(function () {
         void img.offsetWidth;
-        slide(0, 380);
-        setTimeout(function () { busy = false; }, 380);
+        slide(0, 480);
+        setTimeout(function () { busy = false; }, 480);
       });
     }, 200);
   }

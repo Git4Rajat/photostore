@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import ViewerShell, { type ViewerShellProps } from './ViewerShell';
 import { FILM_TUCK_MS, centredIndex, leadingSpace, visibleRange, type ViewerStrip } from './ViewerFilmstrip';
+import { SLIDE_MS } from './swipeNavigate';
 
 const media = (opts: { phone?: boolean; reduce?: boolean }) => {
     window.matchMedia = ((q: string) => ({
@@ -241,7 +242,7 @@ describe('filmstrip and the photo gestures', () => {
         t(stage, 'touchStart', 300, 300, 0);
         t(stage, 'touchMove', 120, 301, 40);
         t(stage, 'touchEnd', 100, 301, 80);
-        act(() => { vi.advanceTimersByTime(400); });
+        act(() => { vi.advanceTimersByTime(SLIDE_MS + 20); });
         expect(onStep).toHaveBeenCalledWith(1);
     });
 

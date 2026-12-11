@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import ViewerShell, { liveCorner, TOOLS_HIDE_MS, type ViewerShellProps } from './ViewerShell';
-import { SLIDE_MS } from './swipeNavigate';
+import { PAGE_GAP_PX, SLIDE_MS } from './swipeNavigate';
 
 const props = (overrides: Partial<ViewerShellProps> = {}): ViewerShellProps => ({
     photoKey: 'IMG_1.HEIC', filename: 'IMG_1.HEIC', title: 'IMG_1.HEIC', index: 0, count: 2,
@@ -440,7 +440,7 @@ describe('ViewerShell swipe between photos', () => {
         touch(stageEl(), 'touchMove', 200, 300);
         expect(slide().style.transform).toBe('translateX(-100px)');
         expect(slide().style.transition).toBe('none');
-        expect(document.querySelector<HTMLElement>('.pt-viewer-peek.next')!.style.transform).toBe(`translateX(${-100 + window.innerWidth}px)`);
+        expect(document.querySelector<HTMLElement>('.pt-viewer-peek.next')!.style.transform).toBe(`translateX(${-100 + window.innerWidth + PAGE_GAP_PX}px)`);
         touch(stageEl(), 'touchEnd', 100, 300);
         expect(onStep).toHaveBeenCalledWith(1); // at once, no slide-out timer
         expect(slide().style.transform).toBe('');
@@ -453,8 +453,8 @@ describe('ViewerShell swipe between photos', () => {
         touch(stageEl(), 'touchStart', 300, 300);
         touch(stageEl(), 'touchMove', 250, 300);
         // jsdom has no layout, so the stage falls back to the window width.
-        expect(peekEl('next').style.transform).toBe(`translateX(${-50 + window.innerWidth}px)`);
-        expect(peekEl('prev').style.transform).toBe(`translateX(${-50 - window.innerWidth}px)`);
+        expect(peekEl('next').style.transform).toBe(`translateX(${-50 + window.innerWidth + PAGE_GAP_PX}px)`);
+        expect(peekEl('prev').style.transform).toBe(`translateX(${-50 - window.innerWidth - PAGE_GAP_PX}px)`);
         touch(stageEl(), 'touchEnd', 100, 300);
         await act(async () => { await new Promise((r) => setTimeout(r, SLIDE_MS + 80)); });
         rerender(<ViewerShell {...props({ index: 2, count: 3, photoKey: 'IMG_2.HEIC', filename: 'IMG_2.HEIC', peek: { prev: { src: 'https://x/1.jpg' }, next: null } })} />);
@@ -469,7 +469,7 @@ describe('ViewerShell swipe between photos', () => {
         touch(stageEl(), 'touchMove', 250, 300);
         const prev = document.querySelector<HTMLElement>('.pt-viewer-peek.prev')!;
         expect(prev.querySelector('.pt-viewer-peek-blank')).not.toBeNull();
-        expect(prev.style.transform).toBe(`translateX(${-50 - window.innerWidth}px)`);
+        expect(prev.style.transform).toBe(`translateX(${-50 - window.innerWidth - PAGE_GAP_PX}px)`);
     });
 
     it('holds the blank tile after a swipe to a photo with no thumbnail, so there is no black flash', async () => {
