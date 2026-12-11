@@ -308,6 +308,68 @@ const fetchFirstAvailableTier = async (
     return '';
 };
 
+// Preview blobs fetched ahead of the viewer. Stepping to a photo whose preview is already here shows it
+// at once (no fetch, no spinner), and the swipe's neighbour tile uses the very same picture, so nothing
+// changes when it lands. The map owns the object URLs: the viewer never revokes one it got from here.
+// Insertion order is recency order; a read moves the entry to the back, so the photo on screen and its
+// neighbours (read every render) are the last to be evicted.
+const PREVIEW_CACHE_MAX = 16;
+const previewCache = new Map<string, string>();
+const previewInflight = new Map<string, Promise<string>>();
+const previewListeners = new Set<() => void>();
+
+export const getCachedPreview = (filename: string): string | undefined => {
+    const url = previewCache.get(filename);
+    if (url) {
+        previewCache.delete(filename);
+        previewCache.set(filename, url);
+    }
+    return url;
+};
+
+/** Fetches the preview tier of each photo into the cache (one request each, in the given order). Never throws. */
+export function prefetchPreviews(filenames: string[]): void {
+    for (const filename of filenames) {
+        if (!filename || isVideoFilename(filename) || previewCache.has(filename) || previewInflight.has(filename)) continue;
+        const job = fetchFirstAvailableTier(['preview'], filename, undefined, false, new AbortController().signal, () => {})
+            .catch(() => '')
+            .then((url) => {
+                previewInflight.delete(filename);
+                if (!url) return '';
+                previewCache.set(filename, url);
+                while (previewCache.size > PREVIEW_CACHE_MAX) {
+                    const oldest = previewCache.keys().next().value as string;
+                    URL.revokeObjectURL(previewCache.get(oldest)!);
+                    previewCache.delete(oldest);
+                }
+                previewListeners.forEach((notify) => notify());
+                return url;
+            });
+        previewInflight.set(filename, job);
+    }
+}
+
+/** Prefetches these photos' previews and returns the ones that have arrived, re-rendering as more do. */
+export function usePreviewPrefetch(photos: Photo[]): Record<string, string> {
+    const [, bump] = useState(0);
+    useEffect(() => {
+        const notify = () => bump((n) => n + 1);
+        previewListeners.add(notify);
+        return () => { previewListeners.delete(notify); };
+    }, []);
+    const key = photos.map((p) => p.filename).join('|');
+    useEffect(() => {
+        // Not-yet-indexed uploads have no server preview to fetch.
+        prefetchPreviews(photos.filter((p) => !p.pendingIndex).map((p) => p.filename));
+    }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+    const out: Record<string, string> = {};
+    for (const photo of photos) {
+        const url = previewCache.get(photo.filename);
+        if (url) out[photo.filename] = url;
+    }
+    return out;
+}
+
 /**
  * Resolves the viewer image for a photo to an object URL, revoking it on
  * change/unmount. In preview mode it prefers the shrunk preview tier and falls
@@ -343,9 +405,10 @@ export function useMainMedia(photo?: Photo | null, fullRes = false): MainMediaSt
     // The object URL on screen. Switching full resolution on or off for the same
     // photo keeps it up until the other tier arrives, instead of blanking the
     // stage to a spinner for the whole download; it is revoked once replaced.
-    const shownRef = useRef<{ filename: string; url: string } | null>(null);
+    const shownRef = useRef<{ filename: string; url: string; cached?: boolean } | null>(null);
     const release = () => {
-        if (shownRef.current) URL.revokeObjectURL(shownRef.current.url);
+        // A preview from the prefetch cache belongs to the cache.
+        if (shownRef.current && !shownRef.current.cached) URL.revokeObjectURL(shownRef.current.url);
         shownRef.current = null;
     };
     useEffect(() => release, []);
@@ -361,6 +424,20 @@ export function useMainMedia(photo?: Photo | null, fullRes = false): MainMediaSt
         }
         let active = true;
         let retryTimer: ReturnType<typeof setTimeout> | undefined;
+        // A preview prefetched while the photo before it was on screen: show it now, no fetch.
+        const adopt = (hit: string) => {
+            if (shownRef.current?.url !== hit) release();
+            shownRef.current = { filename, url: hit, cached: true };
+            setProgress(100);
+            setStatus(undefined);
+            setUrl(hit);
+            setLoading(false);
+        };
+        const cachedNow = fullRes ? undefined : getCachedPreview(filename);
+        if (cachedNow) {
+            adopt(cachedNow);
+            return;
+        }
         if (shownRef.current?.filename !== filename) {
             release();
             setUrl(undefined);
@@ -389,6 +466,14 @@ export function useMainMedia(photo?: Photo | null, fullRes = false): MainMediaSt
                 // FR on a RAW: the backend's native-size embedded preview (the original itself can't be drawn).
                 // A RAW with none (404) or a failed extraction just keeps the standard preview below.
                 let blobUrl = '';
+                if (!fullRes && previewInflight.has(filename)) {
+                    await previewInflight.get(filename);
+                    const hit = getCachedPreview(filename);
+                    if (hit) {
+                        if (active) adopt(hit);
+                        return;
+                    }
+                }
                 if (fullRes && isRawFilename(filename)) {
                     try {
                         blobUrl = await fetchProtectedBlobUrlWithProgress(`/api/photos/raw-full-preview/${encodeURIComponent(filename)}`, {
@@ -449,7 +534,9 @@ export function useMainMedia(photo?: Photo | null, fullRes = false): MainMediaSt
         };
     }, [filename, fullRes]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    return { url, loading, progress, status };
+    // On the render that moves to a prefetched photo the state still holds the previous photo's picture.
+    const cached = !fullRes && filename ? getCachedPreview(filename) : undefined;
+    return { url: cached ?? url, loading, progress, status };
 }
 
 export interface VideoSourceState {
