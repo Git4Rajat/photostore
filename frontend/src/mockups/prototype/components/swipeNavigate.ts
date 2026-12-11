@@ -11,7 +11,9 @@ export const FLICK_VELOCITY = 0.4;
 export const FLICK_MIN_PX = 30;
 /** Past the first or last photo the drag resists: the photo moves this share of the finger. */
 export const EDGE_RESISTANCE = 0.3;
-export const SLIDE_MS = 220;
+/** Long enough to read as a glide, with an easing that decelerates gently into place. */
+export const SLIDE_MS = 380;
+export const SLIDE_EASE = 'cubic-bezier(0.22, 0.7, 0.2, 1)';
 
 /** 'x' for a sideways drag, 'y' for a vertical one, null while the finger has barely moved. */
 export const lockAxis = (dx: number, dy: number): 'x' | 'y' | null => {
