@@ -17,7 +17,8 @@ import ViewerShell from './ViewerShell';
 import type { ViewerStrip } from './ViewerFilmstrip';
 import { useStore, isVideoFilename } from '../store';
 import { useReadOnly } from '../readOnlyState';
-import { useMainMedia, useVideoSource, usePhotoThumbnails, tileImage, downloadPhoto, fetchPhotoMetadata, preloadMediaAccessUrls, useLiveClipSource, downloadLivePhoto } from '../media';
+import { composeTileImage } from '../../../utils/tileImage';
+import { useMainMedia, useVideoSource, usePhotoThumbnails, usePreviewPrefetch, tileImage, downloadPhoto, fetchPhotoMetadata, preloadMediaAccessUrls, useLiveClipSource, downloadLivePhoto } from '../media';
 import type { PhotoMetadata } from '../media';
 import { captureWallClock } from '../../../utils/captureDate';
 import SetDateMenu from './SetDateMenu';
@@ -148,10 +149,18 @@ const PhotoViewer: React.FC = () => {
     // Two each way are resolved ahead, so by the time a swipe starts the next neighbour's thumbnail is minted too.
     const aheadPhotos = [live[index - 2], prevPhoto, nextPhoto, live[index + 2]].filter((p): p is NonNullable<typeof p> => Boolean(p));
     const peekThumbs = usePhotoThumbnails(aheadPhotos);
+    // The previews themselves are fetched ahead too (next first), so the photo a swipe lands on is already
+    // here: the neighbour is drawn from the same picture that then becomes the photo, with no loading.
+    const aheadPreviews = usePreviewPrefetch([nextPhoto, prevPhoto, live[index + 2], live[index - 2]].filter((p): p is NonNullable<typeof p> => Boolean(p)));
     const peek = useMemo(() => {
-        const of = (p?: typeof prevPhoto) => (p ? tileImage(p, peekThumbs[p.filename]) : null);
+        const of = (p?: typeof prevPhoto) => {
+            if (!p) return null;
+            // A preview already has its EXIF turn baked in; only the user's own rotation is left to apply.
+            const preview = aheadPreviews[p.filename];
+            return preview ? composeTileImage(preview, p.rotation, 0) : tileImage(p, peekThumbs[p.filename]);
+        };
         return { prev: of(prevPhoto), next: of(nextPhoto) };
-    }, [prevPhoto, nextPhoto, peekThumbs]);
+    }, [prevPhoto, nextPhoto, peekThumbs, aheadPreviews]);
 
     // The filmstrip: thumbnails for the positions it reports as near the screen, from the whole loaded sequence.
     const [filmWindow, setFilmWindow] = useState<[number, number]>([0, 0]);

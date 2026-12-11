@@ -26,7 +26,7 @@ vi.mock('../media', () => ({
     useMainMedia: () => ({ url: '', loading: false, progress: 0, status: '' }),
     useVideoSource: () => ({ src: undefined, failed: false, poster: undefined, reportError: vi.fn() }),
     useLiveClipSource: () => undefined,
-    usePhotoThumbnails: () => ({}), tileImage: () => null,
+    usePhotoThumbnails: () => ({}), usePreviewPrefetch: () => ({}), tileImage: () => null,
 }));
 // The real shell is all stage and gestures; only the action bar matters here.
 vi.mock('./ViewerShell', () => ({ default: ({ bar }: { bar: React.ReactNode }) => <div>{bar}</div> }));

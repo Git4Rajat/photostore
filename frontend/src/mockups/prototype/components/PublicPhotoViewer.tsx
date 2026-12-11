@@ -38,7 +38,7 @@ const PublicPhotoViewer: React.FC<{
 
     // Warm the neighbours' previews so stepping through is not a cold fetch each time.
     useEffect(() => {
-        [photos[index - 1], photos[index + 1]].forEach((p) => {
+        [photos[index + 1], photos[index - 1], photos[index + 2], photos[index - 2]].forEach((p) => {
             const src = p && !isVideoFilename(p.filename) ? (p.previewUrl || p.url) : '';
             if (src) { const img = new Image(); img.src = resolveSrc(src); }
         });
