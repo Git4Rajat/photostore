@@ -44,7 +44,7 @@ param emailDataLocation string = 'Europe'
 param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:e4d3fd7ddb17d6469cb17e2328cb17b0c04b0ff42e3007881f222d500ff6c923'
 
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
-param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:320ba8d4c6ef2b00ae12fbb9bcdb410d1f5cde68472562420de8adba8119b649'
+param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:cc598ec04646d958ffbdf91e79c05889bfff0a9259cf7d39bf4c5efc6996d48a'
 
 @description('Public vision (server-side image processing) image. Same digest-pinning guidance as coreImage applies.')
 param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:2f1834d441ec347a9aa9e18c3cab7431efd1142c41d09756aa07f3c5990685aa'
@@ -145,7 +145,7 @@ param waveCapabilityId string = '65b89576a7365357056e946e39c46824bd0856a7a94af33
 @description('Earlier release certificates this release may replace in place (set by the release pin job).')
 param waveCompatibleCapabilities string = 'e88aae04f407c53f51d517d63045956b7e3eb344be3964c552de3e60ed22cbfc,c9a75bd51ffdcb9b8bb50e37ae6642ec66f8e763db2e8520ce6681ff519b8ae1,ea736fb931b079c4beb7a9247cf85b02a724a5b28bf022d52affc7069fc1ff7b,f315fe9711cd212ebe8c3a0b40a8148c4f58e7e5cc7db022aa5815a52dca34bc,8ae1e2b4c5051d02f5151ef9ea0fa716f4ae3ab82d25765a69f0b6578ab0b304,25b3f4c9e6b34162f267f4b37fda996c3fe1f19d3e8c5841137255546d7c185c,a6496a0754e1cfd1d1ae2b4915276303f1233870d003974e07ea1fa71041e9ff,167ca3dec2aee81271ae549a0a89646610cb56e825dec9030424e2fd925496af'
 @description('Source commit of the pinned release (set by the release pin job).')
-param waveSourceCommit string = '27198d9a253a6438ae60e4aeec3acf80a25487a6'
+param waveSourceCommit string = 'b7015853088ee7eead5ad87d0c4c7ca9588ed122'
 param waveBootstrapPending bool = false
 param semanticTextEmbeddingEnabled bool = false
 @description('Serve gallery pages from each library database (tile rows) instead of one table read per photo. On by default; settled photos only, and a photo changed on the serving replica in the last 10 minutes is read live. Libraries built before this release must rebuild their database first.')
