@@ -22,6 +22,7 @@ import { NotificationBell } from '../../components/AppServiceIndicators';
 import { DialogHost } from '../../components/shared/dialogs';
 import { getActiveAccount, initAuth, isAuthEnabled, signIn, signOut } from '../../services/authClient';
 import { StoreProvider, useStore } from './store';
+import { PullToRefresh } from './components/PullToRefresh';
 
 import type { Route as AppRoute } from './types';
 import AppSidebar from './components/AppSidebar';
@@ -327,11 +328,13 @@ const Shell: React.FC<{ onSignOut: () => void }> = ({ onSignOut }) => {
                         <AppSidebar />
                         <Topbar theme={theme} onTheme={chooseTheme} onSignOut={onSignOut} />
                         <div className="mock-body pt-body">
-                            <IndexBuildBar />
-                            <DataRefreshBridge />
-                            <SuspendedBanner />
-                            <ReadOnlyGuard />
-                            <Page />
+                            <PullToRefresh>
+                                <IndexBuildBar />
+                                <DataRefreshBridge />
+                                <SuspendedBanner />
+                                <ReadOnlyGuard />
+                                <Page />
+                            </PullToRefresh>
                         </div>
                         <MobileTabbar />
                         <SelectingWidgetStack>

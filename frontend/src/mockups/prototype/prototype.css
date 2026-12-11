@@ -26,6 +26,25 @@
    y:auto is a well-defined pair, so vertical scrolling is unaffected). */
 .pt-body { overflow-x: hidden; }
 
+/* Pull-to-refresh (PullToRefresh.tsx). overscroll-behavior stops the browser's own pull-to-reload
+   and bounce so the in-app elastic stretch is the only one; the indicator rides above the content
+   and is revealed as the content is dragged down. */
+.pt-body { overscroll-behavior-y: contain; }
+.pt-ptr { position: relative; }
+.pt-ptr-indicator {
+  position: absolute; left: 0; right: 0; top: -56px; height: 56px;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--muted); opacity: 0; pointer-events: none;
+}
+.pt-ptr-indicator svg { transition: transform 180ms ease, opacity 120ms; }
+.pt-ptr-indicator[data-ready='true'] .pt-ptr-arrow { transform: rotate(180deg); color: var(--accent); }
+.pt-ptr-spin { display: none; }
+.pt-ptr-indicator[data-busy='true'] { opacity: 1 !important; }
+.pt-ptr-indicator[data-busy='true'] .pt-ptr-arrow { display: none; }
+.pt-ptr-indicator[data-busy='true'] .pt-ptr-spin { display: block; color: var(--accent); animation: pt-ptr-rot 0.9s linear infinite; }
+@keyframes pt-ptr-rot { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pt-ptr-indicator[data-busy='true'] .pt-ptr-spin { animation-duration: 2s; } }
+
 /* Floating "scroll to top" button (ScrollToTopButton.tsx) -- compensates for
    .pt-body being the real scroll container instead of the document, which is
    also why iOS Safari's tap-status-bar gesture can't do this for us. Sits
