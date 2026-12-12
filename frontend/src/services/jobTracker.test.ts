@@ -11,6 +11,7 @@ vi.mock('./indexDemand', () => demand);
 import {
     dismissJob, getJobsSnapshot, jobsInScope, nudgeJobs, pollDelay, resetJobTrackerForTests, setJobPushLive, startJobTracker, trackJob,
 } from './jobTracker';
+import { publishLibraryChange } from './libraryChanges';
 
 const view = (extra: object) => ({ jobId: 'j1', status: 'running', kind: 'bulk_mutation', title: 'Photos moved to trash', message: '3000 photos moved to Recently Deleted.', activeText: 'Deleting 3000 photos… 40%', ...extra });
 const flush = async () => { await vi.advanceTimersByTimeAsync(0); await vi.advanceTimersByTimeAsync(0); };
@@ -100,6 +101,28 @@ describe('job tracker', () => {
         const stop = startJobTracker();
         await flush();
         expect(getJobsSnapshot().map((job) => job.jobId)).toEqual(['del']);
+        stop();
+    });
+
+    it('follows a library clean as soon as it is approved', async () => {
+        api.get.mockImplementation(async (url: string) => (url.startsWith('/api/jobs/active') ? { jobs: [] } : { jobs: [view({ jobId: 'c1', kind: 'library_clean' })] }));
+        const stop = startJobTracker();
+        await flush();
+        publishLibraryChange('library-cleanup', [], { jobId: 'c1', notifyCurrentTab: true });
+        await flush();
+        expect(getJobsSnapshot().map((job) => job.jobId)).toEqual(['c1']);
+        stop();
+    });
+
+    it('looks for jobs started elsewhere again on return to the page', async () => {
+        api.get.mockImplementation(async () => ({ jobs: [] }));
+        const stop = startJobTracker();
+        await flush();
+        api.get.mockImplementation(async () => ({ jobs: [view({ jobId: 'c2', kind: 'library_clean' })] }));
+        await vi.advanceTimersByTimeAsync(31_000);
+        window.dispatchEvent(new Event('focus'));
+        await flush();
+        expect(getJobsSnapshot().map((job) => job.jobId)).toEqual(['c2']);
         stop();
     });
 
