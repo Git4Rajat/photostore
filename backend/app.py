@@ -1424,8 +1424,10 @@ def _partition_key_from_write_call(method_name: str, args: tuple, kwargs: dict) 
             if pk is None and args:
                 pk = args[0]
             return str(pk or '')
-        if method_name == 'submit_transaction':
+        if method_name in ('submit_transaction', 'submit_transactions'):
             operations = args[0] if args else kwargs.get('entity_operations')
+            if method_name == 'submit_transactions':
+                operations = operations[0] if operations else None
             if operations:
                 first = operations[0]
                 entity = first[1] if isinstance(first, (list, tuple)) and len(first) > 1 else None
@@ -1454,7 +1456,8 @@ class _InvalidatingTableClient:
     invalidating, regardless of which function does the writing.
     """
 
-    _MUTATING_METHODS = {'upsert_entity', 'delete_entity', 'create_entity', 'update_entity', 'submit_transaction'}
+    _MUTATING_METHODS = {'upsert_entity', 'delete_entity', 'create_entity', 'update_entity', 'submit_transaction',
+                         'submit_transactions'}
 
     def __init__(self, table_client, on_write: Callable[[str], None]):
         self._table_client = table_client
@@ -4620,6 +4623,21 @@ def _update_metadata_entity_fields(
     return None
 
 
+def _submit_transactions(table, batches) -> List[Optional[Exception]]:
+    """One entry per batch: None when it committed. A source-tracked table sends them side by side."""
+    submit = getattr(table, 'submit_transactions', None)
+    if submit is not None:
+        return submit(batches)
+    errors: List[Optional[Exception]] = []
+    for batch in batches:
+        try:
+            table.submit_transaction(batch)
+            errors.append(None)
+        except Exception as error:
+            errors.append(error)
+    return errors
+
+
 def _update_metadata_entities_batch(user_id: str, filenames: List[str], updates: Dict,
                                     per_name_updates: Optional[Dict[str, Dict]] = None) -> Dict[str, str]:
     """Apply the same field updates to many metadata rows, one Table transaction per group.
@@ -4673,14 +4691,17 @@ def _update_metadata_entities_batch(user_id: str, filenames: List[str], updates:
                 else:
                     time.sleep(0.05 * (2 ** _delivery))
 
-    for start in range(0, len(names), SOFT_DELETE_TRANSACTION_SIZE):
-        remaining = names[start:start + SOFT_DELETE_TRANSACTION_SIZE]
-        fallback: List[str] = []
-        for _attempt in range(SOFT_DELETE_TRANSACTION_ATTEMPTS):
-            loaded = _load_metadata_rows(user_id, remaining)
-            operations, pending, per_row, held = [], [], [], []
-            wave = storage_utils_module.wave_owns_source_changes(user_id)
-            for name, entity, failure in loaded:
+    remaining = names
+    fallback: List[str] = []
+    for _attempt in range(SOFT_DELETE_TRANSACTION_ATTEMPTS):
+        groups: List[List[Dict]] = []
+        batches: List[list] = []
+        held: list = []
+        wave = storage_utils_module.wave_owns_source_changes(user_id)
+        for start in range(0, len(remaining), SOFT_DELETE_TRANSACTION_SIZE):
+            operations, pending = [], []
+            for name, entity, failure in _load_metadata_rows(
+                    user_id, remaining[start:start + SOFT_DELETE_TRANSACTION_SIZE]):
                 if failure is not None:
                     app.logger.warning('Could not read %s/%s for a bulk metadata update', user_id, name, exc_info=failure)
                     outcomes[name] = 'error'
@@ -4693,7 +4714,7 @@ def _update_metadata_entities_batch(user_id: str, filenames: List[str], updates:
                     row_updates = _fields(name)
                     already = all(entity.get(k) == v for k, v in row_updates.items())
                     if not version or version == '*' or already:
-                        per_row.append(name)
+                        fallback.append(name)
                         continue
                     held.append((user_id, name, automatic_index_updates._CachedRow(entity, version)))
                     changed = {k: v for k, v in row_updates.items() if entity.get(k) != v}
@@ -4707,27 +4728,28 @@ def _update_metadata_entities_batch(user_id: str, filenames: List[str], updates:
                     operations.append(('update', entity, {
                         'mode': UpdateMode.MERGE, 'etag': version, 'match_condition': MatchConditions.IfNotModified}))
                     pending.append(entity)
-            fallback.extend(per_row)
-            remaining = []
             if operations:
-                try:
-                    with automatic_index_updates.held_metadata_rows(held):
-                        metadata_table_client.submit_transaction(operations)
-                except Exception:
+                batches.append(operations)
+                groups.append(pending)
+        remaining = []
+        if batches:
+            with automatic_index_updates.held_metadata_rows(held):
+                errors = _submit_transactions(metadata_table_client, batches)
+            for pending, error in zip(groups, errors):
+                if error is not None:
                     # Atomic: nothing was written, so the whole group is re-read and tried again.
                     app.logger.info('Bulk metadata transaction for %s lost a race (attempt %s); %s rows',
-                                    user_id, _attempt + 1, len(pending), exc_info=True)
-                    remaining = [str(e['RowKey']) for e in pending]
-                    pending = []
-            if pending:
+                                    user_id, _attempt + 1, len(pending), exc_info=error)
+                    remaining.extend(str(e['RowKey']) for e in pending)
+                    continue
                 for entity in pending:
                     outcomes[str(entity['RowKey'])] = 'saved'
                 _publish(pending)
-            if not remaining:
-                break
-        fallback.extend(remaining)  # lost every attempt: the per-row path reports each row's own failure
-        if fallback:
-            _row_by_row(list(dict.fromkeys(fallback)))
+        if not remaining:
+            break
+    fallback.extend(remaining)  # lost every attempt: the per-row path reports each row's own failure
+    if fallback:
+        _row_by_row(list(dict.fromkeys(fallback)))
     return outcomes
 
 
@@ -16513,13 +16535,16 @@ def _soft_delete_rows(user_id: str, names: List[str]) -> Dict[str, str]:
         with ThreadPoolExecutor(max_workers=min(DELETE_IO_CONCURRENCY, len(items))) as executor:
             outcomes.update(zip((name for name, _ in items), executor.map(_add, items)))
 
-    for start in range(0, len(names), SOFT_DELETE_TRANSACTION_SIZE):
-        remaining = names[start:start + SOFT_DELETE_TRANSACTION_SIZE]
-        retry: List[str] = []
-        for attempt in range(SOFT_DELETE_TRANSACTION_ATTEMPTS):
-            loaded = _load_metadata_rows(user_id, remaining)
-            operations, pending, already, held = [], [], [], []
-            for name, entity, failure in loaded:
+    remaining = names
+    retry: List[str] = []
+    for attempt in range(SOFT_DELETE_TRANSACTION_ATTEMPTS):
+        groups: List[tuple] = []  # (rows to write, rows already trashed)
+        batches: List[list] = []
+        held: list = []
+        for start in range(0, len(remaining), SOFT_DELETE_TRANSACTION_SIZE):
+            operations, pending, already = [], [], []
+            for name, entity, failure in _load_metadata_rows(
+                    user_id, remaining[start:start + SOFT_DELETE_TRANSACTION_SIZE]):
                 if failure is not None:
                     app.logger.warning('Could not read %s/%s for soft delete', user_id, name, exc_info=failure)
                     outcomes[name] = 'error'
@@ -16537,26 +16562,34 @@ def _soft_delete_rows(user_id: str, names: List[str]) -> Dict[str, str]:
                     operations.append(('update', entity, {
                         'mode': UpdateMode.MERGE, 'etag': version, 'match_condition': MatchConditions.IfNotModified}))
                     pending.append((name, deleted_at))
-            remaining = []
             if operations:
-                try:
-                    with automatic_index_updates.held_metadata_rows(held):
-                        metadata_table_client.submit_transaction(operations)
-                except Exception:
-                    # Atomic: nothing was written, so the whole group can be re-read and tried again.
-                    app.logger.info('Soft delete transaction for %s lost a race (attempt %s); %s rows',
-                                    user_id, attempt + 1, len(pending), exc_info=True)
-                    remaining = [name for name, _ in pending]
-                    pending = []
+                batches.append(operations)
+            groups.append((pending, already))
+        remaining = []
+        errors = []
+        if batches:
+            with automatic_index_updates.held_metadata_rows(held):
+                errors = _submit_transactions(metadata_table_client, batches)
+        results = iter(errors)
+        trashed: List[list] = []
+        for pending, already in groups:
+            error = next(results) if pending else None
+            if error is not None:
+                # Atomic: nothing was written, so the whole group can be re-read and tried again.
+                app.logger.info('Soft delete transaction for %s lost a race (attempt %s); %s rows',
+                                user_id, attempt + 1, len(pending), exc_info=error)
+                remaining.extend(name for name, _ in pending)
+                pending = []
             # Rows already trashed, and rows just trashed, both need their trash-index entry.
             if already or pending:
-                _index_trash(already + pending)
-            if not remaining:
-                break
-            time.sleep(random.uniform(0.05, 0.25) * (attempt + 1))
-        retry.extend(remaining)
-        if retry:
-            _fallback(retry)
+                trashed.append(already + pending)
+        _io_pool_map(_index_trash, trashed, workers=DELETE_SOURCE_WRITE_CONCURRENCY)
+        if not remaining:
+            break
+        time.sleep(random.uniform(0.05, 0.25) * (attempt + 1))
+    retry.extend(remaining)
+    if retry:
+        _fallback(retry)
     return outcomes
 
 
@@ -17106,44 +17139,56 @@ def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bo
     face_state = ({'sourceDeleted': True, 'sourceDeletedAt': now_iso} if deleted
                   else {'sourceDeleted': False, 'sourceDeletedAt': ''})
 
-    def _write_chunk(chunk) -> Tuple[int, int, set]:
-        """One transaction for the chunk's face rows and one per person for their member rows. Each
-        table write is a tracked source write (cache invalidation plus a people-index touch), so one
-        per row is what made a delete cost ~0.3 s per face. Any failed transaction falls back to the
-        per-row path for those rows."""
+    def _write_members(item) -> int:
+        person_id, rows = item
         try:
-            with automatic_index_updates.held_rows('face', [(user_id, fid, rows_by_id[fid]) for _, fid, _ in chunk]):
-                face_table_client.submit_transaction([
-                    ('update', {'PartitionKey': user_id, 'RowKey': face_id, **face_state}, {'mode': UpdateMode.MERGE})
-                    for _, face_id, _ in chunk])
+            person_members_table_client.submit_transaction([
+                ('update', {'PartitionKey': person_id, 'RowKey': face_id, 'filename': name,
+                            'sourceDeleted': '1' if deleted else ''}, {'mode': UpdateMode.MERGE})
+                for face_id, name in rows])
+            written = len(rows)
         except Exception:
-            app.logger.info('Face source-visibility transaction failed for %s; %d rows, writing one by one',
-                            user_id, len(chunk), exc_info=True)
-            done = list(_io_pool_map(_update_one, [(name, fid) for name, fid, _ in chunk], workers=12))
-            return (sum(d[0] for d in done), sum(d[1] for d in done), {d[2] for d in done if d[2]})
-        people_in_chunk: Dict[str, List[Tuple[str, str]]] = {}
-        for name, face_id, person_id in chunk:
-            if person_id:
-                people_in_chunk.setdefault(person_id, []).append((face_id, name))
+            written = sum(_member_update(person_id, face_id, name) for face_id, name in rows)
+        _invalidate_person(person_id)
+        return written
 
-        def _write_members(item) -> int:
-            person_id, rows = item
-            try:
-                person_members_table_client.submit_transaction([
-                    ('update', {'PartitionKey': person_id, 'RowKey': face_id, 'filename': name,
-                                'sourceDeleted': '1' if deleted else ''}, {'mode': UpdateMode.MERGE})
-                    for face_id, name in rows])
-                written = len(rows)
-            except Exception:
-                written = sum(_member_update(person_id, face_id, name) for face_id, name in rows)
-            _invalidate_person(person_id)
-            return written
-
-        members = 0
+    def _write_faces(loaded) -> Tuple[int, int, set]:
+        """One transaction for each 100 face rows, sent side by side, and one per person for their member
+        rows. Each table write is a tracked source write (cache invalidation plus a people-index touch), so
+        one per row is what made a delete cost ~0.3 s per face. A failed transaction falls back to the
+        per-row path for its rows."""
+        if not loaded:
+            return 0, 0, set()
+        chunks = [loaded[start:start + SOFT_DELETE_TRANSACTION_SIZE]
+                  for start in range(0, len(loaded), SOFT_DELETE_TRANSACTION_SIZE)]
+        with automatic_index_updates.held_rows('face', [(user_id, fid, rows_by_id[fid]) for _, fid, _ in loaded]):
+            errors = _submit_transactions(face_table_client, [[
+                ('update', {'PartitionKey': user_id, 'RowKey': face_id, **face_state}, {'mode': UpdateMode.MERGE})
+                for _, face_id, _ in chunk] for chunk in chunks])
+        faces = members = 0
+        people = set()
+        by_person: Dict[str, List[Tuple[str, str]]] = {}
+        for chunk, error in zip(chunks, errors):
+            if error is not None:
+                app.logger.info('Face source-visibility transaction failed for %s; %d rows, writing one by one',
+                                user_id, len(chunk), exc_info=error)
+                done = list(_io_pool_map(_update_one, [(name, fid) for name, fid, _ in chunk], workers=12))
+                faces += sum(d[0] for d in done)
+                members += sum(d[1] for d in done)
+                people.update(d[2] for d in done if d[2])
+                continue
+            faces += len(chunk)
+            for name, face_id, person_id in chunk:
+                if person_id:
+                    by_person.setdefault(person_id, []).append((face_id, name))
+        people.update(by_person)
         if person_members_table_client is not None:
             # Each person is its own partition, so their transactions can run side by side.
-            members = sum(_io_pool_map(_write_members, people_in_chunk.items(), workers=12))
-        return len(chunk), members, set(people_in_chunk)
+            transactions = [(person_id, rows[start:start + SOFT_DELETE_TRANSACTION_SIZE])
+                            for person_id, rows in by_person.items()
+                            for start in range(0, len(rows), SOFT_DELETE_TRANSACTION_SIZE)]
+            members += sum(_io_pool_map(_write_members, transactions, workers=12))
+        return faces, members, people
 
     _t0 = time.perf_counter()
     try:
@@ -17160,11 +17205,8 @@ def _set_faces_source_deleted_for_filenames(user_id: str, filenames, deleted: bo
                   if row is not None}
     loaded = [(name, fid, str(rows_by_id[fid].get('personId') or '')) for name, fid in work
               if fid in rows_by_id and str(rows_by_id[fid].get('filename') or '') == name]
-    for start in range(0, len(loaded), SOFT_DELETE_TRANSACTION_SIZE):
-        face_delta, member_delta, people = _write_chunk(loaded[start:start + SOFT_DELETE_TRANSACTION_SIZE])
-        faces_updated += face_delta
-        members_updated += member_delta
-        touched_people.update(people)
+    faces_updated, members_updated, people = _write_faces(loaded)
+    touched_people.update(people)
     _t2 = time.perf_counter()
     if person_table_client is not None:
         ordered = sorted(touched_people)
@@ -17258,10 +17300,12 @@ def _restore_deleted_rows(user_id: str, names: List[str]) -> Dict[str, str]:
     """
     outcomes: Dict[str, str] = {}
 
+    groups: List[tuple] = []  # (rows written by a transaction, rows already live, rows to restore one by one)
+    batches: List[list] = []
+    held: list = []
     for start in range(0, len(names), SOFT_DELETE_TRANSACTION_SIZE):
-        group = names[start:start + SOFT_DELETE_TRANSACTION_SIZE]
-        loaded = _load_metadata_rows(user_id, group)
-        operations, written, fallback, held = [], [], [], []
+        loaded = _load_metadata_rows(user_id, names[start:start + SOFT_DELETE_TRANSACTION_SIZE])
+        operations, changing, live, fallback = [], [], [], []
         for name, entity, failure in loaded:
             if failure is not None:
                 app.logger.warning('Could not read %s/%s for restore', user_id, name, exc_info=failure)
@@ -17270,7 +17314,7 @@ def _restore_deleted_rows(user_id: str, names: List[str]) -> Dict[str, str]:
                 outcomes[name] = 'not_found'
             elif str(entity.get('processing_state') or '').strip().lower() != 'deleted':
                 outcomes[name] = 'restored'  # already live; only its trash-index entry can be left over
-                written.append(name)
+                live.append(name)
             else:
                 version = getattr(entity, 'metadata', {}).get('etag')
                 if not version or version == '*':
@@ -17289,26 +17333,36 @@ def _restore_deleted_rows(user_id: str, names: List[str]) -> Dict[str, str]:
                 entity['last_processing_update'] = datetime.now(timezone.utc).isoformat()
                 operations.append(('update', entity, {
                     'mode': UpdateMode.MERGE, 'etag': version, 'match_condition': MatchConditions.IfNotModified}))
-                written.append(name)
+                changing.append(name)
         if operations:
-            try:
-                with automatic_index_updates.held_metadata_rows(held):
-                    metadata_table_client.submit_transaction(operations)
-                for name in written:
-                    outcomes[name] = 'restored'
-            except Exception:
-                app.logger.info('Restore transaction for %s was refused; %s rows go one by one', user_id, len(written),
-                                exc_info=True)
-                fallback.extend(name for name in written if outcomes.get(name) != 'restored')
-                written = [name for name in written if outcomes.get(name) == 'restored']
-        elif written:
-            for name in written:
-                outcomes[name] = 'restored'
+            batches.append(operations)
+        groups.append((changing, live, fallback))
+
+    errors = []
+    if batches:
+        with automatic_index_updates.held_metadata_rows(held):
+            errors = _submit_transactions(metadata_table_client, batches)
+    results = iter(errors)
+    finished: List[List[str]] = []
+    one_by_one: List[str] = []
+    for changing, live, fallback in groups:
+        error = next(results) if changing else None
+        if error is None:
+            outcomes.update((name, 'restored') for name in changing)
+            written = live + changing
+        else:
+            app.logger.info('Restore transaction for %s was refused; %s rows go one by one', user_id, len(changing),
+                            exc_info=error)
+            fallback = fallback + changing
+            written = live
         if written:
-            _trash_index_remove(user_id, written)
-        if fallback:
-            with ThreadPoolExecutor(max_workers=min(DELETE_SOURCE_WRITE_CONCURRENCY, len(fallback))) as executor:
-                outcomes.update(zip(fallback, executor.map(lambda name: _restore_one_isolated(user_id, name), fallback)))
+            finished.append(written)
+        one_by_one.extend(fallback)
+    _io_pool_map(lambda group: _trash_index_remove(user_id, group), finished, workers=DELETE_SOURCE_WRITE_CONCURRENCY)
+    if one_by_one:
+        with ThreadPoolExecutor(max_workers=min(DELETE_SOURCE_WRITE_CONCURRENCY, len(one_by_one))) as executor:
+            outcomes.update(zip(one_by_one,
+                                executor.map(lambda name: _restore_one_isolated(user_id, name), one_by_one)))
     return outcomes
 
 
