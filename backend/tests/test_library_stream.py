@@ -15,6 +15,7 @@ import pytest
 import app
 import search_db
 import storage_utils
+from tests.fakes import FakeTable
 from tests.test_lexical_index import _FakeBlobServiceClient
 
 
@@ -122,10 +123,30 @@ def test_failed_scan_publishes_nothing_and_keeps_the_previous_good_build(env, mo
     assert blobs.blobs == before  # an interrupted scan must never replace a good index with a partial one
 
 
-def test_deleted_and_unfinished_rows_are_excluded(env, monkeypatch):
+def test_deleted_and_nameless_rows_are_excluded(env, monkeypatch):
     rows = [_row(1), {**_row(2), 'processing_state': 'deleted'}, {**_row(3), 'RowKey': ''}]
     monkeypatch.setitem(storage_utils._CTX, 'metadata_table_client', _StreamingTable(lambda: iter(rows)))
     assert storage_utils.refresh_user_lexical_artifacts('lib', 'v1') == 1
+
+
+def test_full_build_keeps_photos_still_processing_but_not_unfinished_uploads(env, monkeypatch):
+    """A full rebuild must list what delta updates list, or photos vanish from the gallery on the next one."""
+    blobs, stored = env
+    table = FakeTable()
+    table.upsert_entity(_row(1))
+    table.upsert_entity({**_row(2), 'processing_complete': False})
+    table.upsert_entity({k: v for k, v in _row(3).items() if k != 'processing_complete'})  # never stamped
+    table.upsert_entity({'PartitionKey': 'lib', 'RowKey': 'uploading.jpg', 'processing_complete': False,
+                         'pendingAnonymousBlob': 'blob-pending', 'upload_started_at': '2020-05-01T00:00:00+00:00'})
+    monkeypatch.setitem(storage_utils._CTX, 'metadata_table_client', table)
+
+    assert storage_utils.refresh_user_lexical_artifacts('lib', 'v1') == 3
+
+    listed = sorted(search_db.open_database('lib').all_filenames())
+    assert listed == ['img_1.jpg', 'img_2.jpg', 'img_3.jpg']
+    assert stored['timeline']['totalCount'] == 3
+    listing = json.loads(gzip.decompress(blobs.blobs['lexical-index/' + storage_utils._listing_index_json_blob_name('lib')]))
+    assert sorted(row['RowKey'] for row in listing['rows']) == listed
 
 
 def test_build_memory_does_not_scale_with_library_size(env, monkeypatch):

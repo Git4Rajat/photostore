@@ -4876,9 +4876,11 @@ LEXICAL_BUILD_HOOK: Optional[Callable[..., object]] = None
 
 
 def iter_library_rows(user_id: str):
-    """Yield the library's finished, non-deleted metadata rows one at a time
-    (projected columns only). Raises if the scan fails, so callers never
-    persist a partial result as if it were the whole library."""
+    """Yield the library's non-deleted metadata rows one at a time (projected
+    columns only), leaving out uploads that never finalized. Photos whose
+    processing has not finished are included, as delta updates include them.
+    Raises if the scan fails, so callers never persist a partial result as if
+    it were the whole library."""
     metadata_table_client = _CTX.get('metadata_table_client')
     if metadata_table_client is None:
         raise RuntimeError('metadata table not configured')
@@ -4886,12 +4888,14 @@ def iter_library_rows(user_id: str):
     # (still in RowKey order) -- see table_scan.py.
     for row in table_scan.scan_partition(
         metadata_table_client.query_entities,
-        f"PartitionKey eq '{_escape_odata(user_id)}' and processing_complete eq true",
+        f"PartitionKey eq '{_escape_odata(user_id)}'",
         select=_STREAM_SELECT_FIELDS,
     ):
         if not str(row.get('RowKey') or '').strip():
             continue
         if str(row.get('processing_state') or '').strip().lower() == 'deleted':
+            continue
+        if is_upload_reservation_only(row):
             continue
         yield row
 
