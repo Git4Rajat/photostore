@@ -704,3 +704,32 @@ def test_poll_loop_stalled_tag_build_still_exits_without_ack(env, monkeypatch):
     finally:
         release.set()
         assert finished.wait(3)
+
+
+def _leave_reservation(env, **changes):
+    """A source writer that never calls finish()."""
+    store = env.runtime.store
+    store.begin('A', 'tag_embedding', ['one'])
+    row = store.table.get_entity(automatic.partition('A', 'tag_embedding'),
+                                 store.reservations('A', 'tag_embedding')[0]['RowKey'])
+    store.table.upsert_entity(dict(row, **changes))
+
+
+@pytest.mark.parametrize('left', [{'startedAt': 1}, {'finishPendingAt': 1}],
+                         ids=['writer_died', 'release_not_recorded'])
+def test_a_reservation_nothing_will_close_does_not_block_the_tag_job(env, left):
+    """The job waited on `active` before ever reaching capture(), the only place that cleared these,
+    so a Vision replica killed mid-write left it deferring every few minutes for good."""
+    msg = message(env)
+    _leave_reservation(env, **left)
+    assert app._process_ipwork_message(msg) == 'tag_index_done'
+    assert [kind for kind, _ in env.runtime.calls] == ['tag_embedding']
+    assert env.runtime.store.control('A', 'tag_embedding')['active'] == 0
+
+
+def test_a_recent_reservation_still_defers_the_tag_job(env):
+    msg = message(env)
+    _leave_reservation(env)
+    assert app._process_ipwork_message(msg) == 'tag_index_deferred'
+    assert not env.runtime.calls
+    assert env.runtime.store.control('A', 'tag_embedding')['active'] == 1
