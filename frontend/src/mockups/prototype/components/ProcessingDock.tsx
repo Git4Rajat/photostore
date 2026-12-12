@@ -258,7 +258,7 @@ export const ProcessingDock: React.FC = () => {
                         <span className="up-t"><b>{title}</b><span>{sub}</span>{more ? <span className="pd-more">{more}</span> : null}</span>
                         {finished || wave.problem ? null : <span className="up-pct">{pct}%</span>}
                     </button>
-                    <IconButton label="Details" variant="link" size="sm" onClick={() => setOpen(true)}>
+                    <IconButton label="Details" className="pd-details" variant="link" size="sm" onClick={() => setOpen(true)}>
                         <ChevGlyph style={{ transform: 'rotate(-90deg)' }} aria-hidden="true" />
                     </IconButton>
                     {finished ? <IconButton label="Dismiss" variant="link" size="sm" onClick={() => dismissWaves(finishedWaves)}><CloseGlyph aria-hidden="true" /></IconButton> : null}
