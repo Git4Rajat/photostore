@@ -16,6 +16,8 @@ export const TOOLS_HIDE_MS = 3000;
 const SWIPE_CLOSE_PX = 90;
 /** How far down a swipe on the open info panel has to travel to close it. */
 const SWIPE_CLOSE_INFO_PX = 60;
+/** The longest a dragged-in thumbnail waits over a video for it to have something to show. */
+export const VIDEO_READY_MS = 2500;
 
 // Touches that start on these belong to the control, not to the stage's pan, tap and swipe gestures.
 const CONTROL_SELECTOR = 'button, input, a, select, textarea, .pt-viewer-tools, .pt-viewer-info, .pt-turned-video-bar, .pt-viewer-film';
@@ -219,18 +221,34 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     const [loadedKey, setLoadedKey] = useState<string | null>(null);
     const stillStale = loadedKey !== photoKey;
     useEffect(() => { if (!stillStale) setHeldPeek(null); }, [stillStale]);
-    // Only an <img> reports loading. A video is ready when its poster has arrived (or, without one, its
-    // metadata), and an item that can't be shown has nothing to wait for. Else the thumbnail stays over it.
+    // Only an <img> reports loading. A video is ready once it has something to paint: its poster, or
+    // without one its first frame. Until then the thumbnail stays over it, else iOS shows a black box.
     const nothingToLoad = videoFailed || decodeFailed || mediaStatus !== undefined;
+    // A video whose thumbnail was never made: drop the poster and let the first frame stand in.
+    const [brokenPoster, setBrokenPoster] = useState<string | null>(null);
+    const readyRef = useRef<number[]>([]);
+    // Two frames on, so the video has drawn what just arrived before the thumbnail over it goes.
+    const videoReady = useCallback((key: string) => {
+        readyRef.current.push(window.requestAnimationFrame(() => {
+            readyRef.current.push(window.requestAnimationFrame(() => setLoadedKey(key)));
+        }));
+    }, []);
+    useEffect(() => () => { readyRef.current.forEach((id) => window.cancelAnimationFrame(id)); readyRef.current = []; }, [photoKey]);
     useEffect(() => {
         if (nothingToLoad) { setLoadedKey(photoKey); return undefined; }
-        if (!videoSrc || !videoPoster) return undefined;
+        if (!videoSrc) return undefined;
         let active = true;
-        const poster = new Image();
-        poster.onload = poster.onerror = () => { if (active) setLoadedKey(photoKey); };
-        poster.src = videoPoster;
-        return () => { active = false; };
-    }, [photoKey, videoSrc, videoPoster, nothingToLoad]);
+        // Never leave the thumbnail over a video that reports nothing (iOS may not preload a frame).
+        const fallback = window.setTimeout(() => setLoadedKey(photoKey), VIDEO_READY_MS);
+        if (videoPoster) {
+            const poster = new Image();
+            poster.onload = () => { if (active) videoReady(photoKey); };
+            poster.onerror = () => { if (active) setBrokenPoster(videoPoster); };
+            poster.src = videoPoster;
+        }
+        return () => { active = false; window.clearTimeout(fallback); };
+    }, [photoKey, videoSrc, videoPoster, nothingToLoad, videoReady]);
+    const posterBroken = Boolean(videoPoster) && brokenPoster === videoPoster;
 
     // A rotated video turns its drawing, not its box. At a quarter turn the box swaps width and
     // height (centred on the stage) so object-fit: contain fills the stage with the turned picture.
@@ -842,17 +860,18 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                                 ref={videoRef}
                                 key={videoSrc}
                                 className="pt-viewer-img"
-                                src={videoSrc}
-                                poster={videoPoster || mainSrc || undefined}
+                                // The time fragment makes iOS draw the first frame, for a video with no poster.
+                                src={videoSrc.includes('#') ? videoSrc : `${videoSrc}#t=0.001`}
+                                poster={(posterBroken ? undefined : videoPoster || mainSrc) || undefined}
                                 // Native controls turn with a rotated video; TurnedVideoControls stands in.
                                 controls={!videoTurned}
                                 playsInline
                                 preload="metadata"
                                 style={videoTurned ? { ...turnedVideoBox, transform: `rotate(${displayRotation}deg)` } : undefined}
                                 onLoadedMetadata={(e) => {
-                                    if (!videoPoster) setLoadedKey(photoKey);
                                     setNatural({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight });
                                 }}
+                                onLoadedData={() => { if (!videoPoster || posterBroken) videoReady(photoKey); }}
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     if (dismissInfo()) return;

@@ -561,11 +561,22 @@ describe('ViewerShell swipe onto a video', () => {
         vi.useRealTimers();
     };
 
-    it('lets go of the dragged-in thumbnail once the video has metadata', () => {
+    const frames = () => act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+
+    it('keeps the dragged-in thumbnail until the video has a frame to show', async () => {
         arrive('https://x/clip.mp4');
+        const video = document.querySelector('video')!;
+        fireEvent.loadedMetadata(video);
+        await frames();
         expect(document.querySelector('.pt-viewer-peek.held')).not.toBeNull();
-        fireEvent.loadedMetadata(document.querySelector('video')!);
+        fireEvent.loadedData(video);
+        await frames();
         expect(document.querySelector('.pt-viewer-peek.held')).toBeNull();
+    });
+
+    it('asks for the first frame, so a video with no poster is not a black box', () => {
+        arrive('https://x/clip.mp4');
+        expect(document.querySelector('video')!.getAttribute('src')).toBe('https://x/clip.mp4#t=0.001');
     });
 });
 

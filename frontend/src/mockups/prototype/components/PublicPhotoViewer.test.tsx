@@ -35,7 +35,7 @@ describe('PublicPhotoViewer', () => {
         fireEvent.click(screen.getByLabelText('Full resolution'));
         expect(screen.getByAltText('a.jpg').getAttribute('src')).toBe('https://x/a-full.jpg');
         rerender(<PublicPhotoViewer photos={photos} index={2} onClose={vi.fn()} onIndexChange={vi.fn()} />);
-        expect(document.querySelector('video')?.getAttribute('src')).toBe('https://x/c.mp4');
+        expect(document.querySelector('video')?.getAttribute('src')).toBe('https://x/c.mp4#t=0.001');
         expect(screen.queryByLabelText('Full resolution')).toBeNull();
     });
 
