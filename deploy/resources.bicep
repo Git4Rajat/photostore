@@ -53,16 +53,16 @@ param emailDataLocation string = 'Europe'
 param browserUploadPreparation bool = true
 
 @description('Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest.')
-param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:3333c8194763424cec8a6887ef17e585096efd7f9ce15b6f814d69ef40c953b0'
+param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:d91f40d1099670bc26c2bf8a42529f2729a984ac870817c2c2d27ed6efc8f12b'
 
 @description('Optional separate image for the core role alone (photostore-core: no ffmpeg, ExifTool, faiss or scikit-learn, so it pulls and boots faster). Empty means core shares coreImage like every other backend role. Pinned to an immutable @sha256 digest by the publish workflow.')
-param coreRoleImage string = 'ghcr.io/git4rajat/photostore-core@sha256:b0c7fed0652392dcd0b6b59678f8f8320932e6bfc68c164085709e07e0b5ca61'
+param coreRoleImage string = 'ghcr.io/git4rajat/photostore-core@sha256:26957a5be2e3480ee04d6bf3da8e6f9525b1bda8b6e0320dfdadb3a43794d869'
 
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
-param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:8eb58374f6bd0152c2caa70494ab506383d99b8df6da3ae27e60709e18fc6169'
+param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:b1d8759a1ce63d84448fe1aececc58ee81174f0a09852a0f3a0265ff0d36a005'
 
 @description('Public vision (server-side image processing) image. Separate from coreImage (unlike the clustering `cluster` role, which reuses it) because vision needs torch/open_clip/onnxruntime/opencv/mediapipe/tesseract -- multiple GB of extra weight that would slow every core/cluster cold start if bundled into their shared image. Same digest-pinning guidance as coreImage applies.')
-param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:3dd50c59da2f5293746f91fc02b61431a451b7da5bfb2be85c6202e793346415'
+param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:cf44a0bf4d4d479c54eafadcf06e49389d7135935366f0ecd316858f6bf5c533'
 
 @description('Quota in GiB for the dedicated clustering FAISS checkpoint SMB share. Local SQLite/work files remain on ephemeral storage.')
 @minValue(1)
@@ -154,12 +154,12 @@ param enableWaveExecution bool = true
 @description('Enroll newly created empty libraries only. Existing libraries never change ownership.')
 param enableNewWaveLibraries bool = true
 @description('Exact-image capability ID. Fresh wave activation requires the seeded release certificate; never leave empty.')
-param waveCapabilityId string = 'e82de075268b2408d82069516e7965a28310e57b451f8da619578028e612beb6'
+param waveCapabilityId string = '3d3235411880e2df0908c6281381ca099b7dd6fe709ea5489475d3ce87c19f4d'
 
 @description('Earlier release certificates this release may replace in place (set by the release pin job).')
-param waveCompatibleCapabilities string = 'd3731e384f7ec251d483a8157afd944d9f619dce6895aa94a8b3c4abba90acd3,a4bedd56d4e11845fcc508835e8ffa718cede50dbd131d1bdbf62db494488a07,2915cde222707484d07b4bd4f3a622084c04c8b4368e7d198441776db3c0ff9f,fba186c70acefd27b10dc6fc3c734cf1a73ff2d321cc7644bedae051fb984386,e0521fde8577a8c149754955004f6e22cc60adeb32414a581ecbebc2d551c935,b61d1e1d0054d9713e04c5791ae1646973bef0f01fc4ddb7b476e8ec8b0b4a66,91667b560711ecdd301cbad80767fdc0d1ed5322bb1a808339df383b8b1e6580,53f37475f4b656b3589f77262f1ec9c723902f7e6f7311ebeae73feefc571a49'
+param waveCompatibleCapabilities string = 'e82de075268b2408d82069516e7965a28310e57b451f8da619578028e612beb6,d3731e384f7ec251d483a8157afd944d9f619dce6895aa94a8b3c4abba90acd3,a4bedd56d4e11845fcc508835e8ffa718cede50dbd131d1bdbf62db494488a07,2915cde222707484d07b4bd4f3a622084c04c8b4368e7d198441776db3c0ff9f,fba186c70acefd27b10dc6fc3c734cf1a73ff2d321cc7644bedae051fb984386,e0521fde8577a8c149754955004f6e22cc60adeb32414a581ecbebc2d551c935,b61d1e1d0054d9713e04c5791ae1646973bef0f01fc4ddb7b476e8ec8b0b4a66,91667b560711ecdd301cbad80767fdc0d1ed5322bb1a808339df383b8b1e6580'
 @description('Source commit of the pinned release (set by the release pin job).')
-param waveSourceCommit string = '3054e79ec3b5122885212799c73119f345cda11a'
+param waveSourceCommit string = '9aff4d36ec56f823c6b92dd32e0f1548d2a75e38'
 @description('Fresh-install preparation only: block upload intake and run certificate seeding as a manual recovery job. Activate only after that job succeeds.')
 param waveBootstrapPending bool = false
 @description('Have Vision encode a text vector of each photo description while processing (about 126 ms per photo). Off by default: search ranks on the image vector and the indexes rebuild any text vector they need.')
