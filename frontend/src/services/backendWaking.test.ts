@@ -66,7 +66,7 @@ describe('backendWaking', () => {
     it('treats gateway 503 as not answering', async () => {
         vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
         const finish = beginBackendWatch(BASE);
-        await vi.advanceTimersByTimeAsync(2100);
+        await vi.advanceTimersByTimeAsync(3600);
         expect(getBackendWakingSnapshot().phase).toBe('counting');
         finish();
     });
@@ -100,7 +100,7 @@ describe('backendWaking', () => {
     it('counts, runs over, then says the server is not answering, and Retry counts again', async () => {
         vi.stubGlobal('fetch', hangingFetch());
         checkBackendAtBoot(BASE);
-        await vi.advanceTimersByTimeAsync(1400);
+        await vi.advanceTimersByTimeAsync(1900);
         expect(getBackendWakingSnapshot().phase).toBe('idle');
         await vi.advanceTimersByTimeAsync(200);
         expect(getBackendWakingSnapshot().phase).toBe('counting');
@@ -116,7 +116,7 @@ describe('backendWaking', () => {
         let up = false;
         vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: up ? 200 : 503 })));
         checkBackendAtBoot(BASE);
-        await vi.advanceTimersByTimeAsync(1600);
+        await vi.advanceTimersByTimeAsync(2100);
         up = true;
         await vi.advanceTimersByTimeAsync(1500);
         expect(getBackendWakingSnapshot().phase).toBe('ready');
@@ -131,9 +131,42 @@ describe('backendWaking', () => {
         await vi.advanceTimersByTimeAsync(5000);
         up = false;
         const later = beginBackendWatch(BASE);
-        await vi.advanceTimersByTimeAsync(3100);
+        await vi.advanceTimersByTimeAsync(3600);
         expect(getBackendWakingSnapshot().phase).toBe('counting');
         older();
         later();
+    });
+
+    it('gives the health check time to answer before counting', async () => {
+        vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => {
+            setTimeout(() => resolve(new Response('ok', { status: 200 })), 1800);
+        })));
+        const finish = beginBackendWatch(BASE);
+        const seen: string[] = [];
+        for (let step = 0; step < 60; step += 1) {
+            await vi.advanceTimersByTimeAsync(100);
+            seen.push(getBackendWakingSnapshot().phase);
+        }
+        expect(new Set(seen)).toEqual(new Set(['idle']));
+        finish(true);
+    });
+
+    it('does not count for a slow request just after the app answered another', async () => {
+        vi.stubGlobal('fetch', hangingFetch());
+        beginBackendWatch(BASE)(true);
+        const finish = beginBackendWatch(BASE);
+        await vi.advanceTimersByTimeAsync(10000);
+        expect(getBackendWakingSnapshot().phase).toBe('idle');
+        finish(true);
+    });
+
+    it('counts again once the app has been quiet long enough to sleep', async () => {
+        vi.stubGlobal('fetch', hangingFetch());
+        beginBackendWatch(BASE)(true);
+        await vi.advanceTimersByTimeAsync(10 * 60000);
+        const finish = beginBackendWatch(BASE);
+        await vi.advanceTimersByTimeAsync(4100);
+        expect(getBackendWakingSnapshot().phase).toBe('counting');
+        finish();
     });
 });

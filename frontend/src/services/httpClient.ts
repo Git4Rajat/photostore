@@ -16,6 +16,14 @@ const normalizePath = (url: string): string => {
     return `/${url.replace(/^\/+/, '')}`;
 };
 
+// Requests whose slowness may mean their app is asleep (see backendWaking).
+const wakingWatched = new WeakMap<object, (url: string) => boolean>();
+
+/** Show the "waking up" countdown when this client's API does not answer. */
+export const watchForWaking = (client: object, matches: (url: string) => boolean = () => true): void => {
+    wakingWatched.set(client, matches);
+};
+
 export const createHttpClient = (baseURL: string, timeout = 600000) => {
     const client = axios.create({
         baseURL,
@@ -241,11 +249,20 @@ export const requestJson = async <T = any>(
     // Watch every logical request (retries included) so a long wait on a
     // sleeping app shows the "waking up" notice instead of a silent hang.
     const watchedRequest = (): Promise<T> => {
-        if (url.includes(PERF_REPORT_PATH)) {
+        if (!wakingWatched.get(client)?.(url) || url.includes(PERF_REPORT_PATH)) {
             return performRequest();
         }
         const finish = beginBackendWatch(client.defaults.baseURL ?? '');
-        return performRequest().finally(finish);
+        return performRequest().then(
+            (value) => {
+                finish(true);
+                return value;
+            },
+            (error) => {
+                finish();
+                throw error;
+            },
+        );
     };
 
     if (method !== 'get' || config?.signal) {

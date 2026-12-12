@@ -4,9 +4,10 @@
 // after an idle period can sit for about 30 s while a replica starts. Nothing
 // fails in that window (the request is just pending), so the UI looks frozen.
 //
-// Each API origin is probed with /health at page load, and again whenever a
-// request to it has been pending for a while. If the probe gets no ready answer
-// in time, an "episode" starts and counts through these phases:
+// The main API is probed with /health at page load, and again whenever a
+// request to it has been pending for a while. A slow request alone says nothing
+// (a large preview on a warm server is slow too): only when the probe itself
+// gets no ready answer in time does an "episode" start, with these phases:
 //
 //   counting (0-30 s) -> overtime (30-90 s) -> failed (90 s+, probably broken)
 //
@@ -27,6 +28,12 @@ type Listener = () => void;
 export const COUNTDOWN_SECONDS = 30;
 const SLOW_REQUEST_MS = 1500;
 const SHOW_AFTER_MS = 1500;
+// How long a probe must have gone unanswered. A warm server, even a busy one,
+// answers /health inside this.
+const PROBE_GRACE_MS = 2000;
+// An app that answered a request this recently cannot have scaled to zero (its
+// cooldown is minutes), so slowness now is load, not a boot.
+const RECENT_ANSWER_MS = 60000;
 const FAILED_AFTER_MS = 90000;
 // Long enough that a probe held by the ingress during a cold start is answered
 // the moment the replica is up, instead of being aborted and sent again.
@@ -40,6 +47,8 @@ interface Origin {
     pending: number;
     probing: boolean;
     since: number;
+    /** When a real request was last answered; 0 if none yet. */
+    answeredAt: number;
     healthUrl: string;
     /** Cuts the current pause between probes short. */
     nudge: (() => void) | null;
@@ -175,7 +184,7 @@ const pause = (origin: Origin, ms: number) => new Promise<void>((resolve) => {
 const getOrigin = (baseUrl: string): Origin => {
     let origin = origins.get(baseUrl);
     if (!origin) {
-        origin = { pending: 0, probing: false, since: 0, healthUrl: `${baseUrl.replace(/\/+$/, '')}/health`, nudge: null };
+        origin = { pending: 0, probing: false, since: 0, answeredAt: 0, healthUrl: `${baseUrl.replace(/\/+$/, '')}/health`, nudge: null };
         origins.set(baseUrl, origin);
     }
     return origin;
@@ -193,10 +202,10 @@ const runProbeLoop = async (baseUrl: string, since: number, force: boolean) => {
     const run = generation;
     const wanted = () => run === generation && (force || origin.pending > 0);
     const showTimer = setTimeout(() => {
-        if (wanted() && !isOffline()) {
+        if (wanted() && !isOffline() && Date.now() - origin.answeredAt >= RECENT_ANSWER_MS) {
             markUnready(baseUrl, origin.since);
         }
-    }, Math.max(0, since + SHOW_AFTER_MS - Date.now()));
+    }, Math.max(PROBE_GRACE_MS, since + SHOW_AFTER_MS - Date.now()));
     try {
         for (;;) {
             if (isOffline()) {
@@ -236,8 +245,8 @@ const runProbeLoop = async (baseUrl: string, since: number, force: boolean) => {
 };
 
 // Wraps one logical request (including its retries). Returns the function to
-// call when it finishes.
-export const beginBackendWatch = (baseUrl: string): (() => void) => {
+// call when it finishes, saying whether the app answered it.
+export const beginBackendWatch = (baseUrl: string): ((answered?: boolean) => void) => {
     const origin = getOrigin(baseUrl);
     const since = Date.now();
     origin.pending += 1;
@@ -245,11 +254,14 @@ export const beginBackendWatch = (baseUrl: string): (() => void) => {
     // export) must not stop a later one from noticing that the app went to sleep.
     const slowTimer = setTimeout(() => void runProbeLoop(baseUrl, since, false), SLOW_REQUEST_MS);
     let finished = false;
-    return () => {
+    return (answered = false) => {
         if (finished) {
             return;
         }
         finished = true;
+        if (answered) {
+            origin.answeredAt = Date.now();
+        }
         clearTimeout(slowTimer);
         origin.pending -= 1;
         // A probe loop that is running settles this itself.
@@ -264,7 +276,9 @@ export const watchedFetch = async (url: string, init?: RequestInit): Promise<Res
     const base = new URL(url, window.location.href).origin;
     const finish = beginBackendWatch(base);
     try {
-        return await fetch(url, init);
+        const response = await fetch(url, init);
+        finish(response.status < 500);
+        return response;
     } finally {
         finish();
     }
