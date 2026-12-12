@@ -292,7 +292,6 @@ html[data-theme='dark'] {
   .card-glass,
   .ios-header,
   .photo-card,
-  .btn,
   .field,
   .tools-panel,
   .notification-pane,
@@ -988,6 +987,19 @@ a {
   transition: border-color var(--dur-quick) ease, box-shadow var(--dur-quick) ease, background-color var(--dur-quick) ease, transform var(--dur-quick) ease;
 }
 
+.btn {
+  border-color: transparent;
+  border-radius: var(--r-pill);
+  background: var(--lg-surface-wash);
+}
+
+/* Buttons have no drawn edge, so give them one back when the system asks for more contrast. */
+@media (prefers-contrast: more) {
+  .btn {
+    border-color: var(--lg-edge);
+  }
+}
+
 .field {
   padding: 10px 12px;
 }
@@ -1071,17 +1083,18 @@ a {
 }
 
 .btn {
-  padding: 9px 13px;
+  padding: 0 18px;
+  gap: 7px;
   cursor: pointer;
-  font-size: 13px;
-  font-weight: 650;
+  font-size: 14px;
+  font-weight: 600;
   transition: transform var(--dur-quick) ease, background-color var(--dur-quick) ease, border-color var(--dur-quick) ease, box-shadow var(--dur-base) ease;
 }
 
 /* Icons inside a plain button: one size, whatever the icon's own default. */
 .btn .toolbar-icon {
-  width: 15px;
-  height: 15px;
+  width: 18px;
+  height: 18px;
   flex: 0 0 auto;
 }
 
@@ -1120,7 +1133,13 @@ a {
    34px compact size for toolbars and inline rows. Text links use .btn-link. */
 .btn-sm {
   min-height: 34px;
-  padding: 6px 12px;
+  padding: 0 13px;
+  font-size: 13px;
+}
+
+.btn-sm .toolbar-icon {
+  width: 16px;
+  height: 16px;
 }
 
 /* Icon-only button: a circle at either size. Always give it an aria-label. */

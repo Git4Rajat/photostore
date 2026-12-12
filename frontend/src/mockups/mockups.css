@@ -196,7 +196,7 @@
 }
 .member-row:last-child { border-bottom: none; }
 .member-meta { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.member-meta b { font-size: 0.9rem; font-weight: 600; }
+.member-meta b { font-size: 0.9rem; font-weight: 600; overflow-wrap: anywhere; }
 .member-meta span { font-size: 0.76rem; color: var(--muted); }
 .member-badge {
   font-size: 0.72rem;

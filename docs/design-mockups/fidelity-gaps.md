@@ -1,6 +1,18 @@
 # Design fidelity gaps: mock-up vs real app
 
-Compared `docs/design-mockups/keepsake-redesign.html` (source of truth) with the app at `origin/main` **7b19bcdc**. No app code was changed.
+Compared `docs/design-mockups/keepsake-redesign.html` (source of truth) with the app at `origin/main` **7b19bcdc**.
+
+## Status
+
+**Fixed on this branch:** layout bugs B1–B7 and the shared button rows S1–S4. The tables below describe the app **before** those fixes, and their line numbers are from 7b19bcdc. Everything else is still open.
+
+Where a fix differs from the suggestion:
+
+- **B1:** "⋯" menu on phones only; desktop keeps the two links. Long addresses wrap instead of being cut off.
+- **B2:** the tile-size buttons are hidden on phones, and the select and info buttons on a tile are 36px (44px would not fit four across).
+- **B4:** below 361px the Upload button shows only its icon.
+- **B3:** below 361px the Add photos and Share buttons drop their icons.
+- **B6/B7:** the sheet head is taller and the title has more room. Titles are still centred (S6 is open).
 
 **Files cited** (under `frontend/src`): `index.css`, `proto` = `mockups/prototype/prototype.css`, `mockups.css` = `mockups/mockups.css`, `AuthShell.css` = `components/shared/AuthShell.css`.
 

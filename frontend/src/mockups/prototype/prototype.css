@@ -436,7 +436,11 @@
 .pt-album-hero.no-cover .pt-album-hero-text { color: var(--text); }
 .pt-album-hero-name { color: inherit; margin: 0; font: 600 28px/1.1 var(--font-display); letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pt-album-hero-text p { margin: 2px 0 0; font-size: 0.82rem; opacity: 0.85; }
-.pt-album-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.pt-album-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.pt-album-actions > * { flex: none; }
+.pt-album-actions > .pt-album-actions-spacer { flex: 1; }
+.pt-album-actions > .pt-album-status { flex: 0 1 auto; min-width: 0; }
+@media (max-width: 360px) { .pt-album-actions > .btn-sm:not(.btn-icon) > svg { display: none; } }
 .pt-album-actions-spacer { flex: 1; }
 .pt-album-status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted); margin: 0; }
 .pt-album-status svg { width: 14px; height: 14px; color: var(--accent); flex: none; }
@@ -605,6 +609,15 @@
 .wb-tile-foot { padding: 6px 4px 0; background: var(--bg-1); border-radius: 0 0 var(--r-sm) var(--r-sm); }
 .wb-tile-name { display: block; font-size: 0.72rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wb-tile-steps { display: flex; gap: 4px; margin-top: 4px; }
+.wb-tile-steps { flex-wrap: wrap; }
+/* Phones show four across, edge to edge; the size control cannot go that small, so it is hidden there. */
+@media (max-width: 620px) {
+  .wb-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; margin: 0 calc(-1 * clamp(12px, 3vw, 20px)); }
+  .wb-toolbar .pt-zoom { display: none; }
+  .wb-tile, .wb-tile-img { border-radius: 2px; }
+  .wb-tile-foot { border-radius: 0 0 2px 2px; }
+  .wb-tile-select, .wb-tile-info { width: 36px; height: 36px; }
+}
 .wb-step-icon { width: 15px; height: 15px; flex: 0 0 auto; color: var(--lg-edge); }
 .wb-step-icon.done { color: var(--success); }
 .wb-step-icon.pending { color: var(--muted); opacity: 0.6; }
@@ -973,7 +986,7 @@
     .pt-sheet-overlay { align-items: center; }
     .pt-sheet { border-radius: var(--r-lg); animation: pt-sheet-fade 0.16s ease; }
 }
-.pt-sheet-head { position: relative; display: flex; align-items: center; justify-content: center; padding: 8px 40px 10px; }
+.pt-sheet-head { position: relative; display: flex; align-items: center; justify-content: center; min-height: 54px; box-sizing: border-box; padding: 8px 48px 10px; }
 .pt-sheet-grip { position: absolute; top: 4px; left: 50%; transform: translateX(-50%); width: 38px; height: 4px; border-radius: 999px; background: var(--lg-edge); }
 .pt-sheet-title { font-family: var(--font-display); font-size: 1.02rem; font-weight: 700; margin: 6px 0 0; text-align: center; }
 .pt-sheet-close { position: absolute; right: 0; top: 6px; width: var(--tap-min); height: var(--tap-min); display: grid; place-items: center; border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 50%; }
@@ -1153,6 +1166,10 @@
 .pt-shell .pt-upload-btn { min-height: 34px; height: 34px; padding: 0 13px; gap: 6px; font-size: 13px; }
 .pt-shell .pt-upload-btn .toolbar-icon { width: 16px; height: 16px; }
 .pt-shell .pt-upload-label { display: inline !important; }
+@media (max-width: 360px) {
+  .pt-shell .pt-upload-btn { width: 34px; padding: 0; justify-content: center; gap: 0; }
+  .pt-shell .pt-upload-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 .pt-shell .notification-bell { min-width: 34px; min-height: 34px; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: var(--lg-surface-wash); }
 .pt-shell .pt-avatar-btn { width: 34px; height: 34px; font-size: 12px; }
 
@@ -1372,6 +1389,13 @@
 .pt-library-name .btn { gap: 6px; flex: none; }
 .pt-list { border-radius: 16px; background: var(--lg-surface); padding: 2px 14px; margin-bottom: 18px; }
 .pt-list .member-row:last-child { border-bottom: 0; }
+/* Make owner / Remove sit in the row where there is room, and behind "..." on a phone. */
+.pt-member-acts { display: flex; flex: none; gap: 12px; }
+.pt-member-more { display: none; flex: none; }
+@media (max-width: 620px) {
+  .pt-member-acts { display: none; }
+  .pt-member-more { display: block; }
+}
 .pt-invite-icon { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--lg-surface-wash); color: var(--muted); }
 .pt-invite-icon svg { width: 17px; height: 17px; }
 .pt-invite-open { width: 100%; justify-content: center; }
@@ -1895,6 +1919,8 @@
 @media (max-width: 620px) {
   .tl-bar .tl-chips { flex-wrap: nowrap; overflow-x: auto; flex-basis: 100%; order: 3; }
   .tl-bar .btn-primary { width: 100%; order: 4; }
+  /* Edge to edge with the grid above, so tiles do not show through beside the bar. */
+  .tl-bar { margin-left: calc(-1 * clamp(12px, 3vw, 20px)); margin-right: calc(-1 * clamp(12px, 3vw, 20px)); padding-left: clamp(12px, 3vw, 20px); padding-right: clamp(12px, 3vw, 20px); }
   .tl-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
@@ -1907,9 +1933,9 @@
 .pt-al-row:last-child { border-bottom: 0; }
 .pt-al-av { width: 40px; height: 40px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font: 700 13px var(--font-ui); }
 .pt-al-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
-.pt-al-name b { font: 600 15px var(--font-ui); display: flex; align-items: center; gap: 8px; }
+.pt-al-name b { font: 600 15px var(--font-ui); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .pt-al-name span { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
-.pt-al-name b .pt-al-pill { display: inline-flex; align-items: center; gap: 4px; font: 600 11.5px var(--font-ui); padding: 2px 8px; border-radius: var(--r-pill); background: var(--lg-surface-wash); color: var(--muted); }
+.pt-al-name b .pt-al-pill { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; font: 600 11.5px var(--font-ui); padding: 2px 8px; border-radius: var(--r-pill); background: var(--lg-surface-wash); color: var(--muted); }
 .pt-al-pill svg { width: 11px; height: 11px; }
 .pt-al-cost { font: 600 14px var(--font-ui); font-variant-numeric: tabular-nums; }
 .pt-al-cost small { display: block; font: 500 11.5px var(--font-ui); color: var(--muted); }
