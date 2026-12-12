@@ -1101,10 +1101,10 @@ def _clear_index_outboxes(user_id, items):
     if BULK_ROW_LOADER is None or table is None or len(items) < 2:
         return items
     import automatic_index_updates
-    left = []
+    left, groups, batches, held = [], [], [], []
     for start in range(0, len(items), 100):
         group = dict(items[start:start + 100])
-        operations, held = [], []
+        operations = []
         try:
             for name, current, failure in BULK_ROW_LOADER(user_id, list(group)):
                 version = getattr(current, 'metadata', {}).get('etag') if current is not None else None
@@ -1115,12 +1115,30 @@ def _clear_index_outboxes(user_id, items):
                     operations.append(('update', {'PartitionKey': user_id, 'RowKey': name, 'indexPending': ''},
                                        {'mode': UpdateMode.MERGE, 'etag': version,
                                         'match_condition': MatchConditions.IfNotModified}))
-            if operations:
-                with automatic_index_updates.held_metadata_rows(held):
-                    table.submit_transaction(operations)
         except Exception:
             _LOGGER.info('Index intent group for %s goes one by one', user_id, exc_info=True)
             left.extend(group.items())
+            continue
+        if operations:
+            batches.append(operations)
+            groups.append(group)
+    if batches:
+        submit = getattr(table, 'submit_transactions', None)
+        with automatic_index_updates.held_metadata_rows(held):
+            if submit is not None:
+                errors = submit(batches)
+            else:
+                errors = []
+                for operations in batches:
+                    try:
+                        table.submit_transaction(operations)
+                        errors.append(None)
+                    except Exception as error:
+                        errors.append(error)
+        for group, error in zip(groups, errors):
+            if error is not None:
+                _LOGGER.info('Index intent group for %s goes one by one', user_id, exc_info=error)
+                left.extend(group.items())
     return left
 
 

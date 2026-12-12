@@ -1321,6 +1321,14 @@ def coalesced_source_reservations():
             raise finalization
 
 
+# Transactions of one bulk write sent side by side. 1 sends them one at a time.
+SOURCE_BATCH_WORKERS = max(1, int(os.getenv('DELETE_SOURCE_WRITE_CONCURRENCY', '4')))
+
+
+class _BatchFailure(Exception):
+    pass
+
+
 class SourceTable:
     """Reserve before source writes; finalize every successfully begun intent.
 
@@ -1369,6 +1377,56 @@ class SourceTable:
                                 old, response)
                 return response
 
+        return self._tracked(name, method)
+
+    def submit_transactions(self, batches, *, workers=None):
+        """Send several independent transactions side by side under one reservation per (library, kind).
+
+        The batches must not share rows. Every source ID is registered before the first batch is sent, and
+        the reservation is finished once all have ended (as failed if any failed). Returns one entry per
+        batch, in order: None when it committed, otherwise the error. Nothing is raised for a failed write,
+        so the caller retries just the failed batches.
+        """
+        batches = [list(batch) for batch in batches]
+        results = [None] * len(batches)
+        workers = SOURCE_BATCH_WORKERS if workers is None else workers
+        # A wave assignment page counts and checks each write on its own thread.
+        if len(batches) < 2 or workers < 2 or _WAVE_ASSIGNMENT_COVERAGE.get() is not None:
+            for index, batch in enumerate(batches):
+                try:
+                    self.submit_transaction(batch)
+                except Exception as error:
+                    results[index] = error
+            return results
+        send = self.table.submit_transaction
+
+        def run(_operations):
+            scope = _COALESCED.get()
+            if scope is not None and self.source == 'metadata':
+                scope.rows.clear()
+
+            def one(index):
+                try:
+                    send(batches[index])
+                except Exception as error:
+                    results[index] = error
+
+            with ThreadPoolExecutor(max_workers=min(workers, len(batches))) as executor:
+                list(executor.map(one, range(len(batches))))
+            if any(error is not None for error in results):
+                raise _BatchFailure()
+
+        try:
+            self._tracked('submit_transaction', run)([operation for batch in batches for operation in batch])
+        except _BatchFailure as failure:
+            # A cause means the reservation could not be finished either: no batch counts as done.
+            if failure.__cause__ is not None:
+                return [failure.__cause__] * len(batches)
+        except Exception as error:
+            return [error] * len(batches)
+        return results
+
+    def _tracked(self, name, method):
         @wraps(method)
         def write(*args, **kwargs):
             import storage_utils as su
