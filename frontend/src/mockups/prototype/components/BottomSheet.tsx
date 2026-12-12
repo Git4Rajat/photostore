@@ -16,7 +16,9 @@ export const BottomSheet: React.FC<{
     /** Optional sticky content directly under the title (e.g. a search field). */
     header?: React.ReactNode;
     labelledBy?: string;
-}> = ({ open, onClose, title, children, header }) => {
+    /** On desktops, hang the sheet from this control as a popover instead of centring it. */
+    anchorRef?: React.RefObject<HTMLElement | null>;
+}> = ({ open, onClose, title, children, header, anchorRef }) => {
     const sheetRef = useRef<HTMLDivElement | null>(null);
     const restoreFocusRef = useRef<HTMLElement | null>(null);
     // Callers pass inline arrows; depending on onClose directly would rerun the
@@ -45,11 +47,25 @@ export const BottomSheet: React.FC<{
 
     if (!open) return null;
 
+    // Read when rendering: the popover only needs to sit right when it opens or re-renders.
+    const anchor = window.matchMedia?.('(min-width: 621px)').matches ? anchorRef?.current?.getBoundingClientRect() : undefined;
+    let popover: React.CSSProperties | undefined;
+    let raised = false;
+    if (anchor) {
+        const width = Math.min(372, window.innerWidth - 16);
+        const left = Math.max(8, Math.min(anchor.left + anchor.width / 2 - width / 2, window.innerWidth - width - 8));
+        // A short window lifts the popover over its button instead of squeezing it under.
+        const top = Math.min(anchor.bottom + 12, Math.max(12, window.innerHeight - 532));
+        raised = top < anchor.bottom + 12;
+        popover = { left, top, width, maxHeight: window.innerHeight - top - 12, '--pt-caret': `${anchor.left + anchor.width / 2 - left}px` } as React.CSSProperties;
+    }
+
     return createPortal(
-        <div className="pt-sheet-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+        <div className={`pt-sheet-overlay${popover ? ` pop${raised ? ' raised' : ''}` : ''}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
             <div
                 ref={sheetRef}
                 className="pt-sheet"
+                style={popover}
                 role="dialog"
                 aria-modal="true"
                 aria-label={title}

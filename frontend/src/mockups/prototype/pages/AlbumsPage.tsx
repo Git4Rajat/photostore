@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CalendarDays as CalendarDaysIcon, Sparkles as SparklesIcon, Tag as TagIcon } from 'lucide-react';
 import { BackGlyph as ArrowLeftIcon, BackGlyph as ChevronLeftIcon, CheckGlyph as CheckIcon, ClockGlyph as ClockIcon, AddToAlbumGlyph as AddPhotosIcon, LinkGlyph as LinkIcon, PinGlyph as MapPinIcon, MoreGlyph as MoreIcon, PlusGlyph as PlusIcon, ShareGlyph as ShareIcon, TrashGlyph as TrashIcon, UsersGlyph as UserGroupIcon, AlbumsGlyph as AlbumIcon, AlertGlyph as AlertIcon } from '../components/RedesignIcons';
 import { isVideoFilename, shownAlbum, swatchFor, useStore } from '../store';
@@ -123,6 +123,7 @@ export const AlbumsPage: React.FC = () => {
     const albumMissing = Boolean(explicitAlbumId) && !album && explicitAlbumMissing;
     const albumOpenFailed = Boolean(explicitAlbumId) && !album && explicitAlbumFailed;
     const [shareOpen, setShareOpen] = useState(false);
+    const shareButtonRef = useRef<HTMLButtonElement | null>(null);
     const [pickerOpen, setPickerOpen] = useState(false);
     const covers = useProtectedBlobUrls(albums.map((a) => a.coverThumbnailUrl).filter((u): u is string => Boolean(u)));
     // The backend never returns an album's access code back (it's a stored
@@ -492,7 +493,7 @@ export const AlbumsPage: React.FC = () => {
                             <button data-ro="" type="button" className="btn btn-sm" onClick={() => setPickerOpen(true)}>
                                 <AddPhotosIcon className="toolbar-icon" /> Add photos
                             </button>
-                            <button data-ro="" type="button" className={`btn btn-sm${album.isPublic ? '' : ' btn-primary'}`} onClick={() => setShareOpen(true)}>
+                            <button ref={shareButtonRef} data-ro="" type="button" className={`btn btn-sm${album.isPublic ? '' : ' btn-primary'}`} onClick={() => setShareOpen(true)}>
                                 <ShareIcon className="toolbar-icon" /> Share
                             </button>
                             {status && <span className="pt-album-status inline"><LinkIcon aria-hidden="true" />{status}</span>}
@@ -549,7 +550,7 @@ export const AlbumsPage: React.FC = () => {
             )}
 
             {smartAlbumSheet}
-            <ShareAlbumSheet album={album} open={shareOpen} onClose={() => setShareOpen(false)} codes={codes} onCode={setCode} />
+            <ShareAlbumSheet album={album} open={shareOpen} onClose={() => setShareOpen(false)} codes={codes} onCode={setCode} anchorRef={shareButtonRef} />
             <AddPhotosPicker album={album} open={pickerOpen} onClose={() => setPickerOpen(false)} />
         </div>
     );

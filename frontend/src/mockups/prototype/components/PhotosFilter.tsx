@@ -2,7 +2,7 @@
 // phones, a popover under the button on wide screens. See docs/design-mockups (One Filter button).
 import { useReadOnly } from '../readOnlyState';
 import React, { useEffect, useRef, useState } from 'react';
-import { HeartGlyph as HeartIcon, SlidersGlyph as FilterIcon, StarGlyph as StarIcon } from './RedesignIcons';
+import { CalendarGlyph as CalendarIcon, HeartGlyph as HeartIcon, SlidersGlyph as FilterIcon, StarGlyph as StarIcon } from './RedesignIcons';
 import { BottomSheet } from './BottomSheet';
 import type { CaptureRange, MediaFilter } from '../store';
 
@@ -158,7 +158,7 @@ const Panel: React.FC<{
                     <button type="button" className="chip" aria-pressed={anyTime} onClick={() => pickRange(null)}>Any time</button>
                     <button type="button" className="chip" aria-pressed={label === LAST_30_DAYS} onClick={last30}>{LAST_30_DAYS}</button>
                     <button type="button" className="chip" aria-pressed={label === THIS_YEAR} onClick={thisYear}>{THIS_YEAR}</button>
-                    <button type="button" className="chip" aria-pressed={choosing} onClick={() => { setChoosing(true); custom(from, to); }}>Choose dates</button>
+                    <button type="button" className="chip" aria-pressed={choosing} onClick={() => { setChoosing(true); custom(from, to); }}><CalendarIcon aria-hidden="true" />Choose dates</button>
                 </div>
                 {choosing && (
                     <div className="pt-fp-dates">
@@ -227,7 +227,7 @@ export const PhotosFilterBar: React.FC<{
             {matchCount !== null && <span className="pt-fmeta">{matchCount.toLocaleString()} item{matchCount === 1 ? '' : 's'}</span>}
             {!readOnly && <button type="button" className="pt-linkish pt-chip-select" onClick={onSelect}>Select</button>}
             {open && wide && <div className="pt-filter-pop" role="dialog" aria-label="Filter photos">{panel}</div>}
-            {!wide && <BottomSheet open={open} onClose={() => setOpen(false)} title="Filter photos">{panel}</BottomSheet>}
+            {!wide && <BottomSheet open={open} onClose={() => setOpen(false)} title="Filter">{panel}</BottomSheet>}
         </div>
     );
 };

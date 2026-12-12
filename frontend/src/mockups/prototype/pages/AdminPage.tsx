@@ -4,7 +4,7 @@ import { initialsFor, plural } from '../../../utils/format';
 import * as library from '../../../services/libraryClient';
 import { confirmDialog } from '../../../components/shared/dialogs';
 import { PlatformCostCell } from '../components/LibraryCost';
-import { LockGlyph, MoreGlyph } from '../components/RedesignIcons';
+import { LockGlyph, MoreGlyph, SearchGlyph } from '../components/RedesignIcons';
 
 const shortDate = (seconds: number): string => (
     seconds ? new Date(seconds * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : ''
@@ -105,14 +105,16 @@ const AdminPage: React.FC = () => {
             {!libraries && !error && <Spinner label="Loading libraries…" center={false} />}
 
             {libraries && libraries.length > 0 && (
-                <input
-                    type="search"
-                    className="pt-verify-input pt-admin-search"
-                    placeholder="Search by library, owner or member email"
-                    aria-label="Search libraries"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                />
+                <div className="pt-admin-search">
+                    <SearchGlyph aria-hidden="true" />
+                    <input
+                        type="search"
+                        placeholder="Search by library, owner or member email"
+                        aria-label="Search libraries"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                    />
+                </div>
             )}
             {libraries && visible.length === 0 && <p className="pt-page-sub">{query ? 'No libraries match.' : 'No libraries yet.'}</p>}
 

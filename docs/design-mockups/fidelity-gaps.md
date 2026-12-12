@@ -4,15 +4,27 @@ Compared `docs/design-mockups/keepsake-redesign.html` (source of truth) with the
 
 ## Status
 
-**Fixed on this branch:** layout bugs B1–B7 and the shared button rows S1–S4. The tables below describe the app **before** those fixes, and their line numbers are from 7b19bcdc. Everything else is still open.
+**Fixed:** layout bugs B1–B7, shared causes S1–S10, the duplicate `.fbar` in the mock-up, and most per-screen rows. The tables below describe the app **before** the fixes; their line numbers are from 7b19bcdc.
 
-Where a fix differs from the suggestion:
+### Still open
+
+| Item | Why |
+|---|---|
+| Questions Q1–Q11 | Yours to decide, so left as they are. Inputs stay 16px on phones; sheets keep the ✕; Tools rows keep their descriptions and have no icons; upload cards keep their fold chevrons |
+| Desktop members table (Member / Role / Status) | The server sends no join date, so "Status" would be empty |
+| Shared album "Shared by …" line and date range | The public album data does not include the owner's name |
+| "‹ Account" back link and count beside the title on All libraries | There is no Account page to go back to |
+| Desktop viewer info panel full height | Needs the viewer's grid rearranged around the filmstrip; only its width and padding changed |
+| Email body and button sizes, Futura fallback | Marked optional; backend change |
+| "Getting your photos ready" on a 316px phone | Still wraps to two lines beside the percentage and fold button; fits at 390px |
+
+### Where a fix differs from the suggestion
 
 - **B1:** "⋯" menu on phones only; desktop keeps the two links. Long addresses wrap instead of being cut off.
 - **B2:** the tile-size buttons are hidden on phones, and the select and info buttons on a tile are 36px (44px would not fit four across).
-- **B4:** below 361px the Upload button shows only its icon.
-- **B3:** below 361px the Add photos and Share buttons drop their icons.
-- **B6/B7:** the sheet head is taller and the title has more room. Titles are still centred (S6 is open).
+- **B3 / B4:** below 361px, Add photos and Share drop their icons and Upload shows only its icon.
+- **S6:** sheets float with radius 30 and a left title, and keep the ✕ (Q4). On desktops the share sheet hangs from its button; in a short window it moves up and loses its caret.
+- **Upload bar:** the small "open" chevron is gone when the fold button is there, so the title has room.
 
 **Files cited** (under `frontend/src`): `index.css`, `proto` = `mockups/prototype/prototype.css`, `mockups.css` = `mockups/mockups.css`, `AuthShell.css` = `components/shared/AuthShell.css`.
 
@@ -315,7 +327,7 @@ Rendered from `backend/email_utils.py` without sending. Layout, colours, radii a
 
 ## A defect in the mock-up itself
 
-`.fbar` is defined twice in `keepsake-redesign.html` (the filter bar near line 625 and the filmstrip near line 867). The second rule squashes the filter bar to 2px. Comparisons here used the first rule. Rename one of them.
+Fixed: `.fbar` was defined twice in `keepsake-redesign.html`, and the filmstrip rule squashed the filter bar to 2px. The filmstrip one is now `.filmbar`. Comparisons here used the filter-bar rule.
 
 ## Suggested order
 
