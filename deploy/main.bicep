@@ -41,16 +41,16 @@ param adminPassword string = ''
 param emailDataLocation string = 'Europe'
 
 @description('Public core API image. Defaults to an immutable @sha256 digest (rewritten by the publish workflow after each qualified release), never :latest, so installs never auto-upgrade. To upgrade an EXISTING deployment, override with the new release digest.')
-param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:3303f7b87696c56dde082ca77d4a860f419ad7c2cd7636395ee369a05f827048'
+param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:3333c8194763424cec8a6887ef17e585096efd7f9ce15b6f814d69ef40c953b0'
 
 @description('Optional separate image for the core role alone (photostore-core: no ffmpeg, ExifTool, faiss or scikit-learn, so it pulls and boots faster). Empty means core shares coreImage like every other backend role. Pinned to an immutable @sha256 digest by the publish workflow.')
-param coreRoleImage string = 'ghcr.io/git4rajat/photostore-core@sha256:13cc121107af2dafb9204cdffd8a22454df0838c27c837a49aa443b381b3ff7b'
+param coreRoleImage string = 'ghcr.io/git4rajat/photostore-core@sha256:b0c7fed0652392dcd0b6b59678f8f8320932e6bfc68c164085709e07e0b5ca61'
 
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
 param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:c639e6f406984bb81647fb46157f4a8e7e8a84800e3bff8c1436e33489966983'
 
 @description('Public vision (server-side image processing) image. Same digest-pinning guidance as coreImage applies.')
-param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:eb00c734e66998b2c45e5390fe840ca9803d430b3e092eed4044afb7ea8d9f0f'
+param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:3dd50c59da2f5293746f91fc02b61431a451b7da5bfb2be85c6202e793346415'
 
 @description('Quota in GiB for the dedicated clustering FAISS checkpoint SMB share. Local SQLite/work files remain on ephemeral storage.')
 @minValue(1)
@@ -144,11 +144,11 @@ param enableWaveExecution bool = true
 @description('Enroll newly created empty libraries only. Existing libraries never change ownership.')
 param enableNewWaveLibraries bool = true
 @description('Exact-image capability ID. Fresh wave activation requires the seeded release certificate; never leave empty.')
-param waveCapabilityId string = 'd3731e384f7ec251d483a8157afd944d9f619dce6895aa94a8b3c4abba90acd3'
+param waveCapabilityId string = 'e82de075268b2408d82069516e7965a28310e57b451f8da619578028e612beb6'
 @description('Earlier release certificates this release may replace in place (set by the release pin job).')
-param waveCompatibleCapabilities string = 'a4bedd56d4e11845fcc508835e8ffa718cede50dbd131d1bdbf62db494488a07,2915cde222707484d07b4bd4f3a622084c04c8b4368e7d198441776db3c0ff9f,fba186c70acefd27b10dc6fc3c734cf1a73ff2d321cc7644bedae051fb984386,e0521fde8577a8c149754955004f6e22cc60adeb32414a581ecbebc2d551c935,b61d1e1d0054d9713e04c5791ae1646973bef0f01fc4ddb7b476e8ec8b0b4a66,91667b560711ecdd301cbad80767fdc0d1ed5322bb1a808339df383b8b1e6580,53f37475f4b656b3589f77262f1ec9c723902f7e6f7311ebeae73feefc571a49,65b89576a7365357056e946e39c46824bd0856a7a94af3305f1aaf40bf715ccc'
+param waveCompatibleCapabilities string = 'd3731e384f7ec251d483a8157afd944d9f619dce6895aa94a8b3c4abba90acd3,a4bedd56d4e11845fcc508835e8ffa718cede50dbd131d1bdbf62db494488a07,2915cde222707484d07b4bd4f3a622084c04c8b4368e7d198441776db3c0ff9f,fba186c70acefd27b10dc6fc3c734cf1a73ff2d321cc7644bedae051fb984386,e0521fde8577a8c149754955004f6e22cc60adeb32414a581ecbebc2d551c935,b61d1e1d0054d9713e04c5791ae1646973bef0f01fc4ddb7b476e8ec8b0b4a66,91667b560711ecdd301cbad80767fdc0d1ed5322bb1a808339df383b8b1e6580,53f37475f4b656b3589f77262f1ec9c723902f7e6f7311ebeae73feefc571a49'
 @description('Source commit of the pinned release (set by the release pin job).')
-param waveSourceCommit string = 'a4535777b663b6b9c3d465364500970f1c5fc204'
+param waveSourceCommit string = '4438616a2a58b390deaea10bd2ed8f71196eee51'
 param waveBootstrapPending bool = false
 param semanticTextEmbeddingEnabled bool = false
 @description('Serve gallery pages from each library database (tile rows) instead of one table read per photo. On by default; settled photos only, and a photo changed on the serving replica in the last 10 minutes is read live. Libraries built before this release must rebuild their database first.')
