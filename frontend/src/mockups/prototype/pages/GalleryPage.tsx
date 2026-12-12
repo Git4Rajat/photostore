@@ -314,9 +314,8 @@ const GalleryPage: React.FC = () => {
     const filterActions: PhotosFilterActions = { setMediaFilter, setLikedOnly: setGalleryLikedOnly, setRating: setGalleryRating, setCaptureRange };
     const activeFilterCount = countFilters(filterState);
     const clearFilters = () => { setMediaFilter('all'); setGalleryLikedOnly(false); setGalleryRating(0); setCaptureRange(null); };
-    // The server counts what matches its own filters; the photo/video/live split is local, so it is only
-    // known once every page is in.
-    const matchCount = mediaFilter === 'all' ? totalPhotos : hasMorePhotos ? null : visiblePhotos.length;
+    // The total already reflects every filter: the local index and the server query both apply them.
+    const matchCount = totalPhotos;
     const filterBar = (
         <PhotosFilterBar state={filterState} actions={filterActions} matchCount={matchCount} onSelect={() => setSelectMode(true)} />
     );

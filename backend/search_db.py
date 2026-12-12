@@ -367,6 +367,28 @@ def fts_expression(terms: Sequence[str]) -> str:
     return ' OR '.join(f'"{t}"*' if len(t) >= 4 else f'"{t}"' for t in terms)
 
 
+# The gallery's Photos / Videos / Live Photos filter. Videos are told apart by extension, as the client does
+# (frontend VIDEO_EXT_RE); a Live Photo is a still whose tile row names its clip.
+_VIDEO_EXTENSIONS = ('mp4', 'mov', 'm4v', 'webm', 'avi', 'mkv', '3gp', 'hevc')
+_IS_VIDEO_SQL = '(' + ' OR '.join(f"filename LIKE '%.{ext}'" for ext in _VIDEO_EXTENSIONS) + ')'
+_MEDIA_SQL = {'video': _IS_VIDEO_SQL, 'photo': f'NOT {_IS_VIDEO_SQL}', 'live': 'is_live_photo(page_json)'}
+MEDIA_FILTERS = tuple(_MEDIA_SQL)
+
+
+def _has_live_clip(blob) -> int:
+    row = page_rows.decode(blob, '', '') if blob else None
+    return 1 if row and row.get('livePhotoClip') else 0
+
+
+def _add_media_clause(conn, where: str, media: str) -> str:
+    clause = _MEDIA_SQL.get(media)
+    if not clause:
+        return where
+    if media == 'live':
+        conn.create_function('is_live_photo', 1, _has_live_clip, deterministic=True)
+    return where + (' AND ' if where else ' WHERE ') + clause
+
+
 def _range_clause(start_day: Optional[int], end_day: Optional[int]) -> Tuple[str, List[object]]:
     clauses, args = [], []
     if start_day is not None:
@@ -749,6 +771,7 @@ class SearchDatabase:
         self, *, sort: str = 'capture', offset: int = 0, limit: int = 24,
         capture_start_day: Optional[int] = None, capture_end_day: Optional[int] = None,
         name_contains: str = '', person_id: str = '', rating: int = 0, min_rating: int = 0, min_likes: int = 0,
+        media: str = '',
     ) -> Tuple[List[str], int]:
         """(filenames for one page, total matching) in the gallery's deterministic
         order -- same semantics as ordering_utils.order_photo_entries. ``name_contains`` keeps only
@@ -776,6 +799,7 @@ class SearchDatabase:
             args = [*args, int(min_likes)]
         order = self._LIST_ORDER.get(sort, self._LIST_ORDER['date'])
         conn = self._conn()
+        where = _add_media_clause(conn, where, media)
         total = conn.execute(f'SELECT COUNT(*) FROM {source}{where}', args).fetchone()[0]
         names = [r[0] for r in conn.execute(
             f'SELECT filename FROM {source}{where} ORDER BY {order} LIMIT ? OFFSET ?', [*args, int(limit), max(0, int(offset))])]
@@ -799,7 +823,7 @@ class SearchDatabase:
         return found
 
     def capture_date_position(
-        self, *, date_end_ts: float, rating: int = 0, min_rating: int = 0, min_likes: int = 0,
+        self, *, date_end_ts: float, rating: int = 0, min_rating: int = 0, min_likes: int = 0, media: str = '',
     ) -> Tuple[int, int, str]:
         """Offset and filename of the first capture-ordered row at or before
         ``date_end_ts``. Used by the gallery date picker as a scroll target, not
@@ -816,6 +840,7 @@ class SearchDatabase:
             where += (' AND ' if where else ' WHERE ') + 'likes >= ?'
             args.append(int(min_likes))
         conn = self._conn()
+        where = _add_media_clause(conn, where, media)
         total = int(conn.execute(f'SELECT COUNT(*) FROM rows{where}', args).fetchone()[0])
         if total <= 0:
             return 0, 0, ''

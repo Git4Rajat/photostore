@@ -69,6 +69,8 @@ const mergeTargetLabel = (target?: { name?: string | null }): string => (target?
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const PAGE_SIZE = 100; // legacy /photos fallback page size
+const LEGACY_MAX_LIMIT = 1000; // the most /photos returns in one request
+const KEEP_MAX = 5000; // the most tiles a refresh re-reads to hold the reader's place
 // lookup-batch accepts <=200 filenames; enrich in parallel chunks of this size.
 const ENRICH_CHUNK = 100;
 // How many enrichment chunks run concurrently -- see runWithLimit's doc comment.
@@ -622,6 +624,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // fetchPhotos' own `finally` fires one more reset once it's free, so the
     // final fetch always reflects whatever filters/range are current by then.
     const pendingResetRef = useRef(false);
+    // Where the loaded tiles start (not 0 after a date jump), and whether the next reset keeps them.
+    const windowStartRef = useRef(0);
+    const keepWindowRef = useRef(false);
     const [albums, setAlbums] = useState<Album[]>([]);
     // The latest albums for callbacks that must not re-create on every list change.
     const albumsRef = useRef<Album[]>(albums);
@@ -835,24 +840,36 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // answers from the library database with one indexed SQL page plus a few batched row reads, so
     // a page costs the same at 10k or 10M photos. With the media token, thumbnails are built
     // client-side from the returned blob names (directMedia), and a page is sized to the screen.
-    const fetchPhotosViaLegacyEndpoint = useCallback(async (offset: number, reset: boolean) => {
+    const fetchPhotosViaLegacyEndpoint = useCallback(async (offset: number, reset: boolean, atLeast = 0): Promise<void> => {
         const scope = pendingEditScope();
         const tokens = pendingEditReadTokens(scope);
         const range = captureRangeRef.current;
         const rangeQuery = `${range?.start ? `&captureStart=${encodeURIComponent(range.start)}` : ''}${range?.end ? `&captureEnd=${encodeURIComponent(range.end)}` : ''}`;
         const filters = galleryFiltersRef.current;
-        const filterQuery = `${filters.rating > 0 ? `&minRating=${filters.rating}` : ''}${filters.likedOnly ? '&minLikes=1' : ''}`;
+        const filterQuery = `${filters.rating > 0 ? `&minRating=${filters.rating}` : ''}${filters.likedOnly ? '&minLikes=1' : ''}${filters.media !== 'all' ? `&media=${filters.media}` : ''}`;
         const token = getCachedMediaToken();
-        const pageSize = token ? pageSizeForCapacity(measureGridCapacity()) : PAGE_SIZE;
-        const res = await get<{ photos?: BackendPhoto[]; total?: number; indexBuilding?: boolean; indexPartial?: boolean }>(
-            `/photos?sort=capture&offset=${offset}&limit=${pageSize}${rangeQuery}${filterQuery}${token ? '&directMedia=1' : ''}`,
-        );
-        res.photos?.forEach(photo => applyPendingEdits('photo', photo.filename, photo, undefined, scope, tokens));
+        const want = Math.max(token ? pageSizeForCapacity(measureGridCapacity()) : PAGE_SIZE, atLeast);
+        const rows: BackendPhoto[] = [];
+        let res: { photos?: BackendPhoto[]; total?: number; indexBuilding?: boolean; indexPartial?: boolean };
+        let full: boolean;
+        do {
+            const limit = Math.min(LEGACY_MAX_LIMIT, want - rows.length);
+            res = await get<typeof res>(
+                `/photos?sort=capture&offset=${offset + rows.length}&limit=${limit}${rangeQuery}${filterQuery}${token ? '&directMedia=1' : ''}`,
+            );
+            res.photos?.forEach(photo => applyPendingEdits('photo', photo.filename, photo, undefined, scope, tokens));
+            const page = Array.isArray(res?.photos) ? res.photos : [];
+            rows.push(...page);
+            full = page.length === limit;
+        } while (full && rows.length < want);
         schedulePendingEditsReconciliation();
         reportIndexBuilding('gallery', Boolean(res?.indexBuilding || res?.indexPartial));
-        const list = Array.isArray(res?.photos) ? res.photos.map((p) => mapPhoto(p)) : [];
+        // The tiles that were kept are gone (a large delete): start over from the top.
+        if (reset && offset > 0 && !rows.length) return fetchPhotosViaLegacyEndpoint(0, true);
+        const list = rows.map((p) => mapPhoto(p));
+        if (reset) windowStartRef.current = offset;
         photoOffsetRef.current = offset + list.length;
-        photoHasMoreRef.current = list.length === pageSize;
+        photoHasMoreRef.current = full;
         setHasMorePhotos(photoHasMoreRef.current);
         if (typeof res?.total === 'number') applyServerPhotoTotal(res.total);
         setPhotos((prev) => (reset ? list : [...prev, ...list]));
@@ -873,7 +890,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (reset) pendingResetRef.current = false;
         photoLoadingRef.current = true;
         setPhotosLoading(true);
-        const offset = reset ? 0 : photoOffsetRef.current;
+        const keep = reset && keepWindowRef.current;
+        if (reset) keepWindowRef.current = false;
+        const start = keep ? windowStartRef.current : 0;
+        const held = keep ? Math.max(0, Math.min(photoOffsetRef.current - start, KEEP_MAX)) : 0;
+        const offset = reset ? start : photoOffsetRef.current;
         try {
             // Token and sort index load in parallel (both are normally already warm
             // from the session-start preload).
@@ -904,11 +925,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             const total = sorted.length;
             // With the media token, thumbnails cost no backend calls, so load as
             // many tiles as the screen needs (a few viewports' worth) per step.
-            const pageSize = token ? pageSizeForCapacity(measureGridCapacity()) : PAGE_SIZE;
-            const pageRows = sorted.slice(offset, offset + pageSize);
+            const pageSize = Math.max(held, token ? pageSizeForCapacity(measureGridCapacity()) : PAGE_SIZE);
+            const from = reset && offset >= total ? 0 : offset;
+            const pageRows = sorted.slice(from, from + pageSize);
             const pageFilenames = pageRows.map((row) => row.filename);
-            photoOffsetRef.current = offset + pageFilenames.length;
-            photoHasMoreRef.current = offset + pageFilenames.length < total;
+            if (reset) windowStartRef.current = from;
+            photoOffsetRef.current = from + pageFilenames.length;
+            photoHasMoreRef.current = from + pageFilenames.length < total;
             setHasMorePhotos(photoHasMoreRef.current);
             applyServerPhotoTotal(total);
             if (pageRows.every((row) => row.gallery)) {
@@ -941,10 +964,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 });
             } else {
                 // No token (proxy mode): same as before -- wait for lookup-batch.
-                const lookupRes = pageFilenames.length
-                    ? await post<{ photos?: BackendPhoto[] }>('/api/photos/lookup-batch', { filenames: pageFilenames })
-                    : { photos: [] };
-                const byFilename = new Map((lookupRes?.photos ?? []).map((p) => [p.filename, p]));
+                const lookups = await Promise.all(chunk(pageFilenames, PAGE_SIZE).map((names) =>
+                    post<{ photos?: BackendPhoto[] }>('/api/photos/lookup-batch', { filenames: names })));
+                const byFilename = new Map(lookups.flatMap((res) => res?.photos ?? []).map((p) => [p.filename, p]));
                 const list = pageFilenames
                     .map((f) => byFilename.get(f))
                     .filter((p): p is BackendPhoto => Boolean(p))
@@ -953,7 +975,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }
         } catch {
             try {
-                await fetchPhotosViaLegacyEndpoint(offset, reset);
+                await fetchPhotosViaLegacyEndpoint(offset, reset, held);
             } catch {
                 photoHasMoreRef.current = false;
                 setHasMorePhotos(false);
@@ -984,9 +1006,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }, [fetchPhotos]);
 
     const loadMorePhotos = useCallback(() => { void fetchPhotos(false); }, [fetchPhotos]);
+    // A refresh (new index, finished job, pull to refresh) re-reads what is loaded, not just page one, so
+    // tiles do not vanish and the scroll position holds.
     const reloadPhotos = useCallback(() => {
-        photoOffsetRef.current = 0;
-        photoHasMoreRef.current = true;
+        keepWindowRef.current = true;
         void fetchPhotos(true);
     }, [fetchPhotos]);
 
@@ -1031,6 +1054,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const setCaptureRange = useCallback((range: CaptureRange | null) => {
         captureRangeRef.current = range;
         setCaptureRangeState(range);
+        keepWindowRef.current = false;
         photoOffsetRef.current = 0;
         photoHasMoreRef.current = true;
         void fetchPhotos(true);
@@ -1039,6 +1063,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const setGalleryFilters = useCallback((filters: GalleryFilters) => {
         galleryFiltersRef.current = filters;
         setGalleryFiltersState(filters);
+        keepWindowRef.current = false;
         photoOffsetRef.current = 0;
         photoHasMoreRef.current = true;
         void fetchPhotos(true);
@@ -1072,6 +1097,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
         captureRangeRef.current = null;
         setCaptureRangeState(null);
+        keepWindowRef.current = false;
         photoOffsetRef.current = 0;
         photoHasMoreRef.current = true;
         photoLoadingRef.current = true;
@@ -1102,6 +1128,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             const pageRows = sorted.slice(offset, offset + pageSize);
             const pageFilenames = pageRows.map((row) => row.filename);
             const target = pageRows[0]?.filename ?? null;
+            windowStartRef.current = offset;
             photoOffsetRef.current = offset + pageFilenames.length;
             photoHasMoreRef.current = offset + pageFilenames.length < sorted.length;
             setHasMorePhotos(photoHasMoreRef.current);
@@ -1143,7 +1170,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 const token = getCachedMediaToken();
                 const pageSize = token ? pageSizeForCapacity(measureGridCapacity()) : PAGE_SIZE;
                 const res = await get<{ offset?: number; filename?: string; total?: number; indexBuilding?: boolean; indexPartial?: boolean }>(
-                    `/photos/date-position?date=${encodeURIComponent(clean)}${filters.rating > 0 ? `&minRating=${filters.rating}` : ''}${filters.likedOnly ? '&minLikes=1' : ''}`,
+                    `/photos/date-position?date=${encodeURIComponent(clean)}${filters.rating > 0 ? `&minRating=${filters.rating}` : ''}${filters.likedOnly ? '&minLikes=1' : ''}${filters.media !== 'all' ? `&media=${filters.media}` : ''}`,
                 );
                 reportIndexBuilding('gallery', Boolean(res?.indexBuilding || res?.indexPartial));
                 if (typeof res?.total === 'number' && res.total <= 0) {
