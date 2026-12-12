@@ -65,6 +65,18 @@ describe('useMainMedia full resolution', () => {
         expect(result.current.status).toBeUndefined();
     });
 
+    it('never hands out the previous picture for the item moved to', async () => {
+        const seen: Array<[string, string | undefined]> = [];
+        const { result, rerender } = renderHook(({ name }) => {
+            const media = useMainMedia(name ? photo(name) : null, false);
+            seen.push([name, media.url]);
+            return media;
+        }, { initialProps: { name: 'IMG_9.HEIC' } });
+        await waitFor(() => expect(result.current.url).toBe('blob:preview'));
+        rerender({ name: '' }); // a video: the viewer asks for no still
+        expect(seen.filter(([name, url]) => !name && url)).toEqual([]);
+    });
+
     it('clears the stage when the photo changes', async () => {
         let finish: (url: string) => void = () => {};
         const { result, rerender } = renderHook(({ name }) => useMainMedia(photo(name), false), { initialProps: { name: 'IMG_1.HEIC' } });

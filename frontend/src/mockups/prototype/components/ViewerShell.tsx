@@ -219,6 +219,18 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
     const [loadedKey, setLoadedKey] = useState<string | null>(null);
     const stillStale = loadedKey !== photoKey;
     useEffect(() => { if (!stillStale) setHeldPeek(null); }, [stillStale]);
+    // Only an <img> reports loading. A video is ready when its poster has arrived (or, without one, its
+    // metadata), and an item that can't be shown has nothing to wait for. Else the thumbnail stays over it.
+    const nothingToLoad = videoFailed || decodeFailed || mediaStatus !== undefined;
+    useEffect(() => {
+        if (nothingToLoad) { setLoadedKey(photoKey); return undefined; }
+        if (!videoSrc || !videoPoster) return undefined;
+        let active = true;
+        const poster = new Image();
+        poster.onload = poster.onerror = () => { if (active) setLoadedKey(photoKey); };
+        poster.src = videoPoster;
+        return () => { active = false; };
+    }, [photoKey, videoSrc, videoPoster, nothingToLoad]);
 
     // A rotated video turns its drawing, not its box. At a quarter turn the box swaps width and
     // height (centred on the stage) so object-fit: contain fills the stage with the turned picture.
@@ -837,7 +849,10 @@ const ViewerShell: React.FC<ViewerShellProps> = ({
                                 playsInline
                                 preload="metadata"
                                 style={videoTurned ? { ...turnedVideoBox, transform: `rotate(${displayRotation}deg)` } : undefined}
-                                onLoadedMetadata={(e) => setNatural({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
+                                onLoadedMetadata={(e) => {
+                                    if (!videoPoster) setLoadedKey(photoKey);
+                                    setNatural({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight });
+                                }}
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     if (dismissInfo()) return;
