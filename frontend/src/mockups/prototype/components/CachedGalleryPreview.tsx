@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { HomeChrome } from './HomeChrome';
+import { useBackendWaking, useClaimWakingSurface } from '../../../components/shared/useBackendWaking';
 import { homeSnapshot, type HomeSnapshot } from '../../../services/homeSnapshot';
 import { useStore } from '../store';
 import { useTileSize, galleryTileKey, defaultGalleryTile } from './controls';
@@ -20,6 +21,9 @@ export const useHomeSnapshot = (): HomeSnapshot | null | undefined => {
 };
 
 export const CachedGalleryPreview: React.FC<{ snapshot: HomeSnapshot }> = ({ snapshot }) => {
+    useClaimWakingSurface('gallery');
+    const { phase } = useBackendWaking();
+    const waiting = phase !== 'idle' && phase !== 'ready';
     const [tileKey] = useState(galleryTileKey);
     const [tileMin] = useTileSize(tileKey, { min: 24, default: defaultGalleryTile(24) });
     const urls = useMemo(() => {
@@ -32,7 +36,7 @@ export const CachedGalleryPreview: React.FC<{ snapshot: HomeSnapshot }> = ({ sna
     const norm = (value: number) => { const r = value % 360; return r < 0 ? r + 360 : r; };
 
     return (
-        <HomeChrome subtitle="Updating your library…" tileMin={tileMin}>
+        <HomeChrome subtitle={waiting ? 'Saved on this device' : 'Updating your library…'} tileMin={tileMin}>
             {snapshot.photos.map((photo) => {
                 const remaining = norm(norm(photo.rotation) - norm(photo.thumbnailRotation));
                 return (

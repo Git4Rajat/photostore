@@ -14,7 +14,7 @@ const rootElement = document.getElementById('root');
 if (rootElement) {
   // If the API is asleep at page load, say so right away rather than waiting
   // for the first request to turn slow.
-  checkBackendAtBoot(resolveApiUrl('health').replace(/\/health$/, ''));
+  checkBackendAtBoot(resolveApiUrl('health').replace(/\/health$/, ''), Date.now() - performance.now());
   const root = createRoot(rootElement);
   root.render(
     <React.StrictMode>

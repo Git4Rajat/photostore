@@ -1,0 +1,56 @@
+/* "Waking up the server" notice. Spec: docs/design-mockups/waking-server.html. */
+.wk-ring { position: relative; flex: none; display: grid; place-items: center; width: var(--d); height: var(--d); }
+.wk-arc { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.wk-ring circle { fill: none; stroke-width: var(--sw); }
+.wk-track { stroke: var(--accent-soft); }
+/* r=45 in a 100 box: circumference 282.7. --left runs from 1 (full) down to 0. */
+.wk-value { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 282.7; stroke-dashoffset: calc(282.7 * (1 - var(--left, 1))); transition: stroke-dashoffset 1s linear; }
+.wk-num { font-family: var(--font-display); font-weight: 600; font-variant-numeric: tabular-nums; font-size: var(--n); line-height: 1; }
+.wk-bang { color: var(--accent); }
+.wk-ico { width: var(--n); height: var(--n); color: var(--accent); }
+.wk-ring.overtime .wk-value { stroke-dasharray: 70 282.7; stroke-dashoffset: 0; }
+.wk-ring.overtime .wk-arc { animation: wk-spin 0.8s linear infinite; }
+.wk-ring.ready .wk-value { stroke: var(--success); stroke-dashoffset: 0; transition: stroke-dashoffset 0.3s ease-out, stroke 0.2s; }
+.wk-ring.ready .wk-ico { color: var(--success); }
+.wk-ring.failed .wk-value, .wk-ring.offline .wk-value { stroke: none; }
+@keyframes wk-spin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+
+/* Full screen: nothing else to show yet. */
+.wk-full { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 32px 24px; text-align: center; background: var(--bg-1); color: var(--text); overflow-y: auto; }
+.wk-full .wk-ring { --d: 128px; --sw: 5; --n: 44px; margin-bottom: 8px; }
+.wk-title { margin: 0; font: 600 22px/1.2 var(--font-display); text-wrap: balance; }
+.wk-sub { margin: 0; max-width: 30ch; color: var(--muted); font-size: 13.5px; text-wrap: balance; }
+.wk-brand { position: absolute; bottom: max(22px, env(safe-area-inset-bottom)); color: var(--muted); font-size: 13px; }
+
+/* Compact card. */
+.wk-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); color: var(--text); text-align: left; }
+.wk-card .wk-ring { --d: 40px; --sw: 8; --n: 15px; }
+.wk-text { flex: 1; min-width: 0; }
+.wk-text b { display: block; font-size: 14px; line-height: 1.3; }
+.wk-text span { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.35; }
+.wk-float { position: fixed; z-index: 9999; left: 12px; right: 12px; bottom: max(14px, env(safe-area-inset-bottom)); box-shadow: var(--lg-shadow-floating); }
+/* Keep clear of the phone tab bar. */
+@media (max-width: 899px) {
+  body:has(.mock-tabbar) .wk-float { bottom: calc(84px + env(safe-area-inset-bottom)); }
+}
+@media (min-width: 900px) {
+  .wk-float { left: 50%; right: auto; width: 380px; transform: translateX(-50%); }
+}
+
+.wk-btn { min-height: 44px; padding: 0 22px; border: 0; border-radius: 999px; background: var(--accent); color: var(--on-accent); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.wk-card .wk-btn { min-height: 36px; padding: 0 14px; font-size: 13px; }
+.wk-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+/* The "ready" beat: hold, then leave. */
+.wk-full.wk-leaving, .wk-card.ready { animation: wk-out 0.2s 0.6s forwards; }
+.wk-float.ready { animation-name: wk-out-float; }
+@keyframes wk-out { to { opacity: 0; } }
+@keyframes wk-out-float { to { opacity: 0; translate: 0 8px; } }
+
+.wk-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wk-value { transition: none !important; }
+  .wk-ring.overtime .wk-arc { animation-duration: 2.4s; }
+  .wk-card.ready { animation: none; }
+}

@@ -16,6 +16,7 @@ import { SearchGlyph as MagnifyingGlassIcon, PhotosGlyph as PhotoIcon, AlbumsGly
 import { NAV_ITEMS } from './components/HomeChrome';
 import Loading from '../../components/shared/Loading';
 import { CachedGalleryPreview, PreviewUntilGallery, useHomeSnapshot } from './components/CachedGalleryPreview';
+import { WakingFullScreen } from '../../components/shared/WakingNotice';
 import { HomeSnapshotSaver } from './components/HomeSnapshotSaver';
 import { AppServicesProvider, useAppServices } from '../../components/AppServicesProvider';
 import { NotificationBell } from '../../components/AppServiceIndicators';
@@ -249,7 +250,9 @@ const AppShellGate: React.FC<{ onSignOut: () => void }> = ({ onSignOut }) => {
     if (libraryIndexReady !== true) {
         // A return visit shows the last gallery from this device while the backend wakes.
         if (snapshot === undefined) return null;
-        return snapshot ? <CachedGalleryPreview snapshot={snapshot} /> : <Loading label="Loading Keepsake…" />;
+        return snapshot
+            ? <CachedGalleryPreview snapshot={snapshot} />
+            : <WakingFullScreen fallback={<Loading label="Loading Keepsake…" />} />;
     }
     return (
         <StoreProvider>

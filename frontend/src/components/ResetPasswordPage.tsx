@@ -4,6 +4,7 @@ import * as passwordAuth from '../services/passwordAuthClient';
 import { Check as CheckIcon, Link2Off as LinkOffIcon, Plus as PlusIcon, TriangleAlert as AlertIcon } from 'lucide-react';
 import AuthShell from './shared/AuthShell';
 import AuthField from './shared/AuthField';
+import { useServerStarting } from './shared/useBackendWaking';
 import { MIN_PASSWORD_LENGTH } from './shared/passwordRules';
 
 // Public page reached from the "reset your password" link in a recovery email:
@@ -11,6 +12,7 @@ import { MIN_PASSWORD_LENGTH } from './shared/passwordRules';
 const ResetPasswordPage: React.FC = () => {
     const [searchParams] = useSearchParams();
     const token = searchParams.get('token') || '';
+    const serverStarting = useServerStarting();
     const [newPassword, setNewPassword] = useState('');
     const [confirm, setConfirm] = useState('');
     const [pending, setPending] = useState(false);
@@ -79,7 +81,7 @@ const ResetPasswordPage: React.FC = () => {
                         <li className={longEnough ? 'ok' : undefined}>{longEnough ? <CheckIcon aria-hidden="true" /> : <PlusIcon aria-hidden="true" />}At least {MIN_PASSWORD_LENGTH} characters</li>
                         <li className={matches ? 'ok' : undefined}>{matches ? <CheckIcon aria-hidden="true" /> : <PlusIcon aria-hidden="true" />}Both passwords match</li>
                     </ul>
-                    <button type="submit" className="auth-btn" disabled={pending || !longEnough || !matches}>
+                    <button type="submit" className="auth-btn" disabled={serverStarting || pending || !longEnough || !matches}>
                         {pending ? 'Resetting…' : 'Reset password'}
                     </button>
                     <button type="button" className="auth-link quiet auth-back" onClick={goToSignIn}>Back to sign in</button>

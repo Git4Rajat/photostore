@@ -4,6 +4,7 @@ import * as library from '../services/libraryClient';
 import { Check as CheckIcon, Link2Off as LinkOffIcon, Plus as PlusIcon, TriangleAlert as AlertIcon } from 'lucide-react';
 import AuthShell from './shared/AuthShell';
 import AuthField from './shared/AuthField';
+import { useServerStarting } from './shared/useBackendWaking';
 import { MIN_PASSWORD_LENGTH } from './shared/passwordRules';
 
 // Public page reached from the "accept your invitation" link in an invite email:
@@ -11,6 +12,7 @@ import { MIN_PASSWORD_LENGTH } from './shared/passwordRules';
 // New accounts (password mode) set a password here; existing accounts confirm
 // while signed in as the invited address.
 const AcceptInvitePage: React.FC = () => {
+    const serverStarting = useServerStarting();
     const [searchParams] = useSearchParams();
     const token = searchParams.get('token') || '';
     const [info, setInfo] = useState<library.InviteInfo | null>(null);
@@ -141,7 +143,7 @@ const AcceptInvitePage: React.FC = () => {
                             {rules}
                         </>
                     )}
-                    <button type="submit" className="auth-btn top" disabled={pending || (needsPassword && !(longEnough && matches))}>
+                    <button type="submit" className="auth-btn top" disabled={serverStarting || pending || (needsPassword && !(longEnough && matches))}>
                         {pending ? (ownLibrary ? 'Creating…' : 'Accepting…') : ownLibrary ? 'Create library' : 'Accept invite'}
                     </button>
                     {/* Hard navigation: this page can render under a router that

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keepsake · Waking up</title>
+<style>
+/* Tokens copied from frontend/src/index.css */
+:root, .t-light {
+  --bg-1:#f5f1ea; --bg-2:#ebe5da; --text:#1d1a16; --muted:#665f54; --accent:#2f5d82; --accent-soft:rgba(47,93,130,.12);
+  --on-accent:#fff; --success:#1a8c61; --surface:#fffdf9; --line:rgba(29,26,22,.10);
+  --shadow:0 18px 40px -18px rgba(40,30,15,.35);
+}
+.t-dark {
+  --bg-1:#131316; --bg-2:#27272c; --text:#ede7da; --muted:#a39b8c; --accent:#7aaed3; --accent-soft:rgba(122,174,211,.16);
+  --on-accent:#0c1924; --success:#3ddc97; --surface:#1c1c20; --line:rgba(237,231,218,.10);
+  --shadow:0 18px 40px -18px rgba(0,0,0,.7);
+}
+* { box-sizing:border-box; }
+body { margin:0; padding:24px; background:var(--bg-1); color:var(--text); font:14px/1.45 'Figtree Variable',-apple-system,'Segoe UI',Roboto,sans-serif; }
+h1,h2 { font-family:'Jost Variable',Futura,'Century Gothic','Trebuchet MS',sans-serif; }
+h1 { margin:0 0 4px; font-size:24px; } h2 { margin:32px 0 2px; font-size:18px; } p.note { margin:0 0 14px; color:var(--muted); max-width:70ch; }
+.controls { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+.controls button { min-height:36px; padding:0 14px; border:1px solid var(--line); border-radius:999px; background:var(--surface); color:var(--text); font:inherit; cursor:pointer; }
+.row { display:flex; gap:18px; flex-wrap:wrap; align-items:flex-start; }
+figure { margin:0; } figcaption { margin-top:8px; color:var(--muted); font-size:12.5px; max-width:300px; }
+
+.phone { width:300px; height:620px; }
+.desk { width:760px; height:470px; }
+.desk + figcaption { max-width:760px; }
+.scr { position:relative; overflow:hidden; border:1px solid var(--line); border-radius:28px; background:var(--bg-1); color:var(--text); box-shadow:var(--shadow); }
+.desk.scr { border-radius:14px; }
+
+/* ---------- the countdown ring ---------- */
+.wk-ring { position:relative; flex:none; display:grid; place-items:center; width:var(--d); height:var(--d); }
+.wk-ring svg.arc { position:absolute; inset:0; width:100%; height:100%; transform:rotate(-90deg); }
+.wk-ring circle { fill:none; stroke-width:var(--sw); }
+.wk-ring .track { stroke:var(--accent-soft); }
+/* r=45 in a 100 box: circumference 282.7. --left is 1 (full) down to 0. */
+.wk-ring .value { stroke:var(--accent); stroke-linecap:round; stroke-dasharray:282.7; stroke-dashoffset:calc(282.7 * (1 - var(--left,1))); transition:stroke-dashoffset 1s linear; }
+.wk-num { font-family:'Jost Variable',Futura,'Century Gothic','Trebuchet MS',sans-serif; font-weight:600; font-variant-numeric:tabular-nums; font-size:var(--n); line-height:1; }
+.wk-ring.spin .value { stroke-dasharray:70 282.7; stroke-dashoffset:0; }
+.wk-ring.spin svg.arc { animation:wk-spin .8s linear infinite; }
+.wk-ring.done .value { stroke:var(--success); stroke-dashoffset:0; transition:stroke-dashoffset .3s ease-out, stroke .2s; }
+.wk-ring.done .ico { color:var(--success); }
+.wk-ring.still .value { stroke:none; }
+.ico { width:var(--n); height:var(--n); color:var(--accent); }
+@keyframes wk-spin { from { transform:rotate(-90deg); } to { transform:rotate(270deg); } }
+
+/* ---------- full screen (nothing to show yet) ---------- */
+.wk-full { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:32px 24px; text-align:center; background:var(--bg-1); }
+.wk-full .wk-ring { --d:128px; --sw:5; --n:44px; margin-bottom:8px; }
+.wk-title { margin:0; font:600 22px/1.2 'Jost Variable',Futura,'Century Gothic','Trebuchet MS',sans-serif; text-wrap:balance; }
+.wk-sub { margin:0; max-width:30ch; color:var(--muted); font-size:13.5px; text-wrap:balance; }
+.wk-btn { min-height:44px; padding:0 22px; border:0; border-radius:999px; background:var(--accent); color:var(--on-accent); font:600 15px/1 inherit; font-family:inherit; cursor:pointer; }
+.wk-brand { position:absolute; bottom:22px; display:flex; align-items:center; gap:8px; font-weight:700; font-size:13px; color:var(--muted); }
+.mark { display:grid; place-items:center; width:22px; height:22px; border-radius:7px; background:var(--accent); color:var(--on-accent); }
+.mark svg { width:13px; height:13px; }
+
+/* ---------- compact card (over the cached gallery) ---------- */
+.wk-card { display:flex; align-items:center; gap:12px; padding:12px 14px; border:1px solid var(--line); border-radius:18px; background:var(--surface); box-shadow:var(--shadow); }
+.wk-card .wk-ring { --d:40px; --sw:8; --n:15px; }
+.wk-card .txt { flex:1; min-width:0; }
+.wk-card b { display:block; font-size:14px; line-height:1.3; }
+.wk-card span.s { display:block; color:var(--muted); font-size:12.5px; line-height:1.35; }
+.wk-card .wk-btn { min-height:36px; padding:0 14px; font-size:13px; }
+.wk-float { position:absolute; left:12px; right:12px; bottom:14px; z-index:3; }
+.desk .wk-float { left:50%; right:auto; width:380px; transform:translateX(-50%); bottom:20px; }
+
+/* ---------- cached gallery behind ---------- */
+.gal header { display:flex; align-items:center; justify-content:space-between; padding:14px 14px 8px; font-weight:700; }
+.gal header .tabs { display:none; gap:18px; font-weight:600; font-size:13px; color:var(--muted); }
+.gal header .tabs span:first-child { color:var(--text); border-bottom:2px solid var(--accent); }
+.desk.gal header .tabs { display:flex; }
+.gal .ttl { padding:0 14px 10px; }
+.gal .ttl b { display:block; font:700 22px/1.2 'Jost Variable',Futura,'Century Gothic','Trebuchet MS',sans-serif; }
+.gal .ttl span { color:var(--muted); font-size:13px; }
+.grid { display:grid; grid-template-columns:repeat(3,1fr); gap:2px; padding:0 2px; }
+.desk .grid { grid-template-columns:repeat(7,1fr); }
+.grid i { aspect-ratio:1; border-radius:3px; }
+
+/* ---------- sign-in behind ---------- */
+.auth { display:flex; height:100%; }
+.auth .art { display:none; }
+.desk .auth .art { display:grid; flex:1.05; grid-template-columns:repeat(3,1fr); gap:6px; padding:6px; }
+.art i { border-radius:10px; background:var(--bg-2); }
+.pane { flex:1; display:flex; justify-content:center; align-items:flex-start; padding:0 24px; }
+.desk .pane { align-items:center; }
+.box { width:100%; max-width:300px; display:flex; flex-direction:column; gap:14px; padding-top:40px; }
+.desk .box { padding-top:0; }
+.box .brand { display:flex; flex-direction:column; align-items:center; gap:6px; text-align:center; }
+.box .brand .mark { width:48px; height:48px; border-radius:15px; } .box .brand .mark svg { width:27px; height:27px; }
+.box .brand h3 { margin:6px 0 0; font:600 26px/1.1 'Jost Variable',Futura,'Century Gothic','Trebuchet MS',sans-serif; }
+.box .brand small { color:var(--muted); font-size:13px; }
+.box .wk-card { box-shadow:none; }
+.fld label { display:block; margin-bottom:6px; color:var(--muted); font-size:12.5px; font-weight:600; }
+.fld div { display:flex; align-items:center; height:44px; padding:0 12px; border-radius:12px; background:var(--bg-2); color:var(--muted); font-size:15px; }
+.box > .wk-btn { width:100%; }
+.box > .wk-btn:disabled { opacity:.45; cursor:default; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wk-ring .value { transition:none !important; }
+  .wk-ring.spin svg.arc { animation-duration:2.4s; }
+  .wk-fade { transition:none !important; }
+}
+</style>
+</head>
+<body>
+<h1>Waking up Keepsake</h1>
+<p class="note">Shown only when <code>/health</code> has not answered about 1.5 s after the first ping. The number is what is left of 30 s counted from that first ping.</p>
+<div class="controls">
+  <button type="button" id="theme">Switch light / dark</button>
+  <button type="button" id="playFast">Play: answers at 12 s</button>
+  <button type="button" id="playSlow">Play: runs over</button>
+</div>
+
+<h2>Live demo</h2>
+<p class="note">Full-screen version running in real time.</p>
+<div class="row"><figure><div class="phone scr" id="demo"></div></figure></div>
+
+<h2>1 · Nothing cached: full screen</h2>
+<p class="note">First visit, or a device with no saved gallery.</p>
+<div class="row" id="full"></div>
+
+<h2>2 · Over the saved gallery</h2>
+<p class="note">A card at the bottom. The photos stay visible; tiles are inert, as they are today.</p>
+<div class="row" id="gal"></div>
+
+<h2>3 · Over the sign-in page</h2>
+<p class="note">The card sits above the form. Typing works; Sign in waits until Keepsake is ready.</p>
+<div class="row" id="auth"></div>
+
+<h2>4 · Desktop</h2>
+<div class="row" id="desk"></div>
+
+<script>
+(function () {
+  var HEART = '<span class="mark"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 19.5s-7-4.3-7-9.4A3.9 3.9 0 0 1 12 7.8a3.9 3.9 0 0 1 7 2.3c0 5.1-7 9.4-7 9.4z"/></svg></span>';
+  var CHECK = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  var OFF = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5-2.7M19 12.9a10 10 0 0 0-2-1.5M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8a15 15 0 0 0-11.3-3.8M12 20h.01"/></svg>';
+  var BANG = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 6v8M12 18h.01"/></svg>';
+
+  var COPY = {
+    count:  { full: ['Waking up Keepsake', 'It naps when nobody is using it. This usually takes about 30 seconds.'],
+              gal:  ['Waking up Keepsake', 'Showing photos saved on this device'],
+              auth: ['Waking up Keepsake', 'You can fill in your details meanwhile'] },
+    over:   { full: ['Taking a little longer than usual', 'Still trying. Keep this page open.'],
+              gal:  ['Taking a little longer', 'Still trying. Your saved photos stay here.'],
+              auth: ['Taking a little longer', 'Still trying. Keep this page open.'] },
+    ready:  { full: ['Keepsake is ready', 'Opening your library…'],
+              gal:  ['Keepsake is ready', 'Updating your library…'],
+              auth: ['Keepsake is ready', 'You can sign in now'] },
+    failed: { full: ['Keepsake isn’t waking up', 'Check your connection, or try again in a minute.'],
+              gal:  ['Keepsake isn’t waking up', 'Saved photos are still here'],
+              auth: ['Keepsake isn’t waking up', 'Try again in a minute'] },
+    offline:{ full: ['You’re offline', 'We’ll wake Keepsake as soon as you’re back.'],
+              gal:  ['You’re offline', 'Showing photos saved on this device'],
+              auth: ['You’re offline', 'Signing in needs a connection'] }
+  };
+
+  function ring(state, secs) {
+    var cls = 'wk-ring', inner = '';
+    if (state === 'count') inner = '<span class="wk-num">' + secs + '</span>';
+    if (state === 'over') cls += ' spin';
+    if (state === 'ready') { cls += ' done'; inner = CHECK; }
+    if (state === 'failed') { cls += ' still'; inner = BANG; }
+    if (state === 'offline') { cls += ' still'; inner = OFF; }
+    var left = state === 'count' ? secs / 30 : 1;
+    return '<span class="' + cls + '" style="--left:' + left + '" aria-hidden="true">' +
+      '<svg class="arc" viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="45"/><circle class="value" cx="50" cy="50" r="45"/></svg>' + inner + '</span>';
+  }
+  function full(state, secs) {
+    var c = COPY[state].full;
+    return '<div class="wk-full">' + ring(state, secs) + '<p class="wk-title">' + c[0] + '</p><p class="wk-sub">' + c[1] + '</p>' +
+      (state === 'failed' ? '<button type="button" class="wk-btn">Try again</button>' : '') +
+      '<span class="wk-brand">' + HEART + 'Keepsake</span></div>';
+  }
+  function card(kind, state, secs) {
+    var c = COPY[state][kind];
+    return '<div class="wk-card">' + ring(state, secs) + '<div class="txt"><b>' + c[0] + '</b><span class="s">' + c[1] + '</span></div>' +
+      (state === 'failed' ? '<button type="button" class="wk-btn">Retry</button>' : '') + '</div>';
+  }
+  var HUES = [18, 205, 96, 32, 260, 150, 8, 190, 48];
+  function tiles(n) { var h = ''; for (var i = 0; i < n; i++) h += '<i style="background:hsl(' + HUES[(i * 7) % 9] + ' 28% ' + (38 + (i * 13) % 26) + '%)"></i>'; return h; }
+  function gallery(state, secs, desk) {
+    return '<header><span style="display:flex;gap:8px;align-items:center">' + HEART + 'Keepsake</span><span class="tabs"><span>Photos</span><span>Search</span><span>Albums</span><span>People</span><span>Explore</span></span><span class="mark" style="border-radius:50%;background:var(--bg-2)"></span></header>' +
+      '<div class="ttl"><b>Photos</b><span>Saved on this device</span></div><div class="grid">' + tiles(desk ? 21 : 18) + '</div>' +
+      '<div class="wk-float">' + card('gal', state, secs) + '</div>';
+  }
+  function signin(state, secs) {
+    var off = state !== 'ready';
+    return '<div class="auth"><div class="art">' + '<i></i>'.repeat(9) + '</div><div class="pane"><div class="box">' +
+      '<div class="brand">' + HEART + '<h3>Welcome back</h3><small>Sign in to your photos and videos.</small></div>' +
+      card('auth', state, secs) +
+      '<div class="fld"><label>Email address</label><div>you@example.com</div></div>' +
+      '<div class="fld"><label>Password</label><div>••••••••</div></div>' +
+      '<button type="button" class="wk-btn"' + (off ? ' disabled' : '') + '>Sign in</button></div></div></div>';
+  }
+
+  var STATES = [['count', 24, 'Counting down'], ['over', 0, 'Overtime: 0 reached'], ['ready', 0, 'Ready'], ['failed', 0, 'Still nothing at 90 s'], ['offline', 0, 'Device offline']];
+  function frame(cls, html, caption) {
+    var f = document.createElement('figure');
+    f.innerHTML = '<div class="' + cls + ' scr">' + html + '</div><figcaption>' + caption + '</figcaption>';
+    return f;
+  }
+  STATES.forEach(function (s) {
+    document.getElementById('full').appendChild(frame('phone', full(s[0], s[1]), s[2]));
+    document.getElementById('gal').appendChild(frame('phone gal', gallery(s[0], s[1]), s[2]));
+    document.getElementById('auth').appendChild(frame('phone', signin(s[0], s[1]), s[2]));
+  });
+  document.getElementById('desk').appendChild(frame('desk', full('count', 24), 'Full screen'));
+  document.getElementById('desk').appendChild(frame('desk gal', gallery('count', 24, true), 'Over the saved gallery'));
+  document.getElementById('desk').appendChild(frame('desk', signin('count', 24), 'Over sign-in'));
+  document.getElementById('desk').appendChild(frame('desk gal', gallery('over', 0, true), 'Overtime over the gallery'));
+
+  var demo = document.getElementById('demo'), timer;
+  function play(answerAt) {
+    clearInterval(timer);
+    var t = 2;
+    demo.innerHTML = full('count', 28);
+    timer = setInterval(function () {
+      t += 1;
+      if (t >= answerAt) { demo.innerHTML = full('ready', 0); clearInterval(timer); return; }
+      if (t < 30) {
+        /* update in place so the ring can ease between seconds */
+        var r = demo.querySelector('.wk-ring'), n = demo.querySelector('.wk-num');
+        if (r && n) { n.textContent = 30 - t; r.style.setProperty('--left', (30 - t) / 30); }
+      } else if (t === 30) demo.innerHTML = full('over', 0);
+    }, 1000);
+  }
+  document.getElementById('playFast').onclick = function () { play(12); };
+  document.getElementById('playSlow').onclick = function () { play(40); };
+  play(12);
+
+  var dark = location.hash === '#dark' || (location.hash !== '#light' && matchMedia('(prefers-color-scheme: dark)').matches);
+  function paint() { document.documentElement.className = dark ? 't-dark' : 't-light'; }
+  document.getElementById('theme').onclick = function () { dark = !dark; paint(); };
+  paint();
+}());
+</script>
+</body>
+</html>
