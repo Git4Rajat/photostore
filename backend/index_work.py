@@ -276,6 +276,38 @@ class WorkStore:
             return True
         raise WakeupContention('Maintenance wakeup contention')
 
+    def cover_lease(self, key, send):
+        """Reserve one wake for after a held lease expires, before ACKing the message that found it held.
+
+        The holder may be dead (a rollover kills builds mid-run), and a scaled-to-zero worker runs no
+        recovery sweep until some other message wakes it. notify() refuses leased rows, hence this.
+        A holder that finishes cancels the wake through its receipt.
+        """
+        for _ in range(12):
+            current = self._get(key)
+            if current is None or current.get('failed'):
+                return False
+            now = self.clock()
+            leased_until = float(current.get('leaseUntil') or 0)
+            if leased_until <= now:
+                return self.notify(key, send)
+            if float(current.get('wakeUntil') or 0) > leased_until:
+                return False
+            delay = math.ceil(leased_until - now) + 1
+            reservation = uuid.uuid4().hex
+            previous_receipt = _wake_receipt(current)
+            try:
+                self._replace(current, dict(current, wakeUntil=now + delay + self.wake_seconds,
+                                            wakeReservationId=reservation))
+            except ResourceModifiedError:
+                continue
+            published = send(current['libraryId'], current['scope'], current['revision'], delay)
+            if isinstance(published, QueueWakeup):
+                self._record_wakeup(key, reservation, published, delayed=True,
+                                    previous_receipt=previous_receipt)
+            return True
+        raise WakeupContention('Maintenance wakeup contention')
+
     def _record_wakeup(self, key, reservation, published, *, delayed, previous_receipt):
         try:
             for _ in range(12):

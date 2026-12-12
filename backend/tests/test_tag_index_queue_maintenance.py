@@ -370,9 +370,12 @@ def test_duplicate_tag_wakes_are_acked_without_failure_or_renewing_live_owner(en
     monkeypatch.setattr(app.worker_logger, 'exception', lambda *a, **k: pytest.fail('Duplicate logged as failure'))
     for _ in range(20):
         assert app._process_ipwork_message(msg) == 'tag_index_noop'
-    assert dict(env.store._get(key)) == before
-    assert not env.runtime.calls and not env.queue.sent
-    # The durable intent remains recoverable if the real owner crashes.
+    row = env.store._get(key)
+    assert all(row[name] == before[name] for name in ('owner', 'leaseUntil', 'attempts', 'revision'))
+    # One wake for after the lease, however many duplicates arrive; the owner's job status is untouched.
+    assert len(env.queue.sent) == 1 and not env.statuses and not env.runtime.calls
+    assert env.queue.sent[0][1]['visibility_timeout'] == env.store.lease_seconds + 1
+    # The durable intent remains recoverable even if that wake is lost too.
     env.now[0] += env.store.lease_seconds + env.store.wake_seconds + 1
     assert env.store.recover(REAL_SEND) == 1
     assert env.store._get(key)['owner'] == owner.owner

@@ -348,3 +348,49 @@ def test_stalled_search_marks_the_job_failed_not_done(worker, monkeypatch):
     app._run_index_build_job('A', 'job1', 'search')
     final = [s for s in worker.statuses if s[0][3] in ('done', 'failed')]
     assert final and final[-1][0][3] == 'failed' and 'capacity' in final[-1][1]['error']
+
+
+def _claim_as_builder(store, key):
+    row = store._get(key)
+    store._replace(row, dict(row, notBefore=0, retryReason=''))  # past the coalescing wait
+    assert store.claim(key) is not None
+
+
+def test_a_build_whose_worker_was_killed_is_woken_again_after_the_lease(worker, monkeypatch):
+    """A rollover kills the builder mid-run. Its queue message returns while the dead lease still stands, and
+    with the queue empty the worker scales to zero, so the message's replacement is the only thing that looks again."""
+    built, delayed = [], []
+    monkeypatch.setattr(app, '_run_index_build_job', lambda library, job, scope: built.append(scope))
+    app.enqueue_index_build('A', reason='person-label', scope='people')
+    message = worker.sent[0]
+    monkeypatch.setattr(app, 'index_maintenance_deferred_queue_client', SimpleNamespace(
+        send_message=lambda body, **kw: delayed.append((json.loads(body), kw.get('visibility_timeout')))))
+    store = index_work.WorkStore(worker.table)
+    key = message['maintenanceKey']
+    _claim_as_builder(store, key)  # dies without releasing
+    statuses = len(worker.statuses)
+
+    assert app._run_index_maintenance_payload(message) == 'deferred'
+    assert len(delayed) == 1 and delayed[0][1] >= store.lease_seconds - 5
+    assert len(worker.statuses) == statuses  # a build that may still be running keeps its status
+    assert app._run_index_maintenance_payload(message) == 'obsolete'  # one wake per lease
+    assert len(delayed) == 1
+
+    store._replace(store._get(key), dict(store._get(key), leaseUntil=1, wakeUntil=0))  # the lease expires
+    assert app._run_index_maintenance_payload(delayed[0][0]) == 'intent_completed'
+    assert built == ['people']
+
+
+def test_a_renewed_lease_gets_another_wake(worker, monkeypatch):
+    delayed = []
+    app.enqueue_index_build('A', reason='person-label', scope='people')
+    monkeypatch.setattr(app, 'index_maintenance_deferred_queue_client', SimpleNamespace(
+        send_message=lambda body, **kw: delayed.append(json.loads(body))))
+    store = index_work.WorkStore(worker.table)
+    key = worker.sent[0]['maintenanceKey']
+    _claim_as_builder(store, key)
+    app._run_index_maintenance_payload(worker.sent[0])
+    row = store._get(key)
+    store._replace(row, dict(row, leaseUntil=row['wakeUntil'] + 600))  # the live owner renewed past that wake
+    assert app._run_index_maintenance_payload(delayed[0]) == 'deferred'
+    assert len(delayed) == 2
