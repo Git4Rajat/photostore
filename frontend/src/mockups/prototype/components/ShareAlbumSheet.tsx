@@ -50,7 +50,8 @@ export const ShareAlbumSheet: React.FC<{
     /** Codes made in this session, by album id: the server never sends one back. */
     codes: Record<string, string>;
     onCode: (albumId: string, code: string | null) => void;
-}> = ({ album, open, onClose, codes, onCode }) => {
+    anchorRef?: React.RefObject<HTMLElement | null>;
+}> = ({ album, open, onClose, codes, onCode, anchorRef }) => {
     const { shareAlbum, revokeAlbum } = useStore();
     const [busy, setBusy] = useState(false);
     const [copied, setCopied] = useState(false);
@@ -106,7 +107,7 @@ export const ShareAlbumSheet: React.FC<{
     const codeOn = Boolean(album.hasAccessCode || code);
 
     return (
-        <BottomSheet open={open} onClose={onClose} title={`Share “${albumDisplayName(album.name)}”`}>
+        <BottomSheet open={open} onClose={onClose} title={`Share “${albumDisplayName(album.name)}”`} anchorRef={anchorRef}>
             <div className="pt-share">
                 <div className="pt-share-row">
                     <LinkIcon className="pt-share-icon accent" aria-hidden="true" />

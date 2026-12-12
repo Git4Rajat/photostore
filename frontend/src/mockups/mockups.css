@@ -1,9 +1,12 @@
 /* ---- Harness chrome (the light-table around the mock, never shipped) ---- */
 .mock-seg {
   display: inline-flex;
-  border: 1px solid var(--lg-edge);
   border-radius: var(--r-pill);
   overflow: hidden;
+  border: 0;
+  background: var(--lg-surface-wash);
+  padding: 3px;
+  gap: 2px;
 }
 .mock-seg button {
   appearance: none;
@@ -11,14 +14,17 @@
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 0.8rem;
   font-weight: 600;
-  padding: 9px 14px;
   cursor: pointer;
+  min-height: 28px;
+  padding: 0 14px;
+  border-radius: var(--r-pill);
+  font-size: 12.5px;
 }
 .mock-seg button.active {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--lg-surface-strong);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
 }
 
 /* the "loupe" mount: a phone frame in mobile mode, full-bleed in desktop */
@@ -65,7 +71,7 @@
 .mock-app > * { position: relative; z-index: 1; }
 
 .mock-body {
-  padding: clamp(12px, 3vw, 20px);
+  padding: clamp(16px, 3vw, 20px);
   /* The single scroll container: the header and mobile tabbar are siblings and
      stay fixed while this scrolls. */
   flex: 1 1 auto;
@@ -103,15 +109,13 @@
     left: 0;
     right: 0;
     z-index: 40;
-    padding: 8px 4px calc(8px + env(safe-area-inset-bottom));
     border-top: 1px solid var(--lg-edge);
-    background: var(--lg-surface-strong);
-    backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
-    -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
-    font-size: 0.66rem;
     color: var(--muted);
+    background: var(--bg-1);
+    font-size: 11px;
+    padding: 8px 30px calc(8px + env(safe-area-inset-bottom));
   }
-  .mock-tabbar .on { color: var(--accent); font-weight: 700; }
+  .mock-tabbar .on { color: var(--accent); font-weight: 600; }
 }
 
 /* the account-menu avatar in the mock topbar */
@@ -124,7 +128,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.72rem;
+  font-size: 11.5px;
   font-weight: 700;
   flex: 0 0 auto;
 }
@@ -168,11 +172,11 @@
 }
 .share-row:last-child { border-bottom: none; }
 .share-row .lbl { display: flex; flex-direction: column; min-width: 0; }
-.share-row .lbl b { font-size: 0.88rem; font-weight: 600; }
-.share-row .lbl span { font-size: 0.76rem; color: var(--muted); }
+.share-row .lbl b { font-size: 14px; font-weight: 600; }
+.share-row .lbl span { font-size: 12px; color: var(--muted); }
 .share-url {
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 12.5px;
   background: var(--bg-2);
   border: 1px solid var(--lg-edge);
   border-radius: var(--r-xs);
@@ -196,21 +200,21 @@
 }
 .member-row:last-child { border-bottom: none; }
 .member-meta { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.member-meta b { font-size: 0.9rem; font-weight: 600; }
-.member-meta span { font-size: 0.76rem; color: var(--muted); }
+.member-meta b { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.member-meta span { font-size: 12px; color: var(--muted); }
 .member-badge {
-  font-size: 0.72rem;
+  font-size: 11.5px;
   font-weight: 700;
   padding: 3px 8px;
   border-radius: var(--r-pill);
   border: 1px solid var(--lg-edge);
   color: var(--muted);
 }
-.member-badge.owner { color: var(--accent); border-color: var(--accent); }
+.member-badge.owner { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
 .member-row .link {
   color: var(--accent);
-  font-weight: 650;
-  font-size: 0.8rem;
+  font-weight: 600;
+  font-size: 13px;
   background: none;
   border: 0;
   cursor: pointer;
@@ -237,7 +241,7 @@
   border: 1px solid var(--lg-edge);
   border-radius: var(--r-md);
   background: var(--lg-surface-strong);
-  font-size: 0.82rem;
+  font-size: 13px;
   flex-wrap: wrap;
 }
 .upload-dock .count { font-weight: 700; color: var(--text); white-space: nowrap; }
@@ -252,11 +256,11 @@
 /* display:block so the inline-by-default <span> actually takes width/height */
 .upload-dock .fill { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
 .upload-dock .rate { color: var(--muted); font-variant-numeric: tabular-nums; }
-.upload-dock .failed { color: var(--grease); font-weight: 650; }
+.upload-dock .failed { color: var(--grease); font-weight: 600; }
 .upload-dock .details {
   margin-left: auto;
   color: var(--accent);
-  font-weight: 650;
+  font-weight: 600;
   background: none;
   border: 0;
   cursor: pointer;

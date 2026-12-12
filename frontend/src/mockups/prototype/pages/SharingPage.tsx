@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Send as SendIcon } from 'lucide-react';
-import { ClockGlyph as ClockIcon, MailGlyph as MailIcon, PencilGlyph as PencilIcon, UserPlusGlyph as UserPlusIcon } from '../components/RedesignIcons';
+import { ClockGlyph as ClockIcon, MailGlyph as MailIcon, MoreGlyph, PencilGlyph as PencilIcon, UserPlusGlyph as UserPlusIcon } from '../components/RedesignIcons';
 import { BottomSheet } from '../components/BottomSheet';
 import { useStore } from '../store';
-import { Avatar, Spinner } from '../components/bits';
+import { Avatar, Menu, Spinner } from '../components/bits';
 import { initialsFor, plural } from '../../../utils/format';
 import * as library from '../../../services/libraryClient';
 import { getRuntimeConfig } from '../../../config/appConfig';
@@ -280,8 +280,24 @@ const SharingPage: React.FC = () => {
                                 {m.isOwner && <span className="member-badge owner">Owner</span>}
                                 {isOwner && !m.isOwner && !m.isSelf && (
                                     <>
-                                        <button data-ro="" type="button" className="btn-link muted" disabled={busy} onClick={() => void makeOwner(m.userId, m.email || m.userId)}>Make owner</button>
-                                        <button data-ro="" type="button" className="btn-link muted" onClick={() => void confirmRemove(m.userId, m.email || m.userId)}>Remove</button>
+                                        <span className="pt-member-acts">
+                                            <button data-ro="" type="button" className="btn-link muted" disabled={busy} onClick={() => void makeOwner(m.userId, m.email || m.userId)}>Make owner</button>
+                                            <button data-ro="" type="button" className="btn-link muted" onClick={() => void confirmRemove(m.userId, m.email || m.userId)}>Remove</button>
+                                        </span>
+                                        <Menu
+                                            align="right"
+                                            className="pt-member-more"
+                                            renderTrigger={(toggle) => (
+                                                <button type="button" className="btn btn-icon btn-sm" aria-label={`Actions for ${m.email || m.userId}`} onClick={toggle}><MoreGlyph aria-hidden="true" /></button>
+                                            )}
+                                        >
+                                            {(close) => (
+                                                <div className="pt-more-menu">
+                                                    <button data-ro="" type="button" disabled={busy} onClick={() => { close(); void makeOwner(m.userId, m.email || m.userId); }}>Make owner</button>
+                                                    <button data-ro="" type="button" className="danger" onClick={() => { close(); void confirmRemove(m.userId, m.email || m.userId); }}>Remove</button>
+                                                </div>
+                                            )}
+                                        </Menu>
                                     </>
                                 )}
                             </div>

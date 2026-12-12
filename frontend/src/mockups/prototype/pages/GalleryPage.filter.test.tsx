@@ -41,7 +41,7 @@ describe('Photos filter (one Filter button)', () => {
         render(<GalleryPage />);
         expect(screen.queryByRole('button', { name: 'Videos' })).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
-        const panel = screen.getByRole('dialog', { name: 'Filter photos' });
+        const panel = screen.getByRole('dialog', { name: 'Filter' });
         // Choices wait for Show: nothing changes behind the sheet while tapping around.
         fireEvent.click(within(panel).getByRole('button', { name: 'Videos' }));
         fireEvent.click(within(panel).getByRole('button', { name: 'Live' }));
@@ -57,7 +57,7 @@ describe('Photos filter (one Filter button)', () => {
         expect(mocks.setGalleryLikedOnly).toHaveBeenCalledWith(true);
         expect(mocks.setGalleryRating).toHaveBeenCalledWith(4);
         expect(mocks.setCaptureRange).toHaveBeenCalledWith(expect.objectContaining({ label: 'This year' }));
-        expect(screen.queryByRole('dialog', { name: 'Filter photos' })).toBeNull();
+        expect(screen.queryByRole('dialog', { name: 'Filter' })).toBeNull();
     });
 
     it('counts what is on and says it in one sentence with a Clear beside it', () => {

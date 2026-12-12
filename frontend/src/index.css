@@ -101,8 +101,8 @@
   --warning: #d19a00;
   --on-photo: #ffffff;
   --viewer-bg: #0b0b0c;
-  --viewer-text: #ece6d9;
-  --viewer-muted: #cfc8ba;
+  --viewer-text: #f1ece2;
+  --viewer-muted: #a8a091;
   --viewer-subtle: #9c9486;
   --viewer-accent: #7aaed3;
   --viewer-danger: #ff8a8a;
@@ -292,7 +292,6 @@ html[data-theme='dark'] {
   .card-glass,
   .ios-header,
   .photo-card,
-  .btn,
   .field,
   .tools-panel,
   .notification-pane,
@@ -351,6 +350,17 @@ body {
     radial-gradient(720px 420px at -10% 20%, rgba(208, 220, 232, 0.4), transparent),
     linear-gradient(160deg, var(--bg-1) 0%, var(--bg-2) 52%, var(--bg-3) 100%);
   transition: background-color var(--dur-slow) var(--ease-glass);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+/* 16px in every field on phones: anything smaller makes iOS zoom the page on focus. */
+@media (max-width: 805px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select:not([hidden]),
+  textarea:not([hidden]) {
+    font-size: 16px;
+  }
 }
 
 a {
@@ -988,8 +998,33 @@ a {
   transition: border-color var(--dur-quick) ease, box-shadow var(--dur-quick) ease, background-color var(--dur-quick) ease, transform var(--dur-quick) ease;
 }
 
+.btn {
+  border-color: transparent;
+  border-radius: var(--r-pill);
+  background: var(--lg-surface-wash);
+}
+
+/* Buttons have no drawn edge, so give them one back when the system asks for more contrast. */
+@media (prefers-contrast: more) {
+  .btn {
+    border-color: var(--lg-edge);
+  }
+}
+
 .field {
-  padding: 10px 12px;
+  padding: 0 12px;
+  border-color: transparent;
+  border-radius: 12px;
+  background: var(--lg-surface-wash);
+  font-size: 14px;
+}
+textarea.field {
+  padding-block: 10px;
+}
+@media (prefers-contrast: more) {
+  .field {
+    border-color: var(--lg-edge);
+  }
 }
 
 .field:focus-visible,
@@ -1071,17 +1106,18 @@ a {
 }
 
 .btn {
-  padding: 9px 13px;
+  padding: 0 18px;
+  gap: 7px;
   cursor: pointer;
-  font-size: 13px;
-  font-weight: 650;
+  font-size: 14px;
+  font-weight: 600;
   transition: transform var(--dur-quick) ease, background-color var(--dur-quick) ease, border-color var(--dur-quick) ease, box-shadow var(--dur-base) ease;
 }
 
 /* Icons inside a plain button: one size, whatever the icon's own default. */
 .btn .toolbar-icon {
-  width: 15px;
-  height: 15px;
+  width: 18px;
+  height: 18px;
   flex: 0 0 auto;
 }
 
@@ -1120,7 +1156,13 @@ a {
    34px compact size for toolbars and inline rows. Text links use .btn-link. */
 .btn-sm {
   min-height: 34px;
-  padding: 6px 12px;
+  padding: 0 13px;
+  font-size: 13px;
+}
+
+.btn-sm .toolbar-icon {
+  width: 16px;
+  height: 16px;
 }
 
 /* Icon-only button: a circle at either size. Always give it an aria-label. */
@@ -1143,7 +1185,6 @@ a {
   gap: 5px;
   min-height: 34px;
   padding: 0 13px;
-  border: 1px solid var(--lg-edge);
   border-radius: var(--r-pill);
   background: var(--lg-surface-wash);
   color: var(--text);
@@ -1152,6 +1193,8 @@ a {
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
+  border-color: transparent;
+  border: 0;
 }
 
 .chip[aria-pressed='true'] {
