@@ -1,5 +1,6 @@
 import { get } from './apiClient';
 import { noteIndexActivity } from './indexDemand';
+import { subscribeLibraryChanges } from './libraryChanges';
 import { publishNotification } from './notificationSink';
 import { sessionScope } from './sessionScope';
 
@@ -61,6 +62,8 @@ const ADOPT_KINDS = new Set(['bulk_mutation', 'library_clean', 'library_download
 // An id the server does not know yet may only be late. After this long it is dropped.
 const UNKNOWN_GRACE_MS = 60_000;
 const MAX_TRACKED = 20;
+// A return to the page looks for jobs started elsewhere again, at most this often.
+const ADOPT_GAP_MS = 30_000;
 const REQUEST = { singleAttempt: true, timeout: 15000 };
 
 /** Names of the items a finished job could not change. Empty when the server kept none or the read fails. */
@@ -89,7 +92,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let running = false;
 let reading = false;
 let loaded = false;
-let adopted = false;
+let adoptedAt = 0;
 let pushLive = false;
 let readAgain = false;
 
@@ -205,8 +208,8 @@ const queuedLabel = (view: JobView): string => {
 };
 
 const adoptActive = async (): Promise<void> => {
-    if (adopted) return;
-    adopted = true;
+    if (adoptedAt && Date.now() - adoptedAt < ADOPT_GAP_MS) return;
+    adoptedAt = Date.now();
     const body = await get<{ jobs?: JobView[] }>('/api/jobs/active', REQUEST);
     let added = false;
     for (const view of Array.isArray(body?.jobs) ? body.jobs : []) {
@@ -242,14 +245,20 @@ const tick = async (): Promise<void> => {
 export const startJobTracker = (): (() => void) => {
     load();
     running = true;
-    const wake = () => { if (visible()) schedule(0); };
+    const adopt = () => { void adoptActive().catch(() => { adoptedAt = 0; }).finally(() => schedule(0)); };
+    const wake = () => { if (visible()) { adopt(); schedule(0); } };
+    // An approved library clean starts a job here or in another tab (the emailed link).
+    const unsubscribe = subscribeLibraryChanges((change) => {
+        if (change.operation === 'library-cleanup' && change.jobId) trackJob(change.jobId, { label: 'Cleaning your library…' });
+    });
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('focus', wake);
-    void adoptActive().catch(() => { adopted = false; }).finally(() => schedule(0));
+    adopt();
     schedule(0);
     emit();
     return () => {
         running = false;
+        unsubscribe();
         document.removeEventListener('visibilitychange', wake);
         window.removeEventListener('focus', wake);
         if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
@@ -275,5 +284,5 @@ export const nudgeJobs = (): void => { if (running) { if (timer !== undefined) {
 export const resetJobTrackerForTests = (): void => {
     jobs = []; snapshot = []; callbacks.clear(); unknownSince.clear(); listeners.clear();
     if (timer !== undefined) clearTimeout(timer);
-    timer = undefined; running = false; reading = false; loaded = false; adopted = false; pushLive = false; readAgain = false;
+    timer = undefined; running = false; reading = false; loaded = false; adoptedAt = 0; pushLive = false; readAgain = false;
 };
