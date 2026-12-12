@@ -5,6 +5,7 @@
 // via passwordAuth.setSessionToken so subsequent calls use the new active
 // library / token version.
 
+import { watchedFetch } from './backendWaking';
 import { resolveApiUrl } from './apiClient';
 import { publishLibraryChange } from './libraryChanges';
 import { getAccessToken, signOut } from './authClient';
@@ -117,7 +118,7 @@ const authedFetch = async (
     if (token) {
         headers.Authorization = `Bearer ${token}`;
     }
-    return fetch(resolveApiUrl(path, init.method || 'GET'), { ...init, headers });
+    return watchedFetch(resolveApiUrl(path, init.method || 'GET'), { ...init, headers });
 };
 
 // If a response re-issued a session token, persist it before returning the body.

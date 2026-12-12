@@ -6,6 +6,7 @@ import { getRuntimeConfig } from '../config/appConfig';
 import * as passwordAuth from '../services/passwordAuthClient';
 import AuthShell from './shared/AuthShell';
 import AuthField from './shared/AuthField';
+import { useServerStarting } from './shared/useBackendWaking';
 
 interface LoginPageProps {
     authEnabled: boolean;
@@ -56,6 +57,7 @@ const FIELD_IDS = { email: 'owner-email', password: 'owner-password' };
 const PasswordLogin: React.FC<{ initialEmail?: string; onAuthenticated?: () => Promise<void>; onResetSent: (email: string) => void }> = ({ initialEmail, onAuthenticated, onResetSent }) => {
     const [email, setEmail] = useState(() => initialEmail || passwordAuth.getEmailHint());
     const [password, setPassword] = useState('');
+    const serverStarting = useServerStarting();
     const [pending, setPending] = useState(false);
     const [sendingReset, setSendingReset] = useState(false);
     const [resetWait] = useResetCooldown(email);
@@ -150,12 +152,12 @@ const PasswordLogin: React.FC<{ initialEmail?: string; onAuthenticated?: () => P
                 invalid={badFields.includes('password')}
                 describedBy={errorMessage ? 'auth-error' : undefined}
                 labelAction={(
-                    <button type="button" className="auth-link" onClick={handleForgot} disabled={pending || sendingReset || resetWait > 0}>
+                    <button type="button" className="auth-link" onClick={handleForgot} disabled={serverStarting || pending || sendingReset || resetWait > 0}>
                         {sendingReset ? 'Sending email…' : resetWait > 0 ? `Resend in ${resetWait}s` : 'Forgot password?'}
                     </button>
                 )}
             />
-            <button type="submit" className="auth-btn top" disabled={pending || !password}>
+            <button type="submit" className="auth-btn top" disabled={serverStarting || pending || !password}>
                 {pending ? 'Signing in…' : 'Sign in'}
             </button>
         </form>

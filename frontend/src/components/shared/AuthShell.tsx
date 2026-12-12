@@ -1,5 +1,7 @@
 import React, { useEffect } from 'react';
 import { Logo, LogoLockup } from './Logo';
+import { WakingCard } from './WakingNotice';
+import { useClaimWakingSurface } from './useBackendWaking';
 import './AuthShell.css';
 
 interface AuthShellProps {
@@ -19,6 +21,7 @@ const ART_TILES = ['a s2', 'b', 'c', 'd s2', 'e', 'f', 'g s2', 'h', 'i'];
 // password and confirm-cleanup. Phones get the mock-up's single column (mark, title, form); from
 // 900px the left half shows pictures and the form keeps its own width on the right.
 const AuthShell: React.FC<AuthShellProps> = ({ title, subtitle, bare = false, children }) => {
+    useClaimWakingSurface('auth');
     // Let the screen run under the notch / status bar and the browser's bottom bar (its padding
     // already honours the safe-area insets). The signed-in app keeps its own viewport.
     useEffect(() => {
@@ -46,6 +49,7 @@ const AuthShell: React.FC<AuthShellProps> = ({ title, subtitle, bare = false, ch
                     {!bare && <h1 className="auth-title">{title}</h1>}
                     {!bare && subtitle && <p className="auth-subtitle">{subtitle}</p>}
                 </div>
+                <WakingCard kind="auth" />
                 {children}
             </div>
         </main>

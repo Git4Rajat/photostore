@@ -5,6 +5,7 @@
 // Bearer token (`photostore.passwordAuthToken`), so authenticated API calls
 // work without any further wiring.
 
+import { watchedFetch } from './backendWaking';
 import { getRuntimeConfig } from '../config/appConfig';
 import { clearLibraryClientData } from './clientDataReset';
 
@@ -149,7 +150,7 @@ const parseError = async (response: Response, fallback: string): Promise<string>
 export const SIGN_IN_FAILED_MESSAGE = "That email or password isn't right. Try again, or reset your password.";
 
 export const login = async (email: string, password: string): Promise<void> => {
-    const response = await fetch(url('/auth/login'), {
+    const response = await watchedFetch(url('/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
@@ -202,7 +203,7 @@ export const requestPasswordReset = async (email = ''): Promise<void> => {
     // The backend is single-owner and always responds 200 to avoid leaking
     // configuration/state; the email is sent for parity but the server resolves
     // the owner address itself.
-    await fetch(url('/auth/forgot'), {
+    await watchedFetch(url('/auth/forgot'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(email ? { email } : {}),
@@ -210,7 +211,7 @@ export const requestPasswordReset = async (email = ''): Promise<void> => {
 };
 
 export const resetPassword = async (token: string, newPassword: string): Promise<void> => {
-    const response = await fetch(url('/auth/reset'), {
+    const response = await watchedFetch(url('/auth/reset'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token, newPassword }),
