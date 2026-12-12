@@ -441,3 +441,24 @@ def search_route_ctx(monkeypatch):
 # paid that cost on its first gallery request, which was implicated in a
 # ContainerBackOff crash loop during a sustained overnight upload. This mirrors
 # search_photos's existing lexical-index-first pattern above.
+
+
+def test_serialization_memory_does_not_multiply_when_one_row_has_an_emoji():
+    """One whole-payload dump stored the str 4 bytes per character for a single emoji and OOM-killed
+    the index worker."""
+    import tracemalloc
+    filler = 'x' * 20000
+    rows = [{'RowKey': f'{i}.jpg', 'faces': filler + str(i)} for i in range(500)]
+    rows[3]['caption'] = 'party \U0001F600 新\n"quoted"'
+    snapshot = storage_utils.LexicalIndexSnapshot(
+        user_id='lib-A', source_version='v1', schema_version='s', updated_at='v1', rows=rows)
+
+    tracemalloc.start()
+    payload = storage_utils._serialize_lexical_index(snapshot)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+
+    raw = gzip.decompress(payload)
+    assert peak < len(raw) / 4  # about 10 MB of rows; the old single dump peaked above 5x that
+    assert json.loads(raw) == {'userId': 'lib-A', 'sourceVersion': 'v1', 'schemaVersion': 's',
+                               'updatedAt': 'v1', 'rowCount': 500, 'rows': rows}

@@ -4582,6 +4582,23 @@ def _load_listing_index_blob(user_id: str) -> Optional[LexicalIndexSnapshot]:
     return _load_gz_json_index_blob('listing', user_id, _listing_index_blob_client(_listing_index_json_blob_name(user_id)))
 
 
+def _listing_index_published(user_id: str) -> Optional[Tuple[str, int]]:
+    """(sourceVersion, row count) of the stored listing blob, read one row at a time.
+
+    For verifying a publication: parsing the whole file (_load_listing_index_blob) took several GB.
+    """
+    client = _listing_index_blob_client(_listing_index_json_blob_name(user_id))
+    if client is None:
+        return None
+    try:
+        payload = client.download_blob().readall()
+        version = str(index_files.read_header(io.BytesIO(payload)).get('sourceVersion') or '')
+        return version, sum(1 for _ in index_files.iter_rows(io.BytesIO(payload)))
+    except Exception:
+        _LOGGER.warning('Listing index read-back failed for %s', user_id, exc_info=True)
+        return None
+
+
 def _write_user_listing_index(user_id: str, lexical_snapshot: LexicalIndexSnapshot) -> None:
     """Derive and upload the narrow listing projection from an already-built
     lexical snapshot. Best-effort and non-fatal -- a failure here must never
@@ -5686,18 +5703,26 @@ def _load_lexical_index_blob(user_id: str) -> Optional[LexicalIndexSnapshot]:
 
 
 def _serialize_lexical_index(snapshot: LexicalIndexSnapshot) -> bytes:
-    payload = {
+    """Gzip JSON, encoded one row at a time.
+
+    Never dump the whole payload in one call: Python stores a str at the width of its widest
+    character, so one emoji makes every character 4 bytes -- a 600 MB index needed 4 GB and the
+    index worker was OOM-killed (exit 137).
+    """
+    header = {
         'userId': snapshot.user_id,
         'sourceVersion': snapshot.source_version,
         'schemaVersion': snapshot.schema_version,
         'updatedAt': snapshot.updated_at,
         'rowCount': len(snapshot.rows),
-        'rows': snapshot.rows,
     }
+    buffer = io.BytesIO()
     with perf_instrumentation.span('index.serialize', rows=len(snapshot.rows)):
-        raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':'), default=str).encode('utf-8')
-        out = gzip.compress(raw, compresslevel=6)
-    perf_instrumentation.log_event('index_serialized', rows=len(snapshot.rows), raw_mb=round(len(raw) / 1048576, 1), gz_mb=round(len(out) / 1048576, 1))
+        with index_files.RowsWriter(buffer, header, compresslevel=6) as writer:
+            for row in snapshot.rows:
+                writer.add(row)
+        out = buffer.getvalue()
+    perf_instrumentation.log_event('index_serialized', rows=len(snapshot.rows), raw_mb=round(writer.raw_bytes / 1048576, 1), gz_mb=round(len(out) / 1048576, 1))
     return out
 
 
@@ -5889,14 +5914,13 @@ def refresh_user_lexical_index(
         # Shared lineage can advance only with dependent build coverage. The
         # legacy listing helper swallows errors, so verify its durable payload.
         _write_user_listing_index(key, snapshot)
-        listing = _load_listing_index_blob(key)
+        listing = _listing_index_published(key)
         listing_manifest_client = _listing_index_blob_client(_listing_index_manifest_blob_name(key))
         if listing_manifest_client is None:
             raise RuntimeError('Lexical dependent listing manifest storage unavailable')
         listing_manifest = json.loads(listing_manifest_client.download_blob().readall())
         import search_db
-        if (listing is None or listing.source_version != snapshot.source_version or
-                len(listing.rows) != len(snapshot.rows) or
+        if (listing != (snapshot.source_version, len(snapshot.rows)) or
             not isinstance(listing_manifest, dict) or
             listing_manifest.get('sourceVersion') != snapshot.source_version or
             listing_manifest.get('rowCount') != len(snapshot.rows) or

@@ -72,11 +72,12 @@ def workspace(*, sqlite: bool = False):
 # builders stream it line by line with O(1) memory.
 
 class RowsWriter:
-    """Streams rows into a gzip JSON file, one row per line."""
+    """Streams rows into a gzip JSON file (a path or a binary file object), one row per line."""
 
-    def __init__(self, path: str, header: Dict[str, object], *, compresslevel: int = 5) -> None:
+    def __init__(self, path, header: Dict[str, object], *, compresslevel: int = 5) -> None:
         self.path = path
         self.count = 0
+        self.raw_bytes = 0  # uncompressed size of the rows written
         self._fh = gzip.open(path, 'wb', compresslevel=compresslevel)
         head = json.dumps(header, ensure_ascii=False, separators=(',', ':'), default=str)
         self._fh.write((head[:-1] + (',' if head != '{}' else '') + '"rows":[\n').encode('utf-8'))
@@ -84,7 +85,9 @@ class RowsWriter:
     def add(self, row: Dict) -> None:
         if self.count:
             self._fh.write(b',\n')
-        self._fh.write(json.dumps(row, ensure_ascii=False, separators=(',', ':'), default=str).encode('utf-8'))
+        data = json.dumps(row, ensure_ascii=False, separators=(',', ':'), default=str).encode('utf-8')
+        self._fh.write(data)
+        self.raw_bytes += len(data)
         self.count += 1
 
     def close(self) -> int:
