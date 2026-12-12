@@ -171,6 +171,7 @@ const PhotoViewer: React.FC = () => {
     const filmThumbs = usePhotoThumbnails(filmPhotos);
     const strip = useMemo<ViewerStrip>(() => ({
         thumb: (i) => { const p = live[i]; return p ? tileImage(p, filmThumbs[p.filename]) : null; },
+        swatch: (i) => (live[i]?.swatch ? `mock-swatch ${live[i]!.swatch}` : ''),
         label: (i) => {
             const date = captureWallClock(live[i]?.captureDate ?? null);
             return date ? MONTH_FORMAT.format(date) : '';

@@ -1979,7 +1979,8 @@
 .pt-viewer-peek { position: absolute; inset: 0; pointer-events: none; }
 .pt-viewer-peek.prev { transform: translateX(-100%); }
 .pt-viewer-peek.next { transform: translateX(100%); }
-.pt-viewer-peek.held { transform: none; }
+/* Above the photo or video (which paints after it) until that has something to show. */
+.pt-viewer-peek.held { transform: none; z-index: 1; }
 .pt-viewer-peek img { width: 100%; height: 100%; object-fit: contain; display: block; }
 
 /* Viewer filmstrip: scrolls through the whole library, fades at both ends; a phone's tucks into a thin line. */

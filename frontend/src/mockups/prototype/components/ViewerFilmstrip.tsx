@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 export interface ViewerStrip {
     /** The thumbnail for position `i`, or null while it is not known yet. */
     thumb: (i: number) => { src: string; style?: React.CSSProperties } | null;
+    /** Placeholder colour classes for a position whose thumbnail is missing, as the grid shows. */
+    swatch?: (i: number) => string;
     /** The month heading for position `i` ("October 2024"), or '' when it has no date. */
     label?: (i: number) => string;
     /** Called with the positions [start, end) near the screen, so the caller can fetch their thumbnails. */
@@ -167,7 +169,7 @@ export const ViewerFilmstrip: React.FC<{
             <button
                 key={i}
                 type="button"
-                className={`pt-film-tile${current ? ' cur' : ''}`}
+                className={`pt-film-tile${strip.swatch ? ` ${strip.swatch(i)}` : ''}${current ? ' cur' : ''}`}
                 style={{ left: pad + i * pitch, width: tile, height: tile }}
                 aria-label={`Photo ${i + 1} of ${count}`}
                 aria-current={current ? 'true' : undefined}
