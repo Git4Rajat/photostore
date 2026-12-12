@@ -544,6 +544,31 @@ describe('ViewerShell swipe between photos', () => {
     });
 });
 
+describe('ViewerShell swipe onto a video', () => {
+    const peek = { prev: null, next: { src: 'https://x/next.jpg' } };
+    const swipeLeft = () => {
+        const stage = document.querySelector('.pt-viewer-stage')!;
+        touch(stage, 'touchStart', 300, 300);
+        touch(stage, 'touchMove', 100, 300);
+        touch(stage, 'touchEnd', 100, 300);
+    };
+    const arrive = (videoSrc: string) => {
+        vi.useFakeTimers();
+        const { rerender } = render(<ViewerShell {...props({ index: 1, count: 3, peek })} />);
+        swipeLeft();
+        act(() => { vi.advanceTimersByTime(SLIDE_MS); });
+        rerender(<ViewerShell {...props({ index: 2, count: 3, photoKey: 'clip.mp4', filename: 'clip.mp4', videoSrc, media: { url: undefined, loading: false, progress: 0 }, peek })} />);
+        vi.useRealTimers();
+    };
+
+    it('lets go of the dragged-in thumbnail once the video has metadata', () => {
+        arrive('https://x/clip.mp4');
+        expect(document.querySelector('.pt-viewer-peek.held')).not.toBeNull();
+        fireEvent.loadedMetadata(document.querySelector('video')!);
+        expect(document.querySelector('.pt-viewer-peek.held')).toBeNull();
+    });
+});
+
 describe('ViewerShell double-tap heart feedback', () => {
     const tapTwice = (photo: Element) => {
         fireEvent.click(photo, { clientX: 100, clientY: 100 });

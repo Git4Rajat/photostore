@@ -536,7 +536,10 @@ export function useMainMedia(photo?: Photo | null, fullRes = false): MainMediaSt
 
     // On the render that moves to a prefetched photo the state still holds the previous photo's picture.
     const cached = !fullRes && filename ? getCachedPreview(filename) : undefined;
-    return { url: cached ?? url, loading, progress, status };
+    // Otherwise the previous picture must not pass for the new item's: the viewer would count it as
+    // loaded, drop the dragged-in thumbnail and flash the old photo (seen swiping from a photo to a video).
+    const own = filename && shownRef.current?.filename === filename ? url : undefined;
+    return { url: cached ?? own, loading, progress, status };
 }
 
 export interface VideoSourceState {
@@ -557,8 +560,11 @@ export function useVideoSource(photo?: Photo | null): VideoSourceState {
     const [failed, setFailed] = useState(false);
     const retriedRef = useRef(false);
     const filename = photo && isVideoFilename(photo.filename) ? photo.filename : undefined;
+    // Which video the state above belongs to; on the render that moves to another one it is still the last.
+    const [ownedBy, setOwnedBy] = useState<string | undefined>(undefined);
 
     useEffect(() => {
+        setOwnedBy(filename);
         retriedRef.current = false;
         setSrc(undefined);
         setPoster(undefined);
@@ -594,7 +600,8 @@ export function useVideoSource(photo?: Photo | null): VideoSourceState {
         })();
     };
 
-    return { src, poster, failed, reportError };
+    const own = ownedBy === filename;
+    return { src: own ? src : undefined, poster: own ? poster : undefined, failed: own && failed, reportError };
 }
 
 /** Direct URL of a Live Photo's motion clip (see Photo.liveClip), resolved once the photo is shown. */
