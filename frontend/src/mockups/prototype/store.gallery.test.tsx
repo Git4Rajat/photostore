@@ -906,6 +906,43 @@ describe('index-backed gallery', () => {
         expect(mocks.get.mock.calls.map(([path]) => path)).not.toContain('/photos');
     });
 
+    // A library too large for the client index: the server pages it, 100 at a time without a token.
+    const servePages = (total: number) => {
+        mocks.index.mockResolvedValue(null);
+        mocks.get.mockImplementation(async (url: string) => {
+            if (!url.startsWith('/photos?')) return { years: {} };
+            const query = new URLSearchParams(url.split('?')[1]);
+            const offset = Number(query.get('offset'));
+            const length = Math.max(0, Math.min(Number(query.get('limit')), total - offset));
+            return { total, photos: Array.from({ length }, (_, i) => ({ filename: `p${offset + i}.jpg` })) };
+        });
+    };
+    const pageRequests = () => mocks.get.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith('/photos?'));
+
+    it('sends the media filter to the server when the server pages the gallery', async () => {
+        servePages(40);
+        render(<StoreProvider><Probe /></StoreProvider>);
+        await waitFor(() => expect(store.photos).toHaveLength(40), { timeout: 10000 });
+        mocks.get.mockClear();
+        await act(async () => { store.setMediaFilter('video'); });
+        await waitFor(() => expect(pageRequests()).toHaveLength(1), { timeout: 10000 });
+        expect(pageRequests()[0]).toContain('&media=video');
+    }, 30000);
+
+    it('keeps the loaded tiles when a refresh re-reads a server-paged gallery', async () => {
+        servePages(1000);
+        render(<StoreProvider><Probe /></StoreProvider>);
+        await waitFor(() => expect(store.photos).toHaveLength(100), { timeout: 10000 });
+        await act(async () => { store.loadMorePhotos(); });
+        await waitFor(() => expect(store.photos).toHaveLength(200), { timeout: 10000 });
+        mocks.get.mockClear();
+        await act(async () => { store.reloadPhotos(); });
+        await waitFor(() => expect(pageRequests()).toHaveLength(1), { timeout: 10000 });
+        expect(pageRequests()[0]).toContain('offset=0&limit=200');
+        await waitFor(() => expect(store.photos).toHaveLength(200), { timeout: 10000 });
+        expect(store.hasMorePhotos).toBe(true);
+    }, 30000);
+
     it('keeps proxy thumbnails working without fetching tile metadata', async () => {
         mocks.token.mockResolvedValue(null);
         render(<StoreProvider><Probe /></StoreProvider>);

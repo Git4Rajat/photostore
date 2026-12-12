@@ -49,6 +49,9 @@ export interface SortIndexRow {
 /** True once the server said this library is too big for a client-side sort index (it pages instead). */
 let serverPaged = false;
 export const isServerPagedLibrary = (): boolean => serverPaged;
+// A "too large" answer holds for a while: every gallery page used to ask again just to hear it.
+const TOO_LARGE_TTL_MS = 10 * 60 * 1000;
+let tooLarge: { key: string; until: number } | null = null;
 
 interface SortIndexResponse {
     reason?: string;
@@ -322,6 +325,7 @@ const fetchLocalSortIndex = async (key: string, requestGeneration: number, editS
     const response: SortIndexResponse = await get('/api/photos/sort-index');
     perf.recordSpan('index.sort.manifest', perfNow() - manifestStarted);
     if (response?.reason === 'library_too_large') {
+        tooLarge = { key, until: Date.now() + TOO_LARGE_TTL_MS };
         if (generation === requestGeneration) serverPaged = true;
         return null;
     }
@@ -413,6 +417,10 @@ export const getLocalSortIndex = async (): Promise<SortIndexRow[] | null> => {
     }
     if (inFlight && cachedKey === key) {
         return inFlight;
+    }
+    if (tooLarge && tooLarge.key === key && Date.now() < tooLarge.until) {
+        serverPaged = true;
+        return null;
     }
     cachedIndex = null;
     cachedKey = key;

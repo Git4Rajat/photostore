@@ -482,6 +482,7 @@ def list_photos():
     name_contains = (app.request.args.get('nameContains') or '').strip()
     person_id = (app.request.args.get('personId') or '').strip()
     ids_only = app.request.args.get('idsOnly') in ('1', 'true')
+    media = (app.request.args.get('media') or '').strip().lower()
     # idsOnly returns just filenames (up to 5000 per call) -- how "select every match" walks a huge
     # result set without loading a photo record for each; otherwise a page stays a sensible size.
     limit = max(1, min(5000 if ids_only else 1000, limit))
@@ -502,6 +503,7 @@ def list_photos():
             sort=sort, offset=offset, limit=limit,
             capture_start_day=app._day_ordinal(capture_start), capture_end_day=app._day_ordinal(capture_end),
             name_contains=name_contains, person_id=person_id, rating=rating, min_rating=min_rating, min_likes=min_likes,
+            media=media,
         )
     except Exception as exc:
         app.app.logger.exception('Photo list query failed')
@@ -630,6 +632,7 @@ def photo_date_position():
         end_ts = datetime.combine(day, time.max, tzinfo=timezone.utc).timestamp()
         offset, total, filename = db.capture_date_position(
             date_end_ts=end_ts, rating=rating, min_rating=min_rating, min_likes=min_likes,
+            media=(app.request.args.get('media') or '').strip().lower(),
         )
     except Exception as exc:
         app.app.logger.exception('Photo date-position query failed')
