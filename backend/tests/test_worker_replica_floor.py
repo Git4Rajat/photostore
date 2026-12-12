@@ -11,7 +11,9 @@ def test_core_can_negotiate_index_push_without_waking_indexer():
                  if r.get('copy', {}).get('name') == 'indexPushRoles')
     # The dedicated index-worker app also receives the push grant, but only
     # when it is actually deployed (see the conditional on the role itself).
-    assert "createArray('indexer', 'cluster', 'core', 'index-worker')" in grant['copy']['count']
+    assert "createArray('indexer', 'cluster', 'core', 'index-worker', 'vision')" in grant['copy']['count']
+    # Vision publishes the tag index; without the grant its "index ready" push was refused.
+    assert "variables('visionAppName')" in grant['properties']['principalId']
     assert "variables('coreAppName')" in grant['properties']['principalId']
     assert "[resourceId('Microsoft.App/containerApps', variables('coreAppName'))]" in grant['dependsOn']
 

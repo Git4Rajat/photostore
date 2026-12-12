@@ -2478,13 +2478,14 @@ resource archiveStorageRoles 'Microsoft.Authorization/roleAssignments@2022-04-01
 ]
 
 // Core negotiates subscriptions without waking indexer. Retain indexer's grant
-// for publishing and negotiation by older browser bundles; cluster also publishes.
-resource indexPushRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for appRole in ['indexer', 'cluster', 'core', 'index-worker']: if (enableIndexPush && (appRole != 'index-worker' || (dedicatedIndexWorker && separateIndexWorker))) {
+// for publishing and negotiation by older browser bundles; cluster and vision (tag
+// index) also publish.
+resource indexPushRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for appRole in ['indexer', 'cluster', 'core', 'index-worker', 'vision']: if (enableIndexPush && (appRole != 'index-worker' || (dedicatedIndexWorker && separateIndexWorker))) {
   name: guid(indexPush!.id, appRole, 'index-events-owner')
   scope: indexPush
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '12cf5a90-567b-43ae-8102-96cf46c7d9b4')
-    principalId: appRole == 'index-worker' ? indexWorker!.identity.principalId : appRole == 'indexer' ? indexer.identity.principalId : appRole == 'core' ? core.identity.principalId : cluster.identity.principalId
+    principalId: appRole == 'index-worker' ? indexWorker!.identity.principalId : appRole == 'indexer' ? indexer.identity.principalId : appRole == 'core' ? core.identity.principalId : appRole == 'vision' ? vision.identity.principalId : cluster.identity.principalId
     principalType: 'ServicePrincipal'
   }
 }]
