@@ -6,6 +6,7 @@
 // library / token version.
 
 import { watchedFetch } from './backendWaking';
+import { isArchiveRequest } from './apiOwnership';
 import { resolveApiUrl } from './apiClient';
 import { publishLibraryChange } from './libraryChanges';
 import { getAccessToken, signOut } from './authClient';
@@ -118,7 +119,9 @@ const authedFetch = async (
     if (token) {
         headers.Authorization = `Bearer ${token}`;
     }
-    return watchedFetch(resolveApiUrl(path, init.method || 'GET'), { ...init, headers });
+    // Whole-library operations run on another app and report their own progress.
+    const send = isArchiveRequest(path, init.method || 'GET') ? fetch : watchedFetch;
+    return send(resolveApiUrl(path, init.method || 'GET'), { ...init, headers });
 };
 
 // If a response re-issued a session token, persist it before returning the body.

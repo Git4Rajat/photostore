@@ -1,4 +1,7 @@
 // Management lives on core; whole-library operations and public visitors use archive.
+/** What a visitor to a shared link asks for. */
+export const isPublicRequest = (url: string): boolean => /^\/?(api\/)?public(\/|\?|#|$)/.test(url);
+
 export const isArchiveRequest = (url: string, method = 'GET'): boolean => {
     const path = url.split(/[?#]/, 1)[0].replace(/^\/?/, '/').replace(/\/+$/, '');
     const under = (prefix: string) => path === prefix || path.startsWith(`${prefix}/`);

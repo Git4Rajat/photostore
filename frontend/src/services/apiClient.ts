@@ -1,9 +1,9 @@
 import axios, { type AxiosAdapter } from 'axios';
 import { getRuntimeConfig } from '../config/appConfig';
-import { createHttpClient, requestJson, type RequestConfig } from './httpClient';
+import { createHttpClient, requestJson, watchForWaking, type RequestConfig } from './httpClient';
 import { configureBackendStatus } from './backendStatus';
 import { perf } from './perf';
-import { resolveServiceUrl } from './apiOwnership';
+import { isPublicRequest, resolveServiceUrl } from './apiOwnership';
 const runtimeConfig = getRuntimeConfig();
 const env = import.meta.env as Record<string, string | undefined>;
 const apiUrl =
@@ -65,6 +65,12 @@ const uploadClient = createHttpClient(UPLOAD_BASE_URL);
 const indexerClient = createHttpClient(INDEXER_BASE_URL);
 const recoveryClient = createHttpClient(RECOVERY_BASE_URL);
 const archiveClient = createHttpClient(ARCHIVE_BASE_URL);
+
+// The countdown is for a wait that blocks the user: the main app, and a shared
+// link's visitor. The other apps wake for background work while the library
+// stays usable, so their cold starts are not announced.
+watchForWaking(apiClient);
+watchForWaking(archiveClient, isPublicRequest);
 
 // Give the app-wide availability tracker the absolute /health URL so its
 // recovery probes hit the API origin (not the SPA origin) when a base URL is
