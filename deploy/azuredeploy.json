@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.37.4.10188",
-      "templateHash": "1787486697984910397"
+      "templateHash": "10677994156374417656"
     }
   },
   "parameters": {
@@ -679,7 +679,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.37.4.10188",
-              "templateHash": "6637164778590639862"
+              "templateHash": "15285939597236948781"
             }
           },
           "parameters": {
@@ -2517,16 +2517,16 @@
             {
               "copy": {
                 "name": "indexPushRoles",
-                "count": "[length(createArray('indexer', 'cluster', 'core', 'index-worker'))]"
+                "count": "[length(createArray('indexer', 'cluster', 'core', 'index-worker', 'vision'))]"
               },
-              "condition": "[and(parameters('enableIndexPush'), or(not(equals(createArray('indexer', 'cluster', 'core', 'index-worker')[copyIndex()], 'index-worker')), and(parameters('dedicatedIndexWorker'), parameters('separateIndexWorker'))))]",
+              "condition": "[and(parameters('enableIndexPush'), or(not(equals(createArray('indexer', 'cluster', 'core', 'index-worker', 'vision')[copyIndex()], 'index-worker')), and(parameters('dedicatedIndexWorker'), parameters('separateIndexWorker'))))]",
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
               "scope": "[format('Microsoft.SignalRService/webPubSub/{0}', format('{0}-index-events', parameters('appName')))]",
-              "name": "[guid(resourceId('Microsoft.SignalRService/webPubSub', format('{0}-index-events', parameters('appName'))), createArray('indexer', 'cluster', 'core', 'index-worker')[copyIndex()], 'index-events-owner')]",
+              "name": "[guid(resourceId('Microsoft.SignalRService/webPubSub', format('{0}-index-events', parameters('appName'))), createArray('indexer', 'cluster', 'core', 'index-worker', 'vision')[copyIndex()], 'index-events-owner')]",
               "properties": {
                 "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '12cf5a90-567b-43ae-8102-96cf46c7d9b4')]",
-                "principalId": "[if(equals(createArray('indexer', 'cluster', 'core', 'index-worker')[copyIndex()], 'index-worker'), reference(resourceId('Microsoft.App/containerApps', variables('indexWorkerAppName')), '2025-01-01', 'full').identity.principalId, if(equals(createArray('indexer', 'cluster', 'core', 'index-worker')[copyIndex()], 'indexer'), reference(resourceId('Microsoft.App/containerApps', variables('indexerAppName')), '2025-01-01', 'full').identity.principalId, if(equals(createArray('indexer', 'cluster', 'core', 'index-worker')[copyIndex()], 'core'), reference(resourceId('Microsoft.App/containerApps', variables('coreAppName')), '2025-01-01', 'full').identity.principalId, reference(resourceId('Microsoft.App/containerApps', variables('clusterAppName')), '2025-01-01', 'full').identity.principalId)))]",
+                "principalId": "[if(equals(createArray('indexer', 'cluster', 'core', 'index-worker', 'vision')[copyIndex()], 'index-worker'), reference(resourceId('Microsoft.App/containerApps', variables('indexWorkerAppName')), '2025-01-01', 'full').identity.principalId, if(equals(createArray('indexer', 'cluster', 'core', 'index-worker', 'vision')[copyIndex()], 'indexer'), reference(resourceId('Microsoft.App/containerApps', variables('indexerAppName')), '2025-01-01', 'full').identity.principalId, if(equals(createArray('indexer', 'cluster', 'core', 'index-worker', 'vision')[copyIndex()], 'core'), reference(resourceId('Microsoft.App/containerApps', variables('coreAppName')), '2025-01-01', 'full').identity.principalId, if(equals(createArray('indexer', 'cluster', 'core', 'index-worker', 'vision')[copyIndex()], 'vision'), reference(resourceId('Microsoft.App/containerApps', variables('visionAppName')), '2025-01-01', 'full').identity.principalId, reference(resourceId('Microsoft.App/containerApps', variables('clusterAppName')), '2025-01-01', 'full').identity.principalId))))]",
                 "principalType": "ServicePrincipal"
               },
               "dependsOn": [
@@ -2534,7 +2534,8 @@
                 "[resourceId('Microsoft.App/containerApps', variables('coreAppName'))]",
                 "[resourceId('Microsoft.App/containerApps', variables('indexerAppName'))]",
                 "[resourceId('Microsoft.SignalRService/webPubSub', format('{0}-index-events', parameters('appName')))]",
-                "[resourceId('Microsoft.App/containerApps', variables('indexWorkerAppName'))]"
+                "[resourceId('Microsoft.App/containerApps', variables('indexWorkerAppName'))]",
+                "[resourceId('Microsoft.App/containerApps', variables('visionAppName'))]"
               ]
             }
           ],
