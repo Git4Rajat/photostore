@@ -142,16 +142,20 @@ def test_early_unreserved_delivery_schedules_only_one_replacement(clocked):
     assert not env.statuses and not env.events
 
 
-def test_live_owner_duplicates_are_acked_without_failure_or_more_wakeups(clocked):
+def test_live_owner_duplicates_are_acked_without_failure_and_leave_one_wake(clocked, monkeypatch):
     env = clocked
+    monkeypatch.setattr(app, '_send_index_wakeup', lambda *args, **kw: env.sent.append(args))
     key = env.store.request('A', 'vector')
     claim = env.store.claim(key)
     before = env.store._get(key)
     payload = dict(userId='A', scope='vector', jobId='job', maintenanceKey=key)
     for _ in range(100):
         app._run_index_maintenance_payload(payload)
-    assert env.store._get(key) == before
-    assert not env.sent and not env.statuses and not env.events
+    row = env.store._get(key)
+    assert all(row[name] == before[name] for name in ('owner', 'leaseUntil', 'attempts', 'revision'))
+    # One wake for after the lease in case the owner is dead, however many duplicates arrive.
+    assert [args[3] for args in env.sent] == [env.store.lease_seconds + 1]
+    assert not env.statuses and not env.events
     env.store.finish(claim)
 
 

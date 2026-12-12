@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import html
 import io
+import functools
 import json
 import mimetypes
 import os
@@ -12816,7 +12817,8 @@ def dispatch_scoped_rebuild(user_id: str, reason: str, scope: str, *, coalesce: 
     return status
 
 
-def _send_index_wakeup(library, scope, revision, delay=0, *, reason='pending-recovery', capture=None):
+def _send_index_wakeup(library, scope, revision, delay=0, *, reason='pending-recovery', capture=None,
+                       announce=True):
     import index_work
     # Delayed (coalescing / dedup-idle / WorkStore retry-backoff) wakeups are
     # invisible-by-design -- route them off the main queue so KEDA's 'all'
@@ -12831,7 +12833,8 @@ def _send_index_wakeup(library, scope, revision, delay=0, *, reason='pending-rec
     job = _index_build_job_id(library) + (f'-{scope}' if scope != 'full' else '')
     # Publish queued status first: a fast consumer must not have its terminal
     # status overwritten by the producer after receiving the wakeup.
-    _upsert_job_status(job, library, INDEX_BUILD_JOB_TYPE, 'queued', indexScope=scope)
+    if announce:
+        _upsert_job_status(job, library, INDEX_BUILD_JOB_TYPE, 'queued', indexScope=scope)
     sent = queue.send_message(json.dumps({
         'type': INDEX_BUILD_JOB_TYPE, 'userId': library, 'jobId': job,
         'scope': scope, 'reason': reason,
@@ -12886,7 +12889,8 @@ def _tag_index_payload(library, revision):
     }
 
 
-def _send_tag_index_wakeup(library, scope, revision, delay=0, *, reason='pending-recovery', capture=None):
+def _send_tag_index_wakeup(library, scope, revision, delay=0, *, reason='pending-recovery', capture=None,
+                           announce=True):
     import index_work
     if scope != 'tag_embedding':
         raise ValueError('Vision maintenance only accepts tag_embedding')
@@ -12895,7 +12899,8 @@ def _send_tag_index_wakeup(library, scope, revision, delay=0, *, reason='pending
         raise RuntimeError('Vision queue unavailable')
     payload = _tag_index_payload(library, revision)
     payload['reason'] = reason
-    _upsert_job_status(payload['jobId'], library, INDEX_BUILD_JOB_TYPE, 'queued', indexScope=scope)
+    if announce:
+        _upsert_job_status(payload['jobId'], library, INDEX_BUILD_JOB_TYPE, 'queued', indexScope=scope)
     sent = queue.send_message(json.dumps(payload), visibility_timeout=delay or None)
     if capture is not None:
         capture.append((queue, sent))
@@ -13059,7 +13064,9 @@ def _run_tag_index_maintenance_payload(payload):
         try:
             claim = store.claim(key)
         except index_work.WorkLeased:
-            # The live owner or lease-expiry recovery covers this duplicate.
+            # The owner may be dead: leave one wake for after its lease. A failed send
+            # falls to the receipt-retaining handler below.
+            store.cover_lease(key, functools.partial(_send_tag_index_wakeup, announce=False))
             return 'tag_index_noop'
         if claim is None:
             return 'tag_index_noop'
@@ -13176,7 +13183,12 @@ def _run_index_maintenance_payload(payload):
     try:
         claim = store.claim(key)
     except index_work.WorkLeased:
-        return 'obsolete'  # The live owner or lease recovery covers this wake.
+        try:
+            covered = store.cover_lease(key, functools.partial(_send_index_wakeup, announce=False))
+        except Exception:
+            worker_logger.warning('Leased maintenance wakeup retained for recovery', exc_info=True)
+            return 'retry'
+        return 'deferred' if covered else 'obsolete'
     if claim is None:
         # An early/stale receipt can be ACKed. Reserve at most one delayed
         # replacement; failed sends remain durable for periodic recovery.
