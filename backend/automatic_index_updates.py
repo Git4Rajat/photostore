@@ -326,11 +326,7 @@ def _sources_busy(user):
     build that may still publish."""
     store = configured_store()
     for kind in KINDS:
-        row = store.control(user, kind)
-        if row is None or not int(row.get('active') or 0):
-            continue
-        if store.release_finished(user, kind) or store.reap_stale_reservations(user, kind):
-            row = store.control(user, kind)
+        row = store.settled(user, kind, store.control(user, kind))
         if row is not None and int(row.get('active') or 0):
             return f'{kind} source writes still in flight'
     try:
@@ -685,10 +681,17 @@ class CoverageStore:
         except Exception:
             LOG.debug('Reaped-marker collection skipped', exc_info=True)
 
+    def settled(self, user, kind, row):
+        """`row`, after releasing reservations no writer will ever close: finished ones that could not
+        record it, and ones whose writer died long ago. Check this, not the raw row, before waiting
+        on `active` -- a waiter that never reaches capture() would otherwise wait forever."""
+        if row and int(row.get('active') or 0) and (
+                self.release_finished(user, kind) or self.reap_stale_reservations(user, kind)):
+            row = self.control(user, kind)
+        return row
+
     def capture(self, user, kind):
-        row = self.ensure(user, kind)
-        if row.get('active') and (self.release_finished(user, kind) or self.reap_stale_reservations(user, kind)):
-            row = self.ensure(user, kind)
+        row = self.settled(user, kind, self.ensure(user, kind))
         if row.get('active'):
             raise SourceBusy(f'Active {kind} source intent for {user}')
         pk = row['PartitionKey']

@@ -13075,7 +13075,8 @@ def _run_tag_index_maintenance_payload(payload):
             automatic.check_source_admission(library)
             if automatic.wave_pending(library):
                 raise automatic.SourceBusy('Active upload wave')
-            control = automatic.configured_store().control(library, 'tag_embedding')
+            coverage = automatic.configured_store()
+            control = coverage.settled(library, 'tag_embedding', coverage.control(library, 'tag_embedding'))
             if control and control.get('active'):
                 raise automatic.SourceBusy('Active tag source reservation')
         with index_publication.publication(store, claim):
@@ -13213,7 +13214,8 @@ def _run_index_maintenance_payload(payload):
                 if automatic.wave_pending(library):
                     raise automatic.SourceBusy('Active upload wave')
                 kind = 'hash' if scope in ('dedup', 'dedup-idle') else scope
-                control = automatic.configured_store().control(library, kind)
+                coverage = automatic.configured_store()
+                control = coverage.settled(library, kind, coverage.control(library, kind))
                 if control and control.get('active'):
                     raise automatic.SourceBusy('Active source reservation')
             deadletter = queue_service_client.get_queue_client(INDEX_MAINTENANCE_DEADLETTER_QUEUE_NAME)
