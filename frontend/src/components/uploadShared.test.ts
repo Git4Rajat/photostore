@@ -214,6 +214,42 @@ describe('getAdaptiveUploadProfile', () => {
     });
 });
 
+describe('getAdaptiveUploadProfile with tiny files on a slow reading', () => {
+    afterEach(() => {
+        setConnection(undefined);
+        setDeviceMemory(undefined);
+        setMatchMedia({});
+        vi.restoreAllMocks();
+    });
+
+    const tinyFiles = Array.from({ length: 100 }, () => ({ size: 80 * 1024 }));
+
+    it.each([
+        ['high rtt', { downlink: 10, rtt: 450 }],
+        ['low downlink', { downlink: 1, rtt: 100 }],
+    ])('keeps a few lanes on a desktop with %s', (_name, connection) => {
+        setConnection(connection);
+        setMatchMedia({});
+        setResourceTiming([]);
+        const profile = getAdaptiveUploadProfile(tinyFiles, { measuredRttMs: 900 });
+        expect(profile.fileParallelism).toBe(4);
+        expect(profile.reason).toBe('high latency, small files');
+    });
+
+    it.each([
+        ['a phone', { downlink: 10, rtt: 450 }, { mobile: true }, undefined],
+        ['cellular', { downlink: 10, rtt: 450, type: 'cellular' }, {}, undefined],
+        ['a low-memory device', { downlink: 10, rtt: 450 }, {}, 4],
+        ['data saver', { saveData: true, downlink: 10, rtt: 450 }, {}, undefined],
+    ])('stays at one lane for %s', (_name, connection, media, memory) => {
+        setConnection(connection);
+        setDeviceMemory(memory);
+        setMatchMedia(media);
+        setResourceTiming([]);
+        expect(getAdaptiveUploadProfile(tinyFiles).fileParallelism).toBe(1);
+    });
+});
+
 describe('getAdaptiveUploadProfile with an estimated 3g', () => {
     afterEach(() => {
         setConnection(undefined);
