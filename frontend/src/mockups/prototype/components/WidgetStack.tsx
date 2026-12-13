@@ -166,7 +166,11 @@ interface StackWidgetProps {
     title: string;
     /** Progress for the folded line, 0 to 100. */
     percent?: number | null;
-    children: React.ReactNode;
+    /**
+     * A card with a fold button of its own passes a function and draws the button where it belongs; the
+     * stack then adds none. `fold` is null outside a stack.
+     */
+    children: React.ReactNode | ((fold: (() => void) | null) => React.ReactNode);
 }
 
 /** Puts a card into the shared stack. Without a stack around it (as in the unit tests) the card renders where it is. */
@@ -181,7 +185,7 @@ export const StackWidget: React.FC<StackWidgetProps> = ({ id, finished = false, 
     useLayoutEffect(() => { register?.(id, { finished, dismiss }); }, [register, id, finished, dismiss]);
     useLayoutEffect(() => () => unregister?.(id), [unregister, id]);
 
-    if (!stack) return <>{children}</>;
+    if (!stack) return <>{typeof children === 'function' ? children(null) : children}</>;
     if (!stack.host || stack.summary) return null;
     const folded = stack.isFolded(id);
     const rank = stack.rankOf(id);
@@ -204,12 +208,16 @@ export const StackWidget: React.FC<StackWidgetProps> = ({ id, finished = false, 
                     {percent === null ? null : <span className="pbar2"><i style={{ width: `${percent}%` }} /></span>}
                 </button>
             ) : (
-                <div className="wc-fw">
-                    {children}
-                    <button type="button" className="wfold" onClick={() => stack.toggleFold(id)} aria-label={`Fold ${title}`}>
-                        <ChevGlyph className="i" style={{ transform: 'rotate(90deg)' }} aria-hidden="true" />
-                    </button>
-                </div>
+                typeof children === 'function' ? (
+                    <div className="wc-fw own">{children(() => stack.toggleFold(id))}</div>
+                ) : (
+                    <div className="wc-fw">
+                        {children}
+                        <button type="button" className="wfold" onClick={() => stack.toggleFold(id)} aria-label={`Fold ${title}`}>
+                            <ChevGlyph className="i" style={{ transform: 'rotate(90deg)' }} aria-hidden="true" />
+                        </button>
+                    </div>
+                )
             )}
         </div>,
         stack.host,

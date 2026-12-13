@@ -1858,9 +1858,19 @@
 .wpill .pbar2 i { display: block; height: 100%; background: var(--accent); }
 .wc-fw { position: relative; display: flex; flex-direction: column; }
 /* Only the title row makes room for the fold button, so progress uses the full width. */
-.wc-fw > .up-dock.up-tray { padding-right: 46px; }
+.wc-fw:not(.own) > .up-dock.up-tray { padding-right: 46px; }
 .wc-fw > .up-dock:not(.up-tray) { padding-right: 14px; }
 .wc-fw > .up-bar .up-head { padding-right: 30px; }
+/* A card with a status row makes room for the whole row, so its own buttons never sit under the fold button. */
+.wc-fw > .up-bar .pd-row { padding-right: 30px; }
+.wc-fw > .up-bar .pd-row > .up-head { padding-right: 0; }
+/* Level with the row's own buttons (the dismiss ✕). */
+.wc-fw > .pd-bar ~ .wfold,
+.wc-fw > .up-result ~ .wfold { top: 16px; }
+/* Phone result card: keep its dismiss ✕ clear of the fold button, as the desktop tray already does. */
+.wc-fw > .up-bar.up-result { padding-right: 46px; }
+/* The row already opens the details, so a second arrow next to the fold one is not drawn. */
+.wc-fw .pd-details { display: none; }
 /* No second chevron, so the title has room: the whole bar already opens the sheet. */
 .wc-fw > .up-bar .up-chev { display: none; }
 .wc-fw > .wfold { position: absolute; top: 10px; right: 8px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2, var(--lg-surface-wash)); color: var(--text); cursor: pointer; z-index: 3; }

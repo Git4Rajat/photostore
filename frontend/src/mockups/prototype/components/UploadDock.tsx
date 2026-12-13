@@ -120,7 +120,6 @@ export const UploadDock: React.FC = () => {
     } = useAppServices();
     const narrow = useNarrow();
     const [sheetOpen, setSheetOpen] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
     const [hidden, setHidden] = useState(false);
     // The action the user just tapped. Set synchronously on the click so a second tap is ignored
     // and the button already says what is happening, before the services have caught up.
@@ -403,22 +402,25 @@ export const UploadDock: React.FC = () => {
             );
         }
 
-        // A tray at the bottom right on desktop, collapsible to one line.
+        // A tray at the bottom right on desktop. Its one arrow folds it to a line.
         return (
             <StackWidget id="upload" title={heading} percent={uploadActive && !cancelling && !resuming ? pct : null}>
+            {(fold) => (
             <div className="up-dock up-tray" role="region" aria-label="Upload progress">
                 <div className="up-uh">
                     {icon}
                     <b>{heading}</b>
-                    <IconButton label={collapsed ? 'Expand' : 'Collapse'} variant="link" size="sm" onClick={() => setCollapsed((c) => !c)} aria-expanded={!collapsed}>
-                        <ChevronRight style={{ transform: `rotate(${collapsed ? -90 : 90}deg)` }} aria-hidden="true" />
-                    </IconButton>
+                    {fold ? (
+                        <IconButton label={`Fold ${heading}`} variant="link" size="sm" onClick={fold}>
+                            <ChevronRight style={{ transform: 'rotate(90deg)' }} aria-hidden="true" />
+                        </IconButton>
+                    ) : null}
                     {uploadActive && !cancelling ? (
                         <IconButton label="Hide" variant="link" size="sm" onClick={() => setHidden(true)}><CloseIcon aria-hidden="true" /></IconButton>
                     ) : null}
                 </div>
                 {cancelling ? (
-                    !collapsed ? <div className="up-ub">{cancellingBody}</div> : null
+                    <div className="up-ub">{cancellingBody}</div>
                 ) : (
                     <>
                         {uploadActive ? (
@@ -428,31 +430,28 @@ export const UploadDock: React.FC = () => {
                                 <div className="up-fr"><span>{checking ? `${checking.checked} of ${checking.total} checked` : resuming ? `Picking up where you left off · ${plural(waiting, 'file')} left` : retrying ? `${plural(Math.max(0, (retryOf as number) - retried), 'file')} left to retry` : `${added} added · ${waiting} waiting`}</span><span>{checking ? 'Skipping ones you have' : timeLeft ?? duplicatesLabel ?? (progress?.mbPerSecond ? `${progress.mbPerSecond.toFixed(1)} MB/s` : '')}</span></div>
                             </div>
                         ) : null}
-                        {!collapsed ? (
-                            <>
-                                {!uploadActive ? <div className="up-ub">{showFailed ? failureLede : pausedLede}</div> : null}
-                                {showFailed ? <FailedRows files={failedFiles} onRetry={() => void retry()} retryDisabled={busy} /> : null}
-                                <div className="up-uf">
-                                    {uploadActive ? (
-                                        <>
-                                            <span>Keep this tab open until it finishes.</span>
-                                            <span className="up-fbtns">
-                                                <button type="button" className="up-link" onClick={pause} disabled={acting !== null}>{pauseLabel}</button>
-                                                <button type="button" className="up-link mut" onClick={() => void cancel()} disabled={acting !== null}>{acting === 'cancel' ? 'Cancelling…' : 'Cancel'}</button>
-                                            </span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <button type="button" className="up-link mut" onClick={skip} disabled={busy}>{showFailed ? 'Skip these' : 'Discard'}</button>
-                                            <Button variant="primary" size="sm" onClick={() => void retry()} disabled={busy} aria-busy={acting === 'retry'}>{retryLabel}</Button>
-                                        </>
-                                    )}
-                                </div>
-                            </>
-                        ) : null}
+                        {!uploadActive ? <div className="up-ub">{showFailed ? failureLede : pausedLede}</div> : null}
+                        {showFailed ? <FailedRows files={failedFiles} onRetry={() => void retry()} retryDisabled={busy} /> : null}
+                        <div className="up-uf">
+                            {uploadActive ? (
+                                <>
+                                    <span>Keep this tab open until it finishes.</span>
+                                    <span className="up-fbtns">
+                                        <button type="button" className="up-link" onClick={pause} disabled={acting !== null}>{pauseLabel}</button>
+                                        <button type="button" className="up-link mut" onClick={() => void cancel()} disabled={acting !== null}>{acting === 'cancel' ? 'Cancelling…' : 'Cancel'}</button>
+                                    </span>
+                                </>
+                            ) : (
+                                <>
+                                    <button type="button" className="up-link mut" onClick={skip} disabled={busy}>{showFailed ? 'Skip these' : 'Discard'}</button>
+                                    <Button variant="primary" size="sm" onClick={() => void retry()} disabled={busy} aria-busy={acting === 'retry'}>{retryLabel}</Button>
+                                </>
+                            )}
+                        </div>
                     </>
                 )}
             </div>
+            )}
             </StackWidget>
         );
     };
