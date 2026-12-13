@@ -8,6 +8,9 @@ export const DEFAULT_UPLOAD_PROFILE = {
 };
 // Lanes for small-file batches on connections that do not qualify for the 20-lane tier.
 const SMALL_FILE_LANES = 12;
+// Photos averaging under this finish mostly on round trips, not bytes.
+const TINY_FILE_AVERAGE_BYTES = 1 * MB;
+const HIGH_LATENCY_TINY_FILE_LANES = 4;
 export const MAX_BACKEND_UPLOAD_CHUNK_BYTES = 64 * MB;
 export const MAX_FINALIZE_RETRIES = 8;
 export const PHOTO_CACHE_STORAGE_KEY = 'photostore.photo.cache.v1';
@@ -293,6 +296,14 @@ export const getAdaptiveUploadProfile = (
         return { fileParallelism: 1, chunkSizeBytes: 1 * MB, reason: 'data saver or very slow network' };
     }
     if (hasNetworkInfo && (effectiveRtt >= 400 || downlink < 1.5)) {
+        // One lane pays every round trip in turn: 10,000 photos of ~80 KB ran at ~37 files/min
+        // (2026-12-12, photostore-rg). Tiny files hold little in flight, so a desktop keeps a few
+        // lanes and the lane controller sheds them if blocks fail. Phones, cellular and
+        // low-memory devices stay at one.
+        const tinyFiles = files.length > 0 && totalBytes / files.length < TINY_FILE_AVERAGE_BYTES;
+        if (tinyFiles && !lowMemory && !isMobileViewport && !coarsePointer && connectionType !== 'cellular') {
+            return { fileParallelism: HIGH_LATENCY_TINY_FILE_LANES, chunkSizeBytes: 1 * MB, reason: 'high latency, small files' };
+        }
         return { fileParallelism: 1, chunkSizeBytes: 1 * MB, reason: 'high latency or congested network' };
     }
     // effectiveType is a coarse Network Information estimate, and desktop Chrome/Edge report '3g'
