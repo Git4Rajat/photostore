@@ -103,7 +103,8 @@ def test_wave_owned_processing_status_does_not_schedule_search_or_sort_slips(mon
 def test_reservation_cannot_change_source_or_accept_an_old_client():
     table=RuntimeTable();store=active(table)
     store.open_session('s',1);store.register('s',[dict(itemId='i',filename='a.jpg')])
-    with pytest.raises(ValueError):policy.validate_admission(store,dict(filename='a.jpg',sha256='a'*64))
+    with pytest.raises(ValueError,match='not registered with an upload session'):
+        policy.validate_admission(store,dict(filename='a.jpg',sha256='a'*64))
     data=dict(filename='a.jpg',sha256='a'*64,waveSessionId='s',waveItemId='i')
     assert policy.validate_admission(store,data)==('s','i')
     with pytest.raises(Conflict):policy.validate_admission(store,dict(data,sha256='b'*64))

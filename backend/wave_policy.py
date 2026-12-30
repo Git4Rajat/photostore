@@ -214,6 +214,10 @@ def validate_admissions(store,files,*,finalizing=False,rows_out=None):
     from upload_session_lease import active, LEASE_SECONDS
     from table_reads import read_entities
     bindings=[(data.get('waveSessionId',''),data.get('waveItemId',''),data) for data in files]
+    if any(not session or not item for session,item,_ in bindings):
+        # The browser sends no identity when it could not record this upload's
+        # intake session locally (storage full, or the sign-in scope changed).
+        raise ValueError('This file was not registered with an upload session. Choose Upload and select the photos again.')
     for session in dict.fromkeys(binding[0] for binding in bindings):
         requested={}
         for binding_session,item,data in bindings:
