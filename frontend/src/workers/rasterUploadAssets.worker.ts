@@ -6,7 +6,7 @@ self.onmessage = async ({data: {file, preserveEligibleJpeg = true, maxMegapixels
     try {
         if (file.size > maxBytes) throw new Error('Resource guard: raster byte limit');
         // Native decoding applies EXIF orientation; the canvas bakes it once.
-        bitmap = await createImageBitmap(file);
+        bitmap = await createImageBitmap(file, {colorSpaceConversion: 'default'});
         if (bitmap.width * bitmap.height > maxMegapixels * 1_000_000) throw new Error('Resource guard: raster pixel limit');
         const encoded = await generateUploadPreview(bitmap);
         const preview = preserveEligibleJpeg && file.size < encoded.blob.size && await eligibleUploadJpeg(file, bitmap.width, bitmap.height)

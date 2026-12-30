@@ -140,7 +140,7 @@ const createOrientedImageCanvas = async (source: Blob | File): Promise<HTMLCanva
     // 'none' | 'flipY' (a known lib gap, e.g. microsoft/TypeScript#53053) —
     // the cast below is for the stale type definition, not a real type error.
     try {
-        const bitmap = await createImageBitmap(source, { imageOrientation: 'from-image' } as unknown as ImageBitmapOptions);
+        const bitmap = await createImageBitmap(source, { imageOrientation: 'from-image', colorSpaceConversion: 'default' } as unknown as ImageBitmapOptions);
         try {
             const canvas = document.createElement('canvas');
             canvas.width = Math.max(1, bitmap.width);
@@ -174,7 +174,7 @@ export const createBrowserThumbnail = async (source: Blob | File, rotationDegree
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { colorSpace: 'srgb' });
     if (!ctx) {
         return null;
     }

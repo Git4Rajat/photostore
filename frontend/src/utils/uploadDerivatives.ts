@@ -34,7 +34,7 @@ async function encodeUploadDerivative(source: Source, edge: number, quality: num
     const canvas = new OffscreenCanvas(width, height) as OffscreenCanvas & {
         convertToBlob(options: {type: string; quality: number}): Promise<Blob>;
     };
-    const context = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | null;
+    const context = canvas.getContext('2d', {colorSpace: 'srgb'}) as OffscreenCanvasRenderingContext2D | null;
     if (!context) throw new Error('Canvas context unavailable');
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = 'high';
@@ -74,7 +74,7 @@ export async function generateUploadTile(source: Source): Promise<UploadDerivati
     const target = uploadTileSize(source.width, source.height);
     const make = (width: number, height: number) => {
         const canvas = new OffscreenCanvas(width, height);
-        const context = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | null;
+        const context = canvas.getContext('2d', {colorSpace: 'srgb'}) as OffscreenCanvasRenderingContext2D | null;
         if (!context) throw new Error('Canvas context unavailable');
         context.imageSmoothingEnabled = true;
         context.imageSmoothingQuality = 'high';
