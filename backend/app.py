@@ -15539,6 +15539,40 @@ def _library_cut_over_to_waves(user_id: str) -> bool:
     return owned(jobs_table_client, user_id)
 
 
+def _reprocess_photo_through_wave(user_id: str, filename: str) -> Dict[str, str]:
+    """Forced full re-run of one photo in a wave-owned library.
+
+    Waves are the only processing path there, so this allocates a fresh processing
+    revision (every required step reset to pending) and admits that revision to a
+    wave; the wave's supersession proof retires the old revision. A subset of steps
+    cannot be re-run this way: a new revision always carries the full contract.
+    """
+    if is_video_file(filename):
+        return {'status': 'skipped', 'reason': 'video_browser_only'}
+    import processing_generation
+    if not processing_generation.enforcement_enabled():
+        raise RuntimeError('Wave reprocessing requires processing generation enforcement')
+    entity = _get_metadata_entity(user_id, filename)
+    if entity is None:
+        raise RuntimeError('Photo not found')
+    if entity.get('processingIsolated') is True:
+        return {'status': 'skipped', 'reason': 'upload_only_benchmark'}
+    if not entity.get('anonymousImageId'):
+        raise RuntimeError('Photo was never admitted through an upload wave')
+    from wave_policy import require_capability
+    from wave_settlement import admit_reprocess, reconcile_supersession
+    from upload_waves import ShadowWaves
+    store = ShadowWaves(jobs_table_client, user_id)
+    require_capability(store, os.getenv('APP_ROLE', 'core'))
+    entity = storage_utils_module.supersede_processing_generation(user_id, filename, record_supersession=True)
+    if json.loads(entity.get('waveSupersessionBacklog') or '[]'):
+        reconcile_supersession(store, metadata_table_client, entity)
+    else:
+        # A row that never had a revision has nothing to supersede, but its new one still needs a wave.
+        admit_reprocess(store, entity)
+    return {'status': 'queued'}
+
+
 def _queue_people_clustering_after_face_processing(user_id: str, filename: str, metadata: Optional[Dict]) -> Optional[Dict[str, str]]:
     """Queue face-to-person assignment for newly-detected faces, then queue a
     maintenance recluster if one's due.

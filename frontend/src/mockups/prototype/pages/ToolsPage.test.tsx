@@ -78,6 +78,16 @@ describe('Tools on a desktop', () => {
         expect(mocks.postAdmin).toHaveBeenCalledWith('/api/admin/reprocess/photos', { filenames: ['a.jpg'], steps: ['ocr', 'face'] });
     });
 
+    it('says every step re-ran when the server re-runs a wave-owned library in full', async () => {
+        mocks.postAdmin.mockResolvedValue({ queued: 1, failed: 0, waveOwned: true });
+        render(<ToolsPage />);
+        fireEvent.click(screen.getByRole('tab', { name: 'Workbench' }));
+        fireEvent.click(screen.getByText(/photo a/));
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Re-run 2 steps on 1 photo' })); });
+        expect(mocks.postTools).toHaveBeenCalledWith('/api/tools/workbench/actions', expect.objectContaining({ action: 'reprocess', outcome: 'success' }));
+        expect(mocks.toast).toHaveBeenCalledWith('Sent 1 photo to server processing · all steps', undefined, undefined, 'info');
+    });
+
     it('opens the Workbench for a deep link', () => {
         mocks.route.params = { filenames: 'a.jpg,b.jpg' };
         render(<ToolsPage />);

@@ -225,13 +225,15 @@ const ToolsPage: React.FC = () => {
         if (!steps.length || !wbSelection.length) return;
         setPendingNow('workbench');
         try {
-            const res = await postAdmin<{ queued?: number; failed?: number }>('/api/admin/reprocess/photos', { filenames: wbSelection, steps });
+            const res = await postAdmin<{ queued?: number; failed?: number; waveOwned?: boolean }>('/api/admin/reprocess/photos', { filenames: wbSelection, steps });
             const queued = res?.queued ?? 0;
             const failed = res?.failed ?? 0;
+            // A wave-owned library always re-runs every step on a new revision, whatever was ticked.
+            const ran = res?.waveOwned ? 'all steps' : wbSteps.join(', ');
             recordAction(wbSteps, 'selected', wbSelection, 'reprocess', failed ? { outcome: 'failed', detail: `${failed} not queued` } : { outcome: 'success' });
             toast(failed
-                ? `Queued ${queued}, ${failed} could not be queued · ${wbSteps.join(', ')}`
-                : `Sent ${queued} photo${queued === 1 ? '' : 's'} to server processing · ${wbSteps.join(', ')}`, undefined, undefined, failed ? 'error' : 'info');
+                ? `Queued ${queued}, ${failed} could not be queued · ${ran}`
+                : `Sent ${queued} photo${queued === 1 ? '' : 's'} to server processing · ${ran}`, undefined, undefined, failed ? 'error' : 'info');
         } catch (error) {
             const message = failureReason(error, 'Couldn’t start processing');
             recordAction(wbSteps, 'selected', wbSelection, 'reprocess', { outcome: 'failed', detail: message });

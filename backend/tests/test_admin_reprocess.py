@@ -42,8 +42,77 @@ def test_rejects_bad_input(reprocess, body, code):
     assert status == 400 and payload['code'] == code
 
 
-def test_wave_owned_library_is_refused(reprocess, monkeypatch):
+def test_wave_owned_library_admits_each_photo_to_a_wave_and_reruns_every_step(reprocess, monkeypatch):
     invoke, calls = reprocess
     monkeypatch.setattr(app, '_library_cut_over_to_waves', lambda uid: True)
-    payload, status = invoke({'filenames': ['a.jpg']})
-    assert status == 409 and payload['code'] == 'wave_owned_library' and calls == []
+    monkeypatch.setattr(app, 'ipwork_queue_client', None)
+    admitted = []
+    monkeypatch.setattr(app, '_reprocess_photo_through_wave',
+                        lambda uid, name: admitted.append(name) or {'status': 'queued'})
+    payload, status = invoke({'filenames': ['a.jpg', 'clip.mov'], 'steps': ['ocr']})
+    assert status == 200 and payload['queued'] == 1 and payload['skipped'] == 1 and payload['failed'] == 0
+    assert payload['waveOwned'] is True and payload['steps'] == ['preview', 'thumbnail', 'exif', 'ocr', 'ai_vision', 'map_detection', 'face']
+    assert admitted == ['a.jpg'] and calls == []
+
+
+def test_wave_owned_library_counts_failures_and_skips(reprocess, monkeypatch):
+    invoke, _ = reprocess
+    monkeypatch.setattr(app, '_library_cut_over_to_waves', lambda uid: True)
+    outcomes = {'a.jpg': {'status': 'skipped', 'reason': 'upload_only_benchmark'}, 'b.jpg': RuntimeError('boom')}
+
+    def admit(uid, name):
+        if isinstance(outcomes[name], Exception):
+            raise outcomes[name]
+        return outcomes[name]
+    monkeypatch.setattr(app, '_reprocess_photo_through_wave', admit)
+    payload, status = invoke({'filenames': ['a.jpg', 'b.jpg']})
+    assert status == 200 and (payload['queued'], payload['skipped'], payload['failed']) == (0, 1, 1)
+
+
+@pytest.fixture
+def wave_photo(monkeypatch):
+    """A wave-owned photo whose storage and wave calls are recorded."""
+    import processing_generation, storage_utils, wave_policy, wave_settlement
+    row = {'RowKey': 'a.jpg', 'anonymousImageId': 'photo-1', 'processingRevision': 'rev-2'}
+    events = []
+    monkeypatch.setattr(processing_generation, 'enforcement_enabled', lambda: True)
+    monkeypatch.setattr(app, 'jobs_table_client', object())
+    monkeypatch.setattr(app, '_get_metadata_entity', lambda uid, name: dict(row))
+    monkeypatch.setattr(wave_policy, 'require_capability', lambda store, role, **k: events.append('capability'))
+    monkeypatch.setattr(storage_utils, 'supersede_processing_generation',
+                        lambda uid, name, record_supersession=False: events.append(('supersede', record_supersession)) or dict(row, **state['entity']))
+    monkeypatch.setattr(wave_settlement, 'reconcile_supersession', lambda store, metadata, entity: events.append('reconcile'))
+    monkeypatch.setattr(wave_settlement, 'admit_reprocess', lambda store, entity: events.append('admit'))
+    monkeypatch.setattr(app, 'storage_utils_module', storage_utils)
+    state = {'entity': {}, 'row': row}
+    return events, state
+
+
+def test_wave_reprocess_supersedes_then_reconciles_the_old_revision(wave_photo):
+    events, state = wave_photo
+    state['entity'] = {'waveSupersessionBacklog': '["rev-1"]'}
+    assert app._reprocess_photo_through_wave('owner', 'a.jpg') == {'status': 'queued'}
+    assert events == ['capability', ('supersede', True), 'reconcile']
+
+
+def test_wave_reprocess_admits_a_row_that_never_had_a_revision(wave_photo):
+    events, state = wave_photo
+    assert app._reprocess_photo_through_wave('owner', 'a.jpg') == {'status': 'queued'}
+    assert events == ['capability', ('supersede', True), 'admit']
+
+
+def test_wave_reprocess_refuses_a_photo_that_was_never_admitted_through_a_wave(wave_photo, monkeypatch):
+    events, state = wave_photo
+    monkeypatch.setattr(app, '_get_metadata_entity', lambda uid, name: {'RowKey': name})
+    with pytest.raises(RuntimeError):
+        app._reprocess_photo_through_wave('owner', 'a.jpg')
+    assert events == []
+
+
+def test_wave_reprocess_needs_generation_enforcement(wave_photo, monkeypatch):
+    import processing_generation
+    events, _ = wave_photo
+    monkeypatch.setattr(processing_generation, 'enforcement_enabled', lambda: False)
+    with pytest.raises(RuntimeError):
+        app._reprocess_photo_through_wave('owner', 'a.jpg')
+    assert events == []

@@ -276,14 +276,14 @@ def admin_reprocess_photos():
     """Re-queue chosen photos (at most 50) through server processing.
 
     Body: {"filenames": [...], "steps": [...]} (steps optional, default all).
-    Same semantics as the library backfill, scoped to the named photos.
+    Same semantics as the library backfill, scoped to the named photos. In a
+    wave-owned library each photo is admitted to a wave under a new revision
+    instead, which always re-runs every step (the response lists them).
     """
     user_id, error = app._require_library_owner_id()
     if error:
         return error
-    refused = _refuse_wave_owned_reprocess(user_id)
-    if refused:
-        return refused
+    wave_owned = app._library_cut_over_to_waves(user_id)
     data = app.request.get_json(silent=True) or {}
     all_steps = ['preview', 'thumbnail', 'exif', 'ocr', 'ai_vision', 'map_detection', 'face']
     steps = data.get('steps')
@@ -292,11 +292,14 @@ def admin_reprocess_photos():
     elif not isinstance(steps, list) or not steps or any(step not in all_steps for step in steps):
         return app.jsonify({'error': 'invalid steps', 'code': 'invalid_steps'}), 400
     steps = list(dict.fromkeys(steps))
+    if wave_owned:
+        # A wave admits a new processing revision, which always runs every step.
+        steps = all_steps
     filenames = data.get('filenames')
     if (not isinstance(filenames, list) or not filenames or len(filenames) > 50
             or any(not isinstance(name, str) or not name for name in filenames)):
         return app.jsonify({'error': 'filenames must be 1-50 names', 'code': 'invalid_filenames'}), 400
-    if app.ipwork_queue_client is None:
+    if not wave_owned and app.ipwork_queue_client is None:
         return app.jsonify({'error': 'Backend processing queue is unavailable', 'code': 'ipwork_unavailable'}), 503
     queued = skipped = failed = 0
     for filename in dict.fromkeys(filenames):
@@ -304,6 +307,15 @@ def admin_reprocess_photos():
             skipped += 1
             continue
         try:
+            if wave_owned:
+                result = app._reprocess_photo_through_wave(user_id, filename)
+                if result.get('status') == 'skipped':
+                    skipped += 1
+                    continue
+                if result.get('status') != 'queued':
+                    raise RuntimeError('Wave admission refused the photo')
+                queued += 1
+                continue
             results = app._enqueue_processing_steps(user_id, filename, steps, force=True)
             if not results or any(result.get('status') != 'queued' for result in results.values()):
                 raise RuntimeError('Failed to reset processing steps')
@@ -314,7 +326,7 @@ def admin_reprocess_photos():
             app.app.logger.exception('Reprocess: failed to enqueue steps for %s/%s', user_id, filename)
             failed += 1
     app._invalidate_metadata_scan_cache(user_id)
-    return app.jsonify({'queued': queued, 'skipped': skipped, 'failed': failed, 'steps': steps})
+    return app.jsonify({'queued': queued, 'skipped': skipped, 'failed': failed, 'steps': steps, 'waveOwned': wave_owned})
 
 
 def _uploads_open(user_id) -> bool:
