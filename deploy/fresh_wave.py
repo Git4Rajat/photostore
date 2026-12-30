@@ -22,6 +22,7 @@ ROOT=Path(__file__).resolve().parent
 # identity (Storage Blob/Table/Queue Data Contributor, Storage Blob
 # Delegator) -- an ad-hoc job needs the identical access to run bootstrap or
 # upgrade code against the same storage account.
+RBAC_PROPAGATION_SECONDS = 180
 STORAGE_ROLE_IDS = (
     'ba92f5b4-2d11-453d-a403-e96b0029c9fe',
     '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3',
@@ -85,6 +86,9 @@ def run_adhoc_job(common,resource_group,location,environment_id,storage_account_
         for role_id in STORAGE_ROLE_IDS:
             az('role','assignment','create','--role',role_id,'--assignee-object-id',principal_id,
                 '--assignee-principal-type','ServicePrincipal','--scope',storage_account_id,*common)
+        # A fresh identity's grants take minutes to reach the storage data plane;
+        # starting earlier fails with 403 AuthorizationPermissionMismatch.
+        time.sleep(RBAC_PROPAGATION_SECONDS)
         execution=az('containerapp','job','start','-g',resource_group,'-n',name,*common)
         execution_name=execution['name'];deadline=time.monotonic()+900
         while True:
