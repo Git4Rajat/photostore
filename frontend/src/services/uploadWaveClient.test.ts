@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), scope: 'test' }));
 vi.mock('./sessionScope', () => ({ sessionScope: () => mocks.scope }));
 vi.mock('./apiClient', () => ({ postUpload: mocks.post, getUpload: mocks.get }));
-import { discardWaveSession, abandonWaveShadowSession, renewUploadWaveLease, waveLiveEnabled, waveProtocol, closeWaveShadowSession, openWaveShadowSession, registerWaveShadowItems, resolveWaveShadowItem, resolveWaveShadowItems } from './uploadWaveClient';
+import { discardWaveSession, abandonWaveShadowSession, refreshWaveRuntimeFlag, renewUploadWaveLease, waveLiveEnabled, waveProtocol, closeWaveShadowSession, openWaveShadowSession, registerWaveShadowItems, resolveWaveShadowItem, resolveWaveShadowItems } from './uploadWaveClient';
 
 beforeEach(() => {
     mocks.scope = crypto.randomUUID();
@@ -96,6 +96,26 @@ it('allows the deployed runtime flag to opt in without a special frontend image 
     await openWaveShadowSession('runtime-parent', 1);
     expect(mocks.post.mock.calls[0][0]).toContain('/waves/live/');
     window.__APP_CONFIG__!.uploadWaveExecutionEnabled = false;
+    expect(waveLiveEnabled()).toBe(false);
+});
+
+it('adopts wave execution from the current env.js when the loaded runtime flag is stale', async () => {
+    vi.stubEnv('VITE_UPLOAD_WAVE_EXECUTION_ENABLED', 'false');
+    vi.stubGlobal('window', { __APP_CONFIG__: { uploadWaveExecutionEnabled: false } });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, text: async () => 'window.__APP_CONFIG__ = {\n  uploadWaveExecutionEnabled: true\n};' });
+    vi.stubGlobal('fetch', fetchMock);
+    await refreshWaveRuntimeFlag();
+    expect(fetchMock).toHaveBeenCalledWith('/env.js', { cache: 'reload' });
+    expect(waveLiveEnabled()).toBe(true);
+    await refreshWaveRuntimeFlag();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the loaded runtime flag when env.js cannot be refreshed', async () => {
+    vi.stubEnv('VITE_UPLOAD_WAVE_EXECUTION_ENABLED', 'false');
+    vi.stubGlobal('window', { __APP_CONFIG__: { uploadWaveExecutionEnabled: false } });
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+    await refreshWaveRuntimeFlag();
     expect(waveLiveEnabled()).toBe(false);
 });
 

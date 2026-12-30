@@ -6,7 +6,7 @@ import { UploadLaneController } from '../services/uploadLaneController';
 import { acknowledgeStaleUpload, reconcileUploadSessions } from '../services/uploadSessionRecovery';
 import { activityNotifications, fetchActivity, fetchProcessingSummary, loadAnnouncedActivity, processingSummaryText, resendInvite as postInviteResend, saveAnnouncedActivity } from '../services/activityNotifications';
 import { observeExpiredWaveSession } from '../services/uploadWaveSync';
-import { waveLiveEnabled, waveShadowEnabled } from '../services/uploadWaveClient';
+import { refreshWaveRuntimeFlag, waveLiveEnabled, waveShadowEnabled } from '../services/uploadWaveClient';
 import { bindWaveChild, declareWaveSelection, retryWaveOperation, pruneStaleWaveOperations, sameWaveLineage, waveParentFor } from '../services/uploadWaveOperations';
 import { hasPendingEdits } from '../services/pendingEdits';
 import { startIndexReadyPush } from '../services/indexReadyPush';
@@ -4026,6 +4026,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             uploadStopRequestedRef.current = false;
             uploadDrainRequestedRef.current = false;
             const retryableKeys = new Set(retryableFiles.map((file) => file.key));
+            await refreshWaveRuntimeFlag();
             session = retryWaveOperation(session);
             persistSession(session);
             // Open now; runUploadSession bulk-registers the retryable manifest
@@ -4449,6 +4450,7 @@ export const AppServicesProvider: React.FC<{ children: React.ReactNode }> = ({ c
             return;
         }
         // Count and declare only the post-deduplication candidates.
+        await refreshWaveRuntimeFlag();
         declareWaveSelection(filesToUpload);
         setUploadProgress({ uploadedCount: 0, totalCount: filesToUpload.length, failedCount: 0,
             skippedDuplicateCount: preflightSkippedDuplicateCount });

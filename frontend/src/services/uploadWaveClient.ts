@@ -12,6 +12,29 @@ export const waveLiveEnabled = () => getRuntimeConfig().uploadWaveExecutionEnabl
 export const waveShadowEnabled = () => waveLiveEnabled() || import.meta.env.VITE_UPLOAD_WAVE_SHADOW_ENABLED === 'true';
 const base = () => `/upload/waves/${waveLiveEnabled() ? 'live' : 'shadow'}`;
 
+// env.js is served stale-while-revalidate, so a tab (or a browser cache entry)
+// that predates a deployment which turned wave execution on keeps the old flag
+// and sends uploads without wave identity, which a live library rejects. When
+// the loaded flag is off, re-read the current env.js before each upload starts.
+let runtimeFlagRefresh: Promise<void> | null = null;
+export const refreshWaveRuntimeFlag = (): Promise<void> => {
+    if (waveLiveEnabled() || typeof window === 'undefined' || !window.__APP_CONFIG__) return Promise.resolve();
+    runtimeFlagRefresh ||= (async () => {
+        try {
+            const response = await fetch('/env.js', { cache: 'reload' });
+            if (!response.ok) return;
+            if (/uploadWaveExecutionEnabled\s*:\s*true\b/.test(await response.text())) {
+                window.__APP_CONFIG__!.uploadWaveExecutionEnabled = true;
+            }
+        } catch {
+            // Best effort: keep the flag this page loaded with.
+        } finally {
+            runtimeFlagRefresh = null;
+        }
+    })();
+    return runtimeFlagRefresh;
+};
+
 const SHADOW_REQUEST_CONFIG = { singleAttempt: true, timeout: 15000 };
 const BATCH_REQUEST_CONFIG = { singleAttempt: true, timeout: 120000 };
 const protocols = new Map<string, Promise<'live' | 'legacy'>>();
