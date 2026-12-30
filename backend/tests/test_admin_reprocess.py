@@ -81,8 +81,10 @@ def wave_photo(monkeypatch):
     monkeypatch.setattr(wave_policy, 'require_capability', lambda store, role, **k: events.append('capability'))
     monkeypatch.setattr(storage_utils, 'supersede_processing_generation',
                         lambda uid, name, record_supersession=False: events.append(('supersede', record_supersession)) or dict(row, **state['entity']))
-    monkeypatch.setattr(wave_settlement, 'reconcile_supersession', lambda store, metadata, entity: events.append('reconcile'))
-    monkeypatch.setattr(wave_settlement, 'admit_reprocess', lambda store, entity: events.append('admit'))
+    monkeypatch.setattr(wave_settlement, 'reconcile_supersession', lambda store, metadata, entity: events.append('reconcile') or 'wave-1')
+    monkeypatch.setattr(wave_settlement, 'admit_reprocess', lambda store, entity: events.append('admit') or 'wave-1')
+    from routes import upload_wave_shadow
+    monkeypatch.setattr(upload_wave_shadow, '_drive', lambda store, wave_id, **k: events.append(('drive', wave_id)))
     monkeypatch.setattr(app, 'storage_utils_module', storage_utils)
     state = {'entity': {}, 'row': row}
     return events, state
@@ -92,11 +94,19 @@ def test_wave_reprocess_supersedes_then_reconciles_the_old_revision(wave_photo):
     events, state = wave_photo
     state['entity'] = {'waveSupersessionBacklog': '["rev-1"]'}
     assert app._reprocess_photo_through_wave('owner', 'a.jpg') == {'status': 'queued'}
-    assert events == ['capability', ('supersede', True), 'reconcile']
+    assert events == ['capability', ('supersede', True), 'reconcile', ('drive', 'wave-1')]
 
 
 def test_wave_reprocess_admits_a_row_that_never_had_a_revision(wave_photo):
     events, state = wave_photo
+    assert app._reprocess_photo_through_wave('owner', 'a.jpg') == {'status': 'queued'}
+    assert events == ['capability', ('supersede', True), 'admit', ('drive', 'wave-1')]
+
+
+def test_wave_reprocess_stays_queued_when_releasing_the_wave_fails(wave_photo, monkeypatch):
+    from routes import upload_wave_shadow
+    events, _ = wave_photo
+    monkeypatch.setattr(upload_wave_shadow, '_drive', lambda store, wave_id, **k: (_ for _ in ()).throw(RuntimeError('queue down')))
     assert app._reprocess_photo_through_wave('owner', 'a.jpg') == {'status': 'queued'}
     assert events == ['capability', ('supersede', True), 'admit']
 

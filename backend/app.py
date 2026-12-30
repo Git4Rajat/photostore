@@ -15566,10 +15566,18 @@ def _reprocess_photo_through_wave(user_id: str, filename: str) -> Dict[str, str]
     require_capability(store, os.getenv('APP_ROLE', 'core'))
     entity = storage_utils_module.supersede_processing_generation(user_id, filename, record_supersession=True)
     if json.loads(entity.get('waveSupersessionBacklog') or '[]'):
-        reconcile_supersession(store, metadata_table_client, entity)
+        wave_id = reconcile_supersession(store, metadata_table_client, entity)
     else:
         # A row that never had a revision has nothing to supersede, but its new one still needs a wave.
-        admit_reprocess(store, entity)
+        wave_id = admit_reprocess(store, entity)
+    if wave_id:
+        # Admission only closes the intake. Nothing else moves the wave on until some later upload
+        # event nudges recovery, so release its Vision stage now or the re-run never starts.
+        try:
+            from routes.upload_wave_shadow import _drive
+            _drive(store, wave_id)
+        except Exception:
+            app.logger.exception('Reprocess wave %s for %s/%s was admitted but not released', wave_id, user_id, filename)
     return {'status': 'queued'}
 
 

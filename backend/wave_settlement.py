@@ -395,8 +395,9 @@ def abandon(store,session,manifest_revision,*,reason,on_cancelled=None,adopt=Non
 
 
 def reconcile_supersession(store,metadata,row):
+    """Returns the successor wave id, or None when there was nothing to reconcile."""
     backlog=json.loads(row.get('waveSupersessionBacklog') or '[]')
-    if not backlog:return
+    if not backlog:return None
     successor=admit_reprocess(store,row)
     for revision in backlog:
         key='supersession!'+digest([row['anonymousImageId'],revision])
@@ -408,12 +409,13 @@ def reconcile_supersession(store,metadata,row):
         store._retry(commit)
     # Lost acknowledgement only replays the deterministic admission/proofs.
     current=metadata.get_entity(store.library,row['RowKey'])
-    if current.get('processingRevision')!=row['processingRevision']:return
+    if current.get('processingRevision')!=row['processingRevision']:return successor
     from azure.core import MatchConditions
     from azure.data.tables import UpdateMode
     remaining=[r for r in json.loads(current.get('waveSupersessionBacklog') or '[]') if r not in backlog]
     metadata.update_entity(dict(PartitionKey=store.library,RowKey=row['RowKey'],waveSupersessionBacklog=json.dumps(remaining)),
         mode=UpdateMode.MERGE,etag=current.metadata['etag'],match_condition=MatchConditions.IfNotModified)
+    return successor
 
 
 def recover_supersessions(store,wave,metadata):
