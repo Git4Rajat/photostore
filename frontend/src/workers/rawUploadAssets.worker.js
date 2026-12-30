@@ -1,19 +1,24 @@
 import { LibRaw } from '@colorhythm/libraw-wasm';
 import wasmUrl from '@colorhythm/libraw-wasm/libraw.wasm?url';
 import { generateUploadPreview, generateUploadSlotThumbnail } from '../utils/uploadDerivatives';
+import { clearJpegOrientation } from '../utils/jpegOrientation';
 
 const clock = () => performance.now();
 
 // A sensor-only LibRaw render has no camera colour pipeline (picture style, tone curve, auto white
 // balance), so it comes out darker with a colour cast versus what the camera/other viewers show.
-// The camera-rendered embedded JPEG is the colour reference; the backend prefers it too. LibRaw
-// embedded JPEGs are in sensor orientation with no usable EXIF orientation, so LibRaw's flip
-// (ground truth from the RAW header) is applied here. Anything below this long edge is a tiny
-// thumbnail that would look soft as a preview, so we fall back to the sensor render instead.
+// The camera-rendered embedded JPEG is the colour reference; the backend prefers it too. Embedded
+// JPEGs hold sensor-orientation pixels (Canon even tags them with the EXIF Orientation that browsers
+// apply on decode), so the tag is cleared before decoding and LibRaw's flip (ground truth from the RAW
+// header) is the single rotation applied here. Anything below this long edge is a tiny thumbnail that
+// would look soft as a preview, so we fall back to the sensor render instead.
 const MIN_EMBEDDED_PREVIEW_EDGE = 1024;
 
-const applyRawFlip = (bitmap, flip) => {
+// A quarter-turn flip turns a landscape sensor image portrait (and vice versa); if the JPEG already has
+// the post-flip aspect it is stored upright and must not be rotated again.
+const applyRawFlip = (bitmap, flip, sensorLandscape) => {
   if (![3, 5, 6].includes(flip)) return bitmap;
+  if (flip !== 3 && (bitmap.width >= bitmap.height) !== sensorLandscape) return bitmap;
   const swap = flip !== 3;
   const width = swap ? bitmap.height : bitmap.width;
   const height = swap ? bitmap.width : bitmap.height;
@@ -28,15 +33,16 @@ const applyRawFlip = (bitmap, flip) => {
   return canvas;
 };
 
-const decodeEmbeddedPreview = async (decoder, flip) => {
+const decodeEmbeddedPreview = async (decoder, flip, sensorLandscape) => {
   let bitmap;
   try {
     decoder.unpackThumb();
     const thumb = decoder.dcrawMakeMemThumb();
     if (thumb.type_ !== 'LIBRAW_IMAGE_JPEG' || !thumb.data?.length) return null;
-    bitmap = await createImageBitmap(new Blob([thumb.data], { type: 'image/jpeg' }), { imageOrientation: 'none' });
+    const { bytes } = clearJpegOrientation(thumb.data);
+    bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
     if (Math.max(bitmap.width, bitmap.height) < MIN_EMBEDDED_PREVIEW_EDGE) { bitmap.close(); return null; }
-    return applyRawFlip(bitmap, flip);
+    return applyRawFlip(bitmap, flip, sensorLandscape);
   } catch {
     bitmap?.close?.();
     return null;
@@ -116,7 +122,8 @@ self.onmessage = async ({ data: { file, maxMegapixels = 120, maxBytes = Infinity
       throw new Error('Unsupported file format: active image area unknown for this camera body');
     }
     result.openAndMetadataMs = clock() - openStart;
-    let canvas = await decodeEmbeddedPreview(decoder, result.orientationFlip);
+    let canvas = await decodeEmbeddedPreview(decoder, result.orientationFlip,
+      result.activeDimensions[0] >= result.activeDimensions[1]);
     const sourceBitmap = canvas;
     if (canvas) {
       result.source = 'embedded_jpeg';
