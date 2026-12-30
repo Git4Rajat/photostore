@@ -4,6 +4,45 @@ import { generateUploadPreview, generateUploadSlotThumbnail } from '../utils/upl
 
 const clock = () => performance.now();
 
+// A sensor-only LibRaw render has no camera colour pipeline (picture style, tone curve, auto white
+// balance), so it comes out darker with a colour cast versus what the camera/other viewers show.
+// The camera-rendered embedded JPEG is the colour reference; the backend prefers it too. LibRaw
+// embedded JPEGs are in sensor orientation with no usable EXIF orientation, so LibRaw's flip
+// (ground truth from the RAW header) is applied here. Anything below this long edge is a tiny
+// thumbnail that would look soft as a preview, so we fall back to the sensor render instead.
+const MIN_EMBEDDED_PREVIEW_EDGE = 1024;
+
+const applyRawFlip = (bitmap, flip) => {
+  if (![3, 5, 6].includes(flip)) return bitmap;
+  const swap = flip !== 3;
+  const width = swap ? bitmap.height : bitmap.width;
+  const height = swap ? bitmap.width : bitmap.height;
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext('2d', { colorSpace: 'srgb' });
+  if (!context) throw new Error('Canvas context unavailable');
+  if (flip === 3) { context.translate(width, height); context.rotate(Math.PI); }
+  else if (flip === 6) { context.translate(width, 0); context.rotate(Math.PI / 2); }
+  else { context.translate(0, height); context.rotate(-Math.PI / 2); }
+  context.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return canvas;
+};
+
+const decodeEmbeddedPreview = async (decoder, flip) => {
+  let bitmap;
+  try {
+    decoder.unpackThumb();
+    const thumb = decoder.dcrawMakeMemThumb();
+    if (thumb.type_ !== 'LIBRAW_IMAGE_JPEG' || !thumb.data?.length) return null;
+    bitmap = await createImageBitmap(new Blob([thumb.data], { type: 'image/jpeg' }), { imageOrientation: 'none' });
+    if (Math.max(bitmap.width, bitmap.height) < MIN_EMBEDDED_PREVIEW_EDGE) { bitmap.close(); return null; }
+    return applyRawFlip(bitmap, flip);
+  } catch {
+    bitmap?.close?.();
+    return null;
+  }
+};
+
 // Nikon's "High Efficiency"/"High Efficiency*" NEF compression (Z50 II, Z5 II, and any
 // body outside LibRaw's hardcoded allowlist of Z9/Z8/Zf/Z6III) wraps the sensor-data strip
 // in a JPEG-XS codestream (ISO 21122) starting with this SOC+CAP marker. LibRaw-WASM here
@@ -77,39 +116,52 @@ self.onmessage = async ({ data: { file, maxMegapixels = 120, maxBytes = Infinity
       throw new Error('Unsupported file format: active image area unknown for this camera body');
     }
     result.openAndMetadataMs = clock() - openStart;
-    result.halfSize = Math.max(...result.activeDimensions) >= 4096 ? 1 : 0;
-    decoder.setHalfSize(result.halfSize);
-    decoder.setUseCameraWb(1);
-    decoder.setOutputColor(1);
-    decoder.setOutputBps(8);
-    decoder.setNoAutoBright(1);
-    const unpackStart = clock();
-    decoder.unpack();
-    result.unpackMs = clock() - unpackStart;
-    const developStart = clock();
-    // LibRaw applies orientation; do not apply EXIF rotation a second time.
-    decoder.dcrawProcess();
-    const image = decoder.dcrawMakeMemImage();
-    result.developMs = clock() - developStart;
-    result.developed = { width: image.width, height: image.height, colors: image.colors, bits: image.bits };
-    result.wasmHeapCapacityBytes = LibRaw.module.HEAPU8.buffer.byteLength;
-    if (image.bits !== 8 || ![1, 3].includes(image.colors)) throw new Error('Unsupported rendered pixel layout');
-    const encodeStart = clock();
-    const canvas = new OffscreenCanvas(image.width, image.height);
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Canvas context unavailable');
-    const rgba = new Uint8ClampedArray(image.width * image.height * 4);
-    for (let pixel = 0; pixel < image.width * image.height; pixel += 1) {
-      const input = pixel * image.colors;
-      const output = pixel * 4;
-      rgba[output] = image.data[input];
-      rgba[output + 1] = image.data[input + (image.colors === 3 ? 1 : 0)];
-      rgba[output + 2] = image.data[input + (image.colors === 3 ? 2 : 0)];
-      rgba[output + 3] = 255;
+    let canvas = await decodeEmbeddedPreview(decoder, result.orientationFlip);
+    const sourceBitmap = canvas;
+    if (canvas) {
+      result.source = 'embedded_jpeg';
+      result.embeddedAllowed = true;
+    } else {
+      result.halfSize = Math.max(...result.activeDimensions) >= 4096 ? 1 : 0;
+      decoder.setHalfSize(result.halfSize);
+      decoder.setUseCameraWb(1);
+      decoder.setOutputColor(1);
+      decoder.setOutputBps(8);
+      decoder.setNoAutoBright(1);
+      const unpackStart = clock();
+      decoder.unpack();
+      result.unpackMs = clock() - unpackStart;
+      const developStart = clock();
+      // LibRaw applies orientation; do not apply EXIF rotation a second time.
+      decoder.dcrawProcess();
+      const image = decoder.dcrawMakeMemImage();
+      result.developMs = clock() - developStart;
+      result.developed = { width: image.width, height: image.height, colors: image.colors, bits: image.bits };
+      result.wasmHeapCapacityBytes = LibRaw.module.HEAPU8.buffer.byteLength;
+      if (image.bits !== 8 || ![1, 3].includes(image.colors)) throw new Error('Unsupported rendered pixel layout');
+      canvas = new OffscreenCanvas(image.width, image.height);
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Canvas context unavailable');
+      const rgba = new Uint8ClampedArray(image.width * image.height * 4);
+      for (let pixel = 0; pixel < image.width * image.height; pixel += 1) {
+        const input = pixel * image.colors;
+        const output = pixel * 4;
+        rgba[output] = image.data[input];
+        rgba[output + 1] = image.data[input + (image.colors === 3 ? 1 : 0)];
+        rgba[output + 2] = image.data[input + (image.colors === 3 ? 2 : 0)];
+        rgba[output + 3] = 255;
+      }
+      context.putImageData(new ImageData(rgba, image.width, image.height), 0, 0);
     }
-    context.putImageData(new ImageData(rgba, image.width, image.height), 0, 0);
-    const generatedPreview = await generateUploadPreview(canvas);
-    const generatedThumbnail = await generateUploadSlotThumbnail(canvas);
+    const encodeStart = clock();
+    let generatedPreview;
+    let generatedThumbnail;
+    try {
+      generatedPreview = await generateUploadPreview(canvas);
+      generatedThumbnail = await generateUploadSlotThumbnail(canvas);
+    } finally {
+      sourceBitmap?.close?.();
+    }
     result.encodeMs = clock() - encodeStart;
     result.preview = { bytes: generatedPreview.blob.size, width: generatedPreview.width, height: generatedPreview.height, quality: generatedPreview.quality };
     result.thumbnail = { bytes: generatedThumbnail.blob.size, width: generatedThumbnail.width, height: generatedThumbnail.height, quality: generatedThumbnail.quality };

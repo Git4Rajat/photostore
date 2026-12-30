@@ -30,7 +30,7 @@ not a deployed upload-speed or Azure-invoice comparison. Run
 `frontend/scripts/preview-passthrough-smoke.mjs` against a loopback Vite server;
 `PREVIEW_SMOKE_MANIFEST` can supply the exact local source manifest.
 - Raster generation uses native orientation-aware decoding. Byte-identical JPEG pass-through is opt-in, gated by actual JPEG signature and size/dimensions; metadata/privacy policy must decide whether to enable it.
-- RAW generation uses the existing LibRaw WASM sensor-decoding policy, never embedded-preview extraction. Normal preparation passes a 256 MiB source guard and a 120 MP sensor guard. Fresh workers are terminated after every result to release their WASM memory.
+- RAW generation prefers the camera-rendered embedded JPEG (long edge >= 1024 px, orientation from LibRaw's flip) because a sensor-only LibRaw render has a colour cast and is darker; it falls back to LibRaw WASM sensor decoding when no usable embedded JPEG exists. Normal preparation passes a 256 MiB source guard and a 120 MP sensor guard. Fresh workers are terminated after every result to release their WASM memory.
 - The benchmark imports the same RAW worker and encoder, preventing algorithm drift. Its original sensor settings and default limits are unchanged.
 - Backend `IPWORK_REUSE_EXIF=false` is a new default-off experiment. When enabled, geocoding reuses completed stored EXIF/GPS or successful EXIF from the same job. Pending, failed, malformed or invalid coordinates preserve original fallback. Existing preview reuse remains independently controlled by `IPWORK_REUSE_PREVIEW`.
 
