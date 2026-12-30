@@ -59,7 +59,7 @@ param coreImage string = 'ghcr.io/git4rajat/photostore-backend@sha256:3ceaa8c320
 param coreRoleImage string = 'ghcr.io/git4rajat/photostore-core@sha256:9ab8fa99ec65cfe09bb4ab9598dd9c5b9357594efd177a791cca0d8dd1240014'
 
 @description('Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above.')
-param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:a219038ce03b0f7c4752d81ea594f0d5967fb0cb7acc1ad9a36d18321de0580d'
+param webImage string = 'ghcr.io/git4rajat/photostore-frontend@sha256:2fbe2c5b0dbc32b2ee702be7a46dad8c7112a045b0f1632479e6d0c08afc80a9'
 
 @description('Public vision (server-side image processing) image. Separate from coreImage (unlike the clustering `cluster` role, which reuses it) because vision needs torch/open_clip/onnxruntime/opencv/mediapipe/tesseract -- multiple GB of extra weight that would slow every core/cluster cold start if bundled into their shared image. Same digest-pinning guidance as coreImage applies.')
 param visionImage string = 'ghcr.io/git4rajat/photostore-ipworker@sha256:72db1a494a25d7050784aa1258975884d40d0fe13b99a8e3db49d05eaf77748d'
@@ -159,7 +159,7 @@ param waveCapabilityId string = 'c577485f294be1c0c9fdfa2ea6b8bfefa84709693c9962e
 @description('Earlier release certificates this release may replace in place (set by the release pin job).')
 param waveCompatibleCapabilities string = 'b8fca4988172007eaaab5464db7f6a373e79b0b4af78151981c1fbe0230ab393,92b23f412eb1698d63aae334423d39906b64c910844d0324940c547398289d87,a6c492fd7a6515fd71a1194691e118d0cfe345e5aa5127a7ca961982c0e5064d,6e7b2461eb339f3813e1e0d60189e6d8c130ae7d8f234ec601ad281ae4c769f4,3d3235411880e2df0908c6281381ca099b7dd6fe709ea5489475d3ce87c19f4d,e82de075268b2408d82069516e7965a28310e57b451f8da619578028e612beb6,d3731e384f7ec251d483a8157afd944d9f619dce6895aa94a8b3c4abba90acd3,a4bedd56d4e11845fcc508835e8ffa718cede50dbd131d1bdbf62db494488a07'
 @description('Source commit of the pinned release (set by the release pin job).')
-param waveSourceCommit string = '41dbf8997d0cd101aa3c74e622fe3798c2b786f1'
+param waveSourceCommit string = '1b0fdfeb8b4fcb925bd762e4b041cbd30ba6999c'
 @description('Fresh-install preparation only: block upload intake and run certificate seeding as a manual recovery job. Activate only after that job succeeds.')
 param waveBootstrapPending bool = false
 @description('Have Vision encode a text vector of each photo description while processing (about 126 ms per photo). Off by default: search ranks on the image vector and the indexes rebuild any text vector they need.')

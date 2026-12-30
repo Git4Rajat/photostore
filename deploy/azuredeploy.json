@@ -82,7 +82,7 @@
     },
     "webImage": {
       "type": "string",
-      "defaultValue": "ghcr.io/git4rajat/photostore-frontend@sha256:a219038ce03b0f7c4752d81ea594f0d5967fb0cb7acc1ad9a36d18321de0580d",
+      "defaultValue": "ghcr.io/git4rajat/photostore-frontend@sha256:2fbe2c5b0dbc32b2ee702be7a46dad8c7112a045b0f1632479e6d0c08afc80a9",
       "metadata": {
         "description": "Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above."
       }
@@ -319,7 +319,7 @@
     },
     "waveSourceCommit": {
       "type": "string",
-      "defaultValue": "41dbf8997d0cd101aa3c74e622fe3798c2b786f1",
+      "defaultValue": "1b0fdfeb8b4fcb925bd762e4b041cbd30ba6999c",
       "metadata": {
         "description": "Source commit of the pinned release (set by the release pin job)."
       }
@@ -763,7 +763,7 @@
             },
             "webImage": {
               "type": "string",
-              "defaultValue": "ghcr.io/git4rajat/photostore-frontend@sha256:a219038ce03b0f7c4752d81ea594f0d5967fb0cb7acc1ad9a36d18321de0580d",
+              "defaultValue": "ghcr.io/git4rajat/photostore-frontend@sha256:2fbe2c5b0dbc32b2ee702be7a46dad8c7112a045b0f1632479e6d0c08afc80a9",
               "metadata": {
                 "description": "Public web (frontend) image. Defaults to an immutable @sha256 digest, never :latest, same as coreImage above."
               }
@@ -1000,7 +1000,7 @@
             },
             "waveSourceCommit": {
               "type": "string",
-              "defaultValue": "41dbf8997d0cd101aa3c74e622fe3798c2b786f1",
+              "defaultValue": "1b0fdfeb8b4fcb925bd762e4b041cbd30ba6999c",
               "metadata": {
                 "description": "Source commit of the pinned release (set by the release pin job)."
               }
