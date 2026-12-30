@@ -385,6 +385,10 @@ def register_routes(blueprint):
 # optimistic-concurrency (_change/ETag) pattern, so only one caller anywhere
 # in the fleet wins the claim for a given library in a given window.
 _RECOVERY_SWEEP_INTERVAL_SECONDS = 120
+# Waves examined per sweep (20 per page). The sweep resumes from a durable cursor on the claim row, so
+# a library with more waves than one sweep covers is still fully visited over successive sweeps instead
+# of re-reading the same first page forever (a stuck wave sitting past it was never retried).
+_RECOVERY_SWEEP_WAVE_PAGES = 2
 
 
 def _claim_recovery_nudge(store):
@@ -398,7 +402,8 @@ def _claim_recovery_nudge(store):
     current = store._get(key)
     if current and float(current.get('nextEligibleAt') or 0) > now:
         return False
-    row = store._row(key, nextEligibleAt=now + _RECOVERY_SWEEP_INTERVAL_SECONDS)
+    row = store._row(key, nextEligibleAt=now + _RECOVERY_SWEEP_INTERVAL_SECONDS,
+                     after=(current or {}).get('after') or '')
     try:
         store.table.submit_transaction([store._change(current, row)])
         return True
@@ -406,6 +411,24 @@ def _claim_recovery_nudge(store):
         if error.status_code in (409, 412):
             return False
         raise
+
+
+def _recovery_cursor(store):
+    return (store._get('recovery-nudge') or {}).get('after') or ''
+
+
+def _save_recovery_cursor(store, after):
+    """Best-effort: a lost race only means the next sweep resumes from an older cursor."""
+    from azure.data.tables import TableTransactionError
+    current = store._get('recovery-nudge')
+    if current is None or (current.get('after') or '') == after:
+        return
+    try:
+        store.table.submit_transaction([store._change(current, store._row(
+            'recovery-nudge', nextEligibleAt=current.get('nextEligibleAt') or 0, after=after))])
+    except TableTransactionError as error:
+        if error.status_code not in (409, 412):
+            raise
 
 
 def _maybe_recover_stuck_stages(store):
@@ -418,10 +441,12 @@ def _maybe_recover_stuck_stages(store):
     from wave_recovery import recover_library
     from wave_runtime import send_stage
     try:
-        recover_library(store.table, store.library, send_stage, wave_pages=1,
+        _, _, after = recover_library(store.table, store.library, send_stage,
+            after=_recovery_cursor(store), wave_pages=_RECOVERY_SWEEP_WAVE_PAGES,
             release_limit=20, clock=store.clock, metadata=app.metadata_table_client,
             cleanup_send=processing_cleanup.send_artifact_cleanup,
             emit=lambda **fields: processing_diagnostics.emit(fields.pop('event'), **fields))
+        _save_recovery_cursor(store, after)
     except Exception:
         app.app.logger.exception('Opportunistic wave-stage recovery sweep failed for %s', store.library)
 

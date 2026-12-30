@@ -96,6 +96,50 @@ def test_lifecycle_events_claim_the_opportunistic_recovery_nudge_at_most_once_pe
     assert claim is not None and claim['nextEligibleAt']>store.clock()
 
 
+def test_recovery_sweep_resumes_from_a_durable_cursor_and_reaches_every_wave(live_api,monkeypatch):
+    """A sweep used to restart at the first wave page every time, so a stuck wave beyond it (22 waves,
+    stuck ones at 14 and 18 in production) was never revisited. The cursor must persist on the claim row,
+    survive the next claim, and wrap to the start once the whole library has been covered."""
+    from routes.upload_wave_shadow import _maybe_recover_stuck_stages,_RECOVERY_SWEEP_INTERVAL_SECONDS
+    client,store,metadata,library=live_api
+    import wave_recovery
+    seen=[];cursors=iter(['wave!page-one','wave!page-two',''])
+    monkeypatch.setattr(wave_recovery,'recover_library',
+        lambda *a,**k:(seen.append(k['after']) or (0,0,next(cursors))))
+    now=[1000.0]
+    swept=ShadowWaves(store.table,'u',clock=lambda:now[0])
+    for _ in range(3):
+        _maybe_recover_stuck_stages(swept)
+        now[0]+=_RECOVERY_SWEEP_INTERVAL_SECONDS+1
+    assert seen==['','wave!page-one','wave!page-two']
+    assert swept._get('recovery-nudge')['after']==''
+
+
+def test_recovery_sweep_visits_waves_beyond_the_first_page(live_api,monkeypatch):
+    """End to end over real wave rows: with 22 waves and one page per sweep, the wave past position 20
+    must still be advanced by a later sweep."""
+    from routes.upload_wave_shadow import _maybe_recover_stuck_stages,_RECOVERY_SWEEP_INTERVAL_SECONDS
+    import routes.upload_wave_shadow as shadow
+    client,store,metadata,library=live_api
+    monkeypatch.setattr(shadow,'_RECOVERY_SWEEP_WAVE_PAGES',1)
+    visited=[]
+    import wave_recovery
+    real=wave_recovery.advance_wave
+    monkeypatch.setattr(wave_recovery,'advance_wave',
+        lambda work,s,library,wave_id:(visited.append(wave_id) or real(work,s,library,wave_id)))
+    now=[1000.0]
+    swept=ShadowWaves(store.table,'u',clock=lambda:now[0])
+    ids=[]
+    for index in range(22):
+        opened=swept.open_session('s%02d'%index,0)
+        ids.append(opened['waveId'])
+        swept.close('s%02d'%index,opened['manifestRevision'],'auto-complete')
+    for _ in range(2):
+        _maybe_recover_stuck_stages(swept)
+        now[0]+=_RECOVERY_SWEEP_INTERVAL_SECONDS+1
+    assert set(ids)<=set(visited)
+
+
 def test_opportunistic_nudge_claim_is_durable_not_per_process(live_api):
     """A second ShadowWaves instance over the same table (standing in for a
     different replica/worker process) must see and respect the same claim --
